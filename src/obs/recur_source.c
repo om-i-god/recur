@@ -22,6 +22,30 @@
 #define RC_COMPILE_REST_S 0.3 /* an edited `code` compiles once it has rested this long */
 #define RC_ERROR_REFRESH_S 0.6 /* a changed error text refreshes the panel after the code rests this long */
 #define RC_MAX_SIZE 4096       /* custom resolution cap */
+#define RC_UI_WAIT_NS 30000000000ULL /* no UI task has ever run this long after one was queued: no handler */
+
+/* UI task health, shared by all Recur sources: a host without a UI task handler (libobs logs an error
+ * and leaks each task) is detected once; settings writes are then skipped until a task does run. */
+static volatile long rc_ui_ran, rc_ui_missing;
+
+/* Shared by a source and one queued settings task: set once the task has written its values. Each
+ * holder drops its reference; the last frees it, so neither outliving the other matters. */
+typedef struct rc_token {
+	volatile long refs, done;
+} rc_token;
+
+static rc_token *rc_token_new(void)
+{
+	rc_token *t = bzalloc(sizeof(*t));
+	t->refs = 2;
+	return t;
+}
+
+static void rc_token_release(rc_token *t)
+{
+	if (t && os_atomic_dec_long(&t->refs) == 0)
+		bfree(t);
+}
 
 typedef struct recur_source {
 	obs_source_t *self;
@@ -37,7 +61,9 @@ typedef struct recur_source {
 	char *patch_name; /* `patch` setting last applied */
 	pthread_mutex_t input_mutex; /* guards input_name, input_pending, input_dirty, input_weak */
 	char *input_name;
-	char *input_pending; /* the input's new name after a rename, until the UI thread writes it to settings */
+	char *input_pending; /* the input's new name after a rename, until the UI task has written it */
+	struct rc_token *input_tok;
+	uint64_t input_pending_ns;
 	obs_weak_source_t *input_weak; /* bound in tick; an active child of this source while bound */
 	int input_dirty;
 	char *input_refused; /* tick thread: input name refused as a cycle, logged once */
@@ -47,7 +73,9 @@ typedef struct recur_source {
 	 * properties view writes `code` there on every keystroke. Until written, the source keeps its own. */
 	pthread_mutex_t state_mutex; /* guards err_now, code_pending */
 	char *err_now;               /* current error, "" when none; the properties panel shows it */
-	char *code_pending;          /* a loaded patch's text, until the UI thread writes it to `code` */
+	char *code_pending;          /* a loaded patch's text, until the UI task has written it to `code` */
+	struct rc_token *code_tok;
+	uint64_t code_pending_ns;
 
 	/* properties refresh (update + tick, video thread) */
 	unsigned long long layout_sig; /* patch uniforms, patch name, error yes/no */
@@ -212,14 +240,17 @@ typedef struct {
 	obs_weak_source_t *weak;
 	char *code, *err, *input;
 	rc_uniform_list *defs; /* the patch uniforms' annotation defaults, for the panel */
+	rc_token *tok;         /* marked done once written, or NULL */
 } rc_settings_task;
 
 static void rc_settings_task_run(void *param)
 {
 	rc_settings_task *t = param;
 	obs_source_t *s = obs_weak_source_get_source(t->weak);
+	os_atomic_set_long(&rc_ui_ran, 1);
 	if (s) {
-		recur_source *f = obs_obj_get_data(s); /* NULL while still being created on another thread */
+		/* no access to the source's own state here: OBS runs a task queued on the UI thread in place,
+		 * which includes create, before libobs has stored the source's data; the token tells it */
 		obs_data_t *st = obs_source_get_settings(s);
 		struct dstr k = {0};
 		for (int i = 0; t->defs && i < t->defs->count; i++) {
@@ -235,34 +266,20 @@ static void rc_settings_task_run(void *param)
 		dstr_free(&k);
 		if (t->err)
 			obs_data_set_string(st, "last_error", t->err);
-		if (t->code) {
+		if (t->code)
 			obs_data_set_string(st, "code", t->code);
-			if (f) {
-				pthread_mutex_lock(&f->state_mutex);
-				if (f->code_pending && !strcmp(f->code_pending, t->code)) {
-					bfree(f->code_pending);
-					f->code_pending = NULL;
-				}
-				pthread_mutex_unlock(&f->state_mutex);
-			}
-		}
-		if (t->input) {
+		if (t->input)
 			obs_data_set_string(st, "input_source", t->input);
-			if (f) {
-				pthread_mutex_lock(&f->input_mutex);
-				if (f->input_pending && !strcmp(f->input_pending, t->input)) {
-					bfree(f->input_pending);
-					f->input_pending = NULL;
-				}
-				pthread_mutex_unlock(&f->input_mutex);
-			}
-		}
 		obs_data_release(st);
 		/* the panel shows the written text; defaults need no rebuild: a compile that adds controls
 		 * rebuilds the panel after this task, which was queued first */
 		if (t->code || t->input)
 			obs_source_update_properties(s);
 		obs_source_release(s);
+	}
+	if (t->tok) {
+		os_atomic_set_long(&t->tok->done, 1);
+		rc_token_release(t->tok);
 	}
 	obs_weak_source_release(t->weak);
 	bfree(t->code);
@@ -272,10 +289,17 @@ static void rc_settings_task_run(void *param)
 	bfree(t);
 }
 
+/* Queues a settings write for the UI thread. With `tok`, the task takes one reference (released here
+ * when nothing is queued). */
 static void rc_queue_settings(recur_source *f, const char *code, const char *err, const char *input,
-			      const rc_uniform_list *defs)
+			      const rc_uniform_list *defs, rc_token *tok)
 {
+	if (os_atomic_load_long(&rc_ui_missing) && !os_atomic_load_long(&rc_ui_ran)) {
+		rc_token_release(tok);
+		return;
+	}
 	rc_settings_task *t = bzalloc(sizeof(*t));
+	t->tok = tok;
 	t->weak = obs_source_get_weak_source(f->self);
 	t->code = code ? bstrdup(code) : NULL;
 	t->err = err ? bstrdup(err) : NULL;
@@ -284,13 +308,24 @@ static void rc_queue_settings(recur_source *f, const char *code, const char *err
 	obs_queue_task(OBS_TASK_UI, rc_settings_task_run, t, false);
 }
 
+/* drops a pending value once its task has written it (lock held by the caller) */
+static void rc_settle_pending(char **pending, rc_token **tok)
+{
+	if (*tok && os_atomic_load_long(&(*tok)->done)) {
+		bfree(*pending);
+		*pending = NULL;
+		rc_token_release(*tok);
+		*tok = NULL;
+	}
+}
+
 static void rc_set_error(recur_source *f, const char *err)
 {
 	pthread_mutex_lock(&f->state_mutex);
 	bfree(f->err_now);
 	f->err_now = bstrdup(err);
 	pthread_mutex_unlock(&f->state_mutex);
-	rc_queue_settings(f, NULL, err, NULL, NULL);
+	rc_queue_settings(f, NULL, err, NULL, NULL, NULL);
 }
 
 /* Code that has never compiled (saved broken work at startup): the chosen shipped patch, else the
@@ -326,7 +361,7 @@ static void rc_compile(recur_source *f, const char *code)
 	if (e) {
 		rc_install(f, e, ul);
 		rc_set_error(f, "");
-		rc_queue_settings(f, NULL, NULL, NULL, ul);
+		rc_queue_settings(f, NULL, NULL, NULL, ul, NULL);
 		blog(LOG_INFO, "[recur] compiled %s", f->patch_name ? f->patch_name : "patch");
 	} else {
 		rc_set_error(f, err);
@@ -462,6 +497,7 @@ static void rc_update(void *data, obs_data_t *st)
 		patch = RC_DEFAULT_PATCH;
 	int patch_changed = f->patch_name && strcmp(f->patch_name, patch) != 0;
 	pthread_mutex_lock(&f->state_mutex);
+	rc_settle_pending(&f->code_pending, &f->code_tok);
 	char *code = f->code_pending ? bstrdup(f->code_pending) : NULL; /* not in settings yet */
 	pthread_mutex_unlock(&f->state_mutex);
 	int load = patch_changed || (!code && !*obs_data_get_string(st, "code"));
@@ -474,11 +510,15 @@ static void rc_update(void *data, obs_data_t *st)
 		if (text) {
 			bfree(code);
 			code = bstrdup(text);
+			rc_token *tok = rc_token_new();
 			pthread_mutex_lock(&f->state_mutex);
 			bfree(f->code_pending);
+			rc_token_release(f->code_tok);
 			f->code_pending = bstrdup(text);
+			f->code_tok = tok;
+			f->code_pending_ns = os_gettime_ns();
 			pthread_mutex_unlock(&f->state_mutex);
-			rc_queue_settings(f, text, NULL, NULL, NULL);
+			rc_queue_settings(f, text, NULL, NULL, NULL, tok);
 		} else {
 			blog(LOG_WARNING, "[recur] could not read %s", rel.array);
 		}
@@ -501,6 +541,7 @@ static void rc_update(void *data, obs_data_t *st)
 	rc_read_values(f, st);
 
 	pthread_mutex_lock(&f->input_mutex);
+	rc_settle_pending(&f->input_pending, &f->input_tok);
 	const char *in = f->input_pending ? f->input_pending : obs_data_get_string(st, "input_source");
 	if (!f->input_name || strcmp(f->input_name, in) != 0) {
 		bfree(f->input_name);
@@ -719,20 +760,26 @@ static void rc_free_parts(rc_patch_parts *pp)
 static void rc_on_rename(void *data, calldata_t *cd)
 {
 	recur_source *f = data;
+	obs_source_t *src = calldata_ptr(cd, "source");
 	const char *nn = calldata_string(cd, "new_name"), *pn = calldata_string(cd, "prev_name");
-	if (!nn || !*nn || !pn || !*pn)
+	if (!src || !nn || !*nn || !pn || !*pn)
 		return;
 	pthread_mutex_lock(&f->input_mutex);
-	int ours = f->input_name && !strcmp(f->input_name, pn);
+	int ours = f->input_weak && obs_weak_source_references_source(f->input_weak, src) && f->input_name &&
+		   !strcmp(f->input_name, pn);
 	if (ours) {
 		bfree(f->input_name);
 		f->input_name = bstrdup(nn); /* same source, still bound: no rebind */
 		bfree(f->input_pending);
+		rc_token_release(f->input_tok);
 		f->input_pending = bstrdup(nn);
+		f->input_tok = rc_token_new();
+		f->input_pending_ns = os_gettime_ns();
 	}
+	rc_token *tok = ours ? f->input_tok : NULL;
 	pthread_mutex_unlock(&f->input_mutex);
 	if (ours)
-		rc_queue_settings(f, NULL, NULL, nn, NULL);
+		rc_queue_settings(f, NULL, NULL, nn, NULL, tok);
 }
 
 static void *rc_create(obs_data_t *settings, obs_source_t *source)
@@ -783,6 +830,8 @@ static void rc_destroy(void *data)
 	bfree(f->code_pending);
 	bfree(f->code_want);
 	bfree(f->input_pending);
+	rc_token_release(f->code_tok);
+	rc_token_release(f->input_tok);
 	bfree(f->input_refused);
 	bfree(f->ulist);
 	bfree(f->code_seen);
@@ -876,6 +925,35 @@ static void rc_enum_active(void *data, obs_source_enum_proc_t cb, void *param)
 	obs_source_release(in);
 }
 
+/* A value pending this long with no UI task ever run: the host has no UI task handler. Say so once,
+ * stop queuing, and let settings rule again. */
+static void rc_check_ui(recur_source *f)
+{
+	if (os_atomic_load_long(&rc_ui_ran))
+		return;
+	uint64_t now = os_gettime_ns();
+	pthread_mutex_lock(&f->state_mutex);
+	int stale = f->code_pending && now - f->code_pending_ns > RC_UI_WAIT_NS;
+	if (stale) {
+		bfree(f->code_pending);
+		f->code_pending = NULL;
+		rc_token_release(f->code_tok);
+		f->code_tok = NULL;
+	}
+	pthread_mutex_unlock(&f->state_mutex);
+	pthread_mutex_lock(&f->input_mutex);
+	if (f->input_pending && now - f->input_pending_ns > RC_UI_WAIT_NS) {
+		stale = 1;
+		bfree(f->input_pending);
+		f->input_pending = NULL;
+		rc_token_release(f->input_tok);
+		f->input_tok = NULL;
+	}
+	pthread_mutex_unlock(&f->input_mutex);
+	if (stale && !os_atomic_set_long(&rc_ui_missing, 1))
+		blog(LOG_WARNING, "[recur] no UI task ran: settings are not written in this host");
+}
+
 static void rc_tick(void *data, float seconds)
 {
 	recur_source *f = data;
@@ -885,6 +963,7 @@ static void rc_tick(void *data, float seconds)
 	f->pending_dt += seconds;
 	f->tick_seq++;
 	rc_bind_input(f);
+	rc_check_ui(f);
 	/* an edit compiles once the code has rested: a compile costs milliseconds of this thread */
 	if (f->code_want && f->code_seen && strcmp(f->code_want, f->code_seen) != 0 &&
 	    f->time - f->code_time >= RC_COMPILE_REST_S) {

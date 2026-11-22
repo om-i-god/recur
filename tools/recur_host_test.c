@@ -50,8 +50,9 @@ static void log_handler(int lvl, const char *fmt, va_list args, void *p)
 		printf("%s\n", buf);
 }
 
-/* The harness's UI thread is main: libobs UI tasks queue here and run between frames (pace), as OBS runs
- * them on its Qt thread. `ui_hold` keeps them queued, to see what is (not) written before they run. */
+/* The harness's UI thread is main. Like OBS's handler (Qt::AutoConnection), a task queued on main runs
+ * in place, at once; one queued from another thread waits here and runs between frames (pace).
+ * `ui_hold` keeps queued tasks waiting, to see what is (not) written before they run. */
 typedef struct {
 	obs_task_t task;
 	void *param;
@@ -59,10 +60,11 @@ typedef struct {
 static pthread_mutex_t ui_mutex;
 static ui_task ui_q[4096];
 static int ui_n, ui_hold;
+static pthread_t ui_thread;
 
 static void ui_handler(obs_task_t task, void *param, bool wait)
 {
-	if (wait) { /* not used by Recur; run in place */
+	if (wait || pthread_equal(pthread_self(), ui_thread)) { /* `wait` is not used by Recur */
 		task(param);
 		return;
 	}
@@ -1169,6 +1171,7 @@ int main(int argc, char **argv)
 	os_mkdirs(out_dir);
 	base_set_log_handler(log_handler, NULL);
 	pthread_mutex_init(&ui_mutex, NULL);
+	ui_thread = pthread_self();
 	char cfg[1024];
 	snprintf(cfg, sizeof(cfg), "%s/obs-config", out_dir);
 	os_mkdirs(cfg);
