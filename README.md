@@ -46,8 +46,8 @@ its code into the **Code** box.
 | Output   | Brightness                           |
 | Macros   | Macro 1 to Macro 8 (0 to 1)          |
 
-**Macros** are mapped by each patch onto its most expressive parameters. A patch's header comment
-lists what each macro does, and a macro can drive several uniforms.
+**Macros** are mapped by each patch onto its most expressive parameters. The kali, warp and mirror
+patches list their macros in the header comment, and a macro can drive several uniforms.
 
 **Patch controls** appear below the core controls, one group per `@group`, generated from the
 annotated uniforms in the patch code.
@@ -60,8 +60,8 @@ without it.
 720p, 1080p, match canvas, or custom. 720p is the default. Use 1080p for lighter patches (the default
 patch is the lightest); heavier ones such as warp are happiest at 720p or 540p.
 
-**Transparency** is an optional output mode that turns dark areas transparent
-(Alpha, Threshold, Softness), so the source can be keyed over other scenes. Output is opaque by default.
+**Transparency** is an optional output mode: tick *Transparent dark areas* and set *Threshold* and
+*Softness* to turn dark areas transparent, so the source can be keyed over other scenes. Output is opaque by default.
 
 ## Writing patches
 
@@ -96,11 +96,13 @@ examples.
 
 Helpers provided by Recur: `rot`, `luma`, `hsv2rgb`, `rgb2hsv`, `hue_rotate`, `noise`, `palette`.
 These names, and the built-in uniform names above, are provided by Recur and reserved; use your own
-names for your own functions and uniforms.
+names for your own functions and uniforms, and avoid names starting with `rc` or `rc_`, which the
+prelude reserves.
 
 ### Annotations
 
-Each `uniform` with a `//` comment becomes a control. Declaration order is display order.
+Each `uniform` of type `float`, `int`, `bool` or `vec3` becomes a control, in declaration order. The
+trailing `//` comment carries its annotations.
 
 | Annotation | Meaning |
 |------------|---------|
@@ -109,11 +111,12 @@ Each `uniform` with a `//` comment becomes a control. Declaration order is displ
 | `@label "Text"` | display name |
 | `@macro n` | macro n (1 to 8) drives this uniform across its range |
 | `@color` | a `vec3` uniform shown as a colour picker |
-| `@toggle` | a bool-style on/off control |
-| `@int` | integer slider |
-| `// @group Name` | on its own line: following controls go in this group |
+| `@toggle` | on/off control for a `float` uniform |
+| `@int` | integer slider for a `float` uniform |
+| `// @group Name` | on its own line: following controls go in this group (controls start in `Patch`) |
 
-Unannotated floats get a sensible default range.
+A uniform with no `@range` gets a default range around its initial value (floats: `min(0, 2*default)` to
+`max(1, 2*default)`; ints 0 to 10; bool and colour 0 to 1).
 
 ### GLSL notes
 
