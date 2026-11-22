@@ -81,7 +81,8 @@ char *rc_patch_assemble(const char *user_code, const rc_patch_parts *parts, rc_p
 	rc_buf_init(&b);
 	append_lines(&b, parts->prelude);
 	info->user_line0 = rc_count_lines(b.s);
-	info->user_lines = rc_count_lines(shimmed);
+	size_t sl = strlen(shimmed);
+	info->user_lines = sl == 0 ? 0 : rc_count_lines(shimmed) - (shimmed[sl - 1] == '\n' ? 1 : 0);
 	append_lines(&b, shimmed);
 	if (!info->has_generate)
 		append_lines(&b, parts->def_generate);

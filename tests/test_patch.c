@@ -86,7 +86,7 @@ static void user_line0_correct(void)
 		p++;
 	}
 	CHECK(strncmp(p, "// first user line\n", 19) == 0, "line %d is user line 1", info.user_line0);
-	CHECK(info.user_lines == 3, "user_lines %d", info.user_lines);
+	CHECK(info.user_lines == 2, "user_lines %d", info.user_lines);
 	free(s);
 }
 
@@ -110,6 +110,29 @@ static void map_error_user(void)
 	free(m);
 }
 
+static void map_error_past_user(void)
+{
+	rc_patch_info info = {1, 1, 1, 120, 10};
+	char *m = rc_patch_map_error(&info, "patch (130, 2): y");
+	CHECK(m && strstr(m, "internal line 130: y"), "got [%s]", m ? m : "(null)");
+	free(m);
+	m = rc_patch_map_error(&info, "patch (129, 2): y");
+	CHECK(m && strstr(m, "line 10, col 2: y"), "got [%s]", m ? m : "(null)");
+	free(m);
+}
+
+static void shim_output_detected(void)
+{
+	rc_patch_info info;
+	char *s = rc_patch_assemble("vec4 output(vec2 uv) { return vec4(1.0); }\n", &parts, &info);
+	CHECK(s != NULL, "assemble");
+	if (!s)
+		return;
+	CHECK(info.has_output == 1, "has_output");
+	CHECK(count_of(s, "float4 rc_output(") + count_of(s, "vec4 rc_output(") == 1, "rc_output defined exactly once");
+	free(s);
+}
+
 static void map_error_internal(void)
 {
 	rc_patch_info info = {1, 1, 1, 120, 10};
@@ -130,6 +153,8 @@ int main(void)
 	user_line0_correct();
 	techniques_present();
 	map_error_user();
+	map_error_past_user();
+	shim_output_detected();
 	map_error_internal();
 	if (fails)
 		printf("%d failures\n", fails);
