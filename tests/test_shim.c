@@ -10,15 +10,15 @@ static void expect(const char *in, const char *want)
 	free(out);
 }
 
-static void splat(void) { expect("vec3 c = vec3(1.0);", "vec3 c = ((float3)(1.0));"); }
+static void splat(void) { expect("vec3 c = vec3(1.0);", "vec3 c = ((1.0) * float3(1.0, 1.0, 1.0));"); }
 
 static void multi_arg_untouched(void) { expect("vec3(1.0, 0.0, a)", "vec3(1.0, 0.0, a)"); }
 
 static void nested_args(void)
 {
-	expect("vec2(sin(t * 2.0))", "((float2)(sin(t * 2.0)))");
-	expect("vec3(f(a, b))", "((float3)(f(a, b)))");
-	expect("vec4(vec3(x))", "((float4)(((float3)(x))))");
+	expect("vec2(sin(t * 2.0))", "((sin(t * 2.0)) * float2(1.0, 1.0))");
+	expect("vec3(f(a, b))", "((f(a, b)) * float3(1.0, 1.0, 1.0))");
+	expect("vec3(length(vec2(x)))", "((length(((x) * float2(1.0, 1.0)))) * float3(1.0, 1.0, 1.0))");
 	expect("vec2(a[i], b)", "vec2(a[i], b)");
 }
 

@@ -175,10 +175,12 @@ static void emit_range(const toks *ts, int i, int end, rc_buf *out)
 				close = match_paren(ts, open, &args);
 			if (close >= 0 && close < end) {
 				if (vecn && args == 1) {
-					rc_buf_printf(out, "((float%d)(", vecn);
+					/* not a (floatN) cast: OBS's GLSL backend passes casts through as invalid GLSL */
+					rc_buf_append(out, "((");
 					emit_newlines(ts, i + 1, open, out);
 					emit_range(ts, open + 1, close, out);
-					rc_buf_append(out, "))");
+					rc_buf_printf(out, ") * float%d(1.0%s))", vecn,
+						      vecn == 2 ? ", 1.0" : vecn == 3 ? ", 1.0, 1.0" : ", 1.0, 1.0, 1.0");
 					i = close + 1;
 					continue;
 				}
