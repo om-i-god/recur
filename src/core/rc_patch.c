@@ -54,6 +54,40 @@ static void detect_stages(const char *s, rc_patch_info *info)
 	}
 }
 
+/* Appends s with every top-level ';' (outside comments, braces and parens) doubled. OBS's effect parser,
+   on a malformed vector initializer such as `vec3 x = ;`, skips to the *next* top-level ';' before
+   reporting; with none left it silently drops the rest of the effect. The extra ';' (a no-op at top
+   level) keeps the error on the user's own line. Line count is unchanged. */
+static void append_guarded(rc_buf *b, const char *s)
+{
+	int depth = 0;
+	const char *run = s;
+	for (const char *p = s; *p;) {
+		if (p[0] == '/' && p[1] == '/') {
+			while (*p && *p != '\n')
+				p++;
+		} else if (p[0] == '/' && p[1] == '*') {
+			p += 2;
+			while (*p && !(p[0] == '*' && p[1] == '/'))
+				p++;
+			if (*p)
+				p += 2;
+		} else {
+			if (*p == '{' || *p == '(')
+				depth++;
+			else if ((*p == '}' || *p == ')') && depth > 0)
+				depth--;
+			else if (*p == ';' && depth == 0) {
+				rc_buf_appendn(b, run, (size_t)(p + 1 - run));
+				rc_buf_append(b, ";");
+				run = p + 1;
+			}
+			p++;
+		}
+	}
+	rc_buf_append(b, run);
+}
+
 static void append_lines(rc_buf *b, const char *s)
 {
 	size_t n = strlen(s);
@@ -83,7 +117,9 @@ char *rc_patch_assemble(const char *user_code, const rc_patch_parts *parts, rc_p
 	info->user_line0 = rc_count_lines(b.s);
 	size_t sl = strlen(shimmed);
 	info->user_lines = sl == 0 ? 0 : rc_count_lines(shimmed) - (shimmed[sl - 1] == '\n' ? 1 : 0);
-	append_lines(&b, shimmed);
+	append_guarded(&b, shimmed);
+	if (sl && shimmed[sl - 1] != '\n')
+		rc_buf_append(&b, "\n");
 	if (!info->has_generate)
 		append_lines(&b, parts->def_generate);
 	if (!info->has_feedback)

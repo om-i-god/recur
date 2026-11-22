@@ -144,6 +144,28 @@ static void map_error_internal(void)
 	free(m);
 }
 
+/* OBS's effect parser skips past the current ';' when a vector initializer is malformed (`vec3 x = ;`) and,
+   finding no later top-level ';', silently drops the rest of the effect. A second ';' after each top-level
+   statement of user code keeps such errors on their own line. */
+static void top_level_semicolons_doubled(void)
+{
+	rc_patch_info info;
+	const char *code = "uniform float a = 1.0; // keep; this\n"
+			   "/* block; */ vec3 x = ;\n"
+			   "float f(float v) { for (int i = 0; i < 2; i++) { v += 1.0; } return v; }\n"
+			   "struct S { float q; };\n";
+	char *s = rc_patch_assemble(code, &parts, &info);
+	CHECK(s != NULL, "assemble");
+	if (!s)
+		return;
+	CHECK(strstr(s, "uniform float a;; // keep; this\n") != NULL, "uniform statement guarded (shim drops the initializer), comment untouched");
+	CHECK(strstr(s, "/* block; */ float3 x = ;;\n") || strstr(s, "/* block; */ vec3 x = ;;\n"), "block comment untouched");
+	CHECK(strstr(s, "for (int i = 0; i < 2; i++) { v += 1.0; } return v; }\n") != NULL, "function body untouched");
+	CHECK(strstr(s, "struct S { float q; };;\n") != NULL, "struct terminator guarded");
+	CHECK(info.user_lines == 4, "line count kept (%d)", info.user_lines);
+	free(s);
+}
+
 int main(void)
 {
 	load_parts();
@@ -156,6 +178,7 @@ int main(void)
 	map_error_past_user();
 	shim_output_detected();
 	map_error_internal();
+	top_level_semicolons_doubled();
 	if (fails)
 		printf("%d failures\n", fails);
 	else

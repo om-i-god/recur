@@ -111,12 +111,12 @@ if(RECUR_BUILD_PLUGIN AND WIN32)
   endif()
 endif()
 
-if(RC_OBS_OK AND EXISTS "${CMAKE_SOURCE_DIR}/src/obs/recur_module.c" AND EXISTS "${CMAKE_SOURCE_DIR}/src/obs/recur_source.c")
+if(RC_OBS_OK)
   rc_obs_module(recur data src/obs/recur_module.c src/obs/recur_source.c)
 endif()
 
 # headless OBS test: loads the source into the real libobs with a throwaway config and renders frames
-if(TARGET recur AND EXISTS "${CMAKE_SOURCE_DIR}/tools/recur_host_test.c")
+if(TARGET recur)
   add_executable(recur_host_test tools/recur_host_test.c)
   target_include_directories(recur_host_test PRIVATE "${OBS_SRC}/libobs" "${GEN_INC}" "${CMAKE_SOURCE_DIR}/deps/simde")
   if(APPLE)
