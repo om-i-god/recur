@@ -19,7 +19,9 @@
 #define RC_DEFAULT_PATCH "default.glsl"
 #define RC_RES_CANVAS 0
 #define RC_RES_CUSTOM -1
+#define RC_COMPILE_REST_S 0.3 /* an edited `code` compiles once it has rested this long */
 #define RC_ERROR_REFRESH_S 0.6 /* a changed error text refreshes the panel after the code rests this long */
+#define RC_MAX_SIZE 4096       /* custom resolution cap */
 
 typedef struct recur_source {
 	obs_source_t *self;
@@ -31,18 +33,25 @@ typedef struct recur_source {
 	float uval[RC_MAX_UNIFORMS][3];
 	float base[RC_C_COUNT];
 	char *code_seen;  /* last code compiled (good or bad), so unchanged code is not recompiled */
+	char *code_want;  /* latest code applied; an edit compiles once it rests (rc_tick) */
 	char *patch_name; /* `patch` setting last applied */
-	pthread_mutex_t input_mutex; /* guards input_name, input_dirty, input_weak */
+	pthread_mutex_t input_mutex; /* guards input_name, input_pending, input_dirty, input_weak */
 	char *input_name;
+	char *input_pending; /* the input's new name after a rename, until the UI thread writes it to settings */
 	obs_weak_source_t *input_weak; /* bound in tick; an active child of this source while bound */
 	int input_dirty;
 	char *input_refused; /* tick thread: input name refused as a cycle, logged once */
 	float alpha, alpha_threshold, alpha_softness;
 
+	/* Settings are written on the UI thread only (rc_queue_settings): obs_data has no lock and the
+	 * properties view writes `code` there on every keystroke. Until written, the source keeps its own. */
+	pthread_mutex_t state_mutex; /* guards err_now, code_pending */
+	char *err_now;               /* current error, "" when none; the properties panel shows it */
+	char *code_pending;          /* a loaded patch's text, until the UI thread writes it to `code` */
+
 	/* properties refresh (update + tick, video thread) */
 	unsigned long long layout_sig; /* patch uniforms, patch name, error yes/no */
-	char *err_shown;               /* last_error as the panel last showed it */
-	char *err_now;                 /* current last_error */
+	char *err_shown;               /* the error as the panel last showed it */
 	double code_time;              /* source time of the last code change */
 	int res, res_w, res_h;
 	volatile int width, height; /* internal resolution */
@@ -50,7 +59,8 @@ typedef struct recur_source {
 	/* graphics thread (tick + render) */
 	double time, pending_dt, input_lookup_time;
 	unsigned tick_seq, stepped_seq;
-	float frame_no, last_dt;
+	double frame_no; /* a float counter would stall at 2^24 */
+	float last_dt;
 	gs_texrender_t *gen_tr, *in_tr, *fb[2];
 	int fb_read; /* fb[fb_read] holds the latest feedback result */
 	int tw, th;  /* size the texrenders were made for */
@@ -86,8 +96,8 @@ static void rc_compute_size(recur_source *f)
 		break;
 	}
 	case RC_RES_CUSTOM:
-		w = f->res_w < 16 ? 16 : f->res_w > 8192 ? 8192 : f->res_w;
-		h = f->res_h < 16 ? 16 : f->res_h > 8192 ? 8192 : f->res_h;
+		w = f->res_w < 16 ? 16 : f->res_w > RC_MAX_SIZE ? RC_MAX_SIZE : f->res_w;
+		h = f->res_h < 16 ? 16 : f->res_h > RC_MAX_SIZE ? RC_MAX_SIZE : f->res_h;
 		break;
 	default: break; /* 720 */
 	}
@@ -118,9 +128,8 @@ static void rc_trim_end(char *s)
 		s[--n] = 0;
 }
 
-/* Compiles `code`; on success swaps in the new effect + uniforms, on failure keeps the old ones.
- * Sets `last_error` in st. */
-static void rc_compile(recur_source *f, obs_data_t *st, const char *code)
+/* Builds the effect for `code`. Returns it with *ul_out (bmem) set, or NULL with *err_out (bmem) set. */
+static gs_effect_t *rc_build(recur_source *f, const char *code, rc_uniform_list **ul_out, char **err_out)
 {
 	rc_uniform_list *ul = bzalloc(sizeof(*ul));
 	char *mapped = NULL;
@@ -159,23 +168,183 @@ static void rc_compile(recur_source *f, obs_data_t *st, const char *code)
 			e = NULL;
 		}
 	}
-
 	if (e) {
-		obs_enter_graphics();
-		gs_effect_destroy(f->effect);
-		f->effect = e;
-		bfree(f->ulist);
-		f->ulist = ul;
-		obs_leave_graphics();
-		obs_data_set_string(st, "last_error", "");
-		blog(LOG_INFO, "[recur] compiled %s", f->patch_name ? f->patch_name : "patch");
+		*ul_out = ul;
+		*err_out = NULL;
 	} else {
 		bfree(ul);
 		rc_trim_end(mapped);
-		obs_data_set_string(st, "last_error", mapped);
-		blog(LOG_WARNING, "[recur] compile failed: %s", mapped);
+		*ul_out = NULL;
+		*err_out = mapped;
 	}
-	bfree(mapped);
+	return e;
+}
+
+/* swaps in a new effect + its uniforms (inside the graphics context, which render holds) */
+static void rc_install(recur_source *f, gs_effect_t *e, rc_uniform_list *ul)
+{
+	obs_enter_graphics();
+	gs_effect_destroy(f->effect);
+	f->effect = e;
+	bfree(f->ulist);
+	f->ulist = ul;
+	obs_leave_graphics();
+}
+
+static long long rc_color_default(const rc_uniform *u)
+{
+	long long def = 0xFF000000LL;
+	for (int c = 0; c < 3; c++) {
+		float v = u->def[c] < 0 ? 0 : u->def[c] > 1 ? 1 : u->def[c];
+		def |= (long long)lroundf(v * 255.0f) << (8 * c);
+	}
+	return def;
+}
+
+static void rc_uniform_key(struct dstr *k, const rc_uniform *u)
+{
+	dstr_copy(k, "u.");
+	dstr_cat(k, u->name);
+}
+
+/* a settings write for the UI thread; NULL fields are left as they are */
+typedef struct {
+	obs_weak_source_t *weak;
+	char *code, *err, *input;
+	rc_uniform_list *defs; /* the patch uniforms' annotation defaults, for the panel */
+} rc_settings_task;
+
+static void rc_settings_task_run(void *param)
+{
+	rc_settings_task *t = param;
+	obs_source_t *s = obs_weak_source_get_source(t->weak);
+	if (s) {
+		recur_source *f = obs_obj_get_data(s); /* NULL while still being created on another thread */
+		obs_data_t *st = obs_source_get_settings(s);
+		struct dstr k = {0};
+		for (int i = 0; t->defs && i < t->defs->count; i++) {
+			const rc_uniform *u = &t->defs->u[i];
+			rc_uniform_key(&k, u);
+			if (u->type == RC_U_BOOL)
+				obs_data_set_default_bool(st, k.array, u->def[0] != 0.0f);
+			else if (u->type == RC_U_COLOR)
+				obs_data_set_default_int(st, k.array, rc_color_default(u));
+			else
+				obs_data_set_default_double(st, k.array, u->def[0]);
+		}
+		dstr_free(&k);
+		if (t->err)
+			obs_data_set_string(st, "last_error", t->err);
+		if (t->code) {
+			obs_data_set_string(st, "code", t->code);
+			if (f) {
+				pthread_mutex_lock(&f->state_mutex);
+				if (f->code_pending && !strcmp(f->code_pending, t->code)) {
+					bfree(f->code_pending);
+					f->code_pending = NULL;
+				}
+				pthread_mutex_unlock(&f->state_mutex);
+			}
+		}
+		if (t->input) {
+			obs_data_set_string(st, "input_source", t->input);
+			if (f) {
+				pthread_mutex_lock(&f->input_mutex);
+				if (f->input_pending && !strcmp(f->input_pending, t->input)) {
+					bfree(f->input_pending);
+					f->input_pending = NULL;
+				}
+				pthread_mutex_unlock(&f->input_mutex);
+			}
+		}
+		obs_data_release(st);
+		/* the panel shows the written text; defaults need no rebuild: a compile that adds controls
+		 * rebuilds the panel after this task, which was queued first */
+		if (t->code || t->input)
+			obs_source_update_properties(s);
+		obs_source_release(s);
+	}
+	obs_weak_source_release(t->weak);
+	bfree(t->code);
+	bfree(t->err);
+	bfree(t->input);
+	bfree(t->defs);
+	bfree(t);
+}
+
+static void rc_queue_settings(recur_source *f, const char *code, const char *err, const char *input,
+			      const rc_uniform_list *defs)
+{
+	rc_settings_task *t = bzalloc(sizeof(*t));
+	t->weak = obs_source_get_weak_source(f->self);
+	t->code = code ? bstrdup(code) : NULL;
+	t->err = err ? bstrdup(err) : NULL;
+	t->input = input ? bstrdup(input) : NULL;
+	t->defs = defs ? bmemdup(defs, sizeof(*defs)) : NULL;
+	obs_queue_task(OBS_TASK_UI, rc_settings_task_run, t, false);
+}
+
+static void rc_set_error(recur_source *f, const char *err)
+{
+	pthread_mutex_lock(&f->state_mutex);
+	bfree(f->err_now);
+	f->err_now = bstrdup(err);
+	pthread_mutex_unlock(&f->state_mutex);
+	rc_queue_settings(f, NULL, err, NULL, NULL);
+}
+
+/* Code that has never compiled (saved broken work at startup): the chosen shipped patch, else the
+ * default one, renders in its place so output is never blank. The user's code and error stay. */
+static void rc_fallback(recur_source *f, const char *code)
+{
+	const char *names[2] = {f->patch_name, RC_DEFAULT_PATCH};
+	for (int i = 0; i < 2 && !f->effect; i++) {
+		if (!names[i] || (i == 1 && names[0] && !strcmp(names[0], RC_DEFAULT_PATCH)))
+			continue;
+		struct dstr rel = {0};
+		dstr_printf(&rel, "patches/%s", names[i]);
+		char *text = rc_module_read(rel.array);
+		dstr_free(&rel);
+		rc_uniform_list *ul = NULL;
+		char *err = NULL;
+		gs_effect_t *e = text && strcmp(text, code) != 0 ? rc_build(f, text, &ul, &err) : NULL;
+		if (e) {
+			rc_install(f, e, ul);
+			blog(LOG_INFO, "[recur] %s stands in until the code compiles", names[i]);
+		}
+		bfree(err);
+		free(text);
+	}
+}
+
+/* Compiles `code`; on success swaps in the new effect + uniforms, on failure keeps the old ones. */
+static void rc_compile(recur_source *f, const char *code)
+{
+	rc_uniform_list *ul = NULL;
+	char *err = NULL;
+	gs_effect_t *e = rc_build(f, code, &ul, &err);
+	if (e) {
+		rc_install(f, e, ul);
+		rc_set_error(f, "");
+		rc_queue_settings(f, NULL, NULL, NULL, ul);
+		blog(LOG_INFO, "[recur] compiled %s", f->patch_name ? f->patch_name : "patch");
+	} else {
+		rc_set_error(f, err);
+		blog(LOG_WARNING, "[recur] compile failed: %s", err);
+		if (!f->effect)
+			rc_fallback(f, code);
+	}
+	bfree(err);
+}
+
+/* compiles code_want if it is not what was compiled last */
+static void rc_compile_wanted(recur_source *f)
+{
+	if (!f->code_want || (f->code_seen && !strcmp(f->code_seen, f->code_want)))
+		return;
+	bfree(f->code_seen);
+	f->code_seen = bstrdup(f->code_want);
+	rc_compile(f, f->code_want);
 }
 
 /* ------------------------------------------------------------------------------------------- settings */
@@ -186,13 +355,8 @@ static const char *rc_get_name(void *unused)
 	return T_("Recur");
 }
 
-static void rc_uniform_key(struct dstr *k, const rc_uniform *u)
-{
-	dstr_copy(k, "u.");
-	dstr_cat(k, u->name);
-}
-
-/* patch uniforms: defaults from the annotations, values from settings (graphics context held) */
+/* patch uniforms: values from settings, else the annotation defaults (graphics context held). No
+ * settings writes here: the UI thread sets the defaults (rc_queue_settings). */
 static void rc_read_uniforms(recur_source *f, obs_data_t *st)
 {
 	if (!f->ulist)
@@ -201,26 +365,19 @@ static void rc_read_uniforms(recur_source *f, obs_data_t *st)
 	for (int i = 0; i < f->ulist->count; i++) {
 		const rc_uniform *u = &f->ulist->u[i];
 		rc_uniform_key(&k, u);
+		int set = obs_data_has_user_value(st, k.array);
 		switch (u->type) {
 		case RC_U_BOOL:
-			obs_data_set_default_bool(st, k.array, u->def[0] != 0.0f);
-			f->uval[i][0] = obs_data_get_bool(st, k.array) ? 1.0f : 0.0f;
+			f->uval[i][0] = set ? (obs_data_get_bool(st, k.array) ? 1.0f : 0.0f) : (u->def[0] != 0.0f);
 			break;
 		case RC_U_COLOR: {
-			long long def = 0xFF000000LL;
-			for (int c = 0; c < 3; c++) {
-				float v = u->def[c] < 0 ? 0 : u->def[c] > 1 ? 1 : u->def[c];
-				def |= (long long)lroundf(v * 255.0f) << (8 * c);
-			}
-			obs_data_set_default_int(st, k.array, def);
-			long long col = obs_data_get_int(st, k.array);
+			long long col = set ? obs_data_get_int(st, k.array) : rc_color_default(u);
 			for (int c = 0; c < 3; c++)
 				f->uval[i][c] = (float)((col >> (8 * c)) & 0xFF) / 255.0f;
 			break;
 		}
 		default:
-			obs_data_set_default_double(st, k.array, u->def[0]);
-			f->uval[i][0] = (float)obs_data_get_double(st, k.array);
+			f->uval[i][0] = set ? (float)obs_data_get_double(st, k.array) : u->def[0];
 			break;
 		}
 	}
@@ -254,37 +411,31 @@ static unsigned long long rc_layout_sig(const rc_uniform_list *ul, const char *p
 	return rc_hash(h, &has_err, sizeof(has_err));
 }
 
-static void rc_update(void *data, obs_data_t *st)
+/* Rebuilds the panel when what it lays out changed: a new patch, a changed set of patch controls, or
+ * entering/leaving the error state. A changed error text waits until the code rests (rc_tick), so
+ * typing is not interrupted by a rebuild per keystroke. */
+static void rc_panel_sync(recur_source *f)
 {
-	recur_source *f = data;
-
-	/* a newly chosen shipped patch replaces the code; empty code loads the chosen patch */
-	const char *patch = obs_data_get_string(st, "patch");
-	if (!rc_patch_name_ok(patch))
-		patch = RC_DEFAULT_PATCH;
-	int patch_changed = f->patch_name && strcmp(f->patch_name, patch) != 0;
-	if (patch_changed || !*obs_data_get_string(st, "code")) {
-		struct dstr rel = {0};
-		dstr_printf(&rel, "patches/%s", patch);
-		char *text = rc_module_read(rel.array);
-		if (text)
-			obs_data_set_string(st, "code", text);
-		else
-			blog(LOG_WARNING, "[recur] could not read %s", rel.array);
-		free(text);
-		dstr_free(&rel);
+	pthread_mutex_lock(&f->state_mutex);
+	char *err = bstrdup(f->err_now ? f->err_now : "");
+	pthread_mutex_unlock(&f->state_mutex);
+	obs_enter_graphics();
+	unsigned long long sig = rc_layout_sig(f->ulist, f->patch_name ? f->patch_name : "", *err != 0);
+	obs_leave_graphics();
+	int refresh = f->layout_sig && sig != f->layout_sig;
+	f->layout_sig = sig;
+	if (!f->err_shown || refresh) {
+		bfree(f->err_shown);
+		f->err_shown = bstrdup(err);
 	}
-	bfree(f->patch_name);
-	f->patch_name = bstrdup(patch);
+	bfree(err);
+	if (refresh)
+		obs_source_update_properties(f->self);
+}
 
-	const char *code = obs_data_get_string(st, "code");
-	if (!f->code_seen || strcmp(f->code_seen, code) != 0) {
-		bfree(f->code_seen);
-		f->code_seen = bstrdup(code);
-		f->code_time = f->time;
-		rc_compile(f, st, code);
-	}
-
+/* values the render reads from settings (graphics context held) */
+static void rc_read_values(recur_source *f, obs_data_t *st)
+{
 	obs_enter_graphics();
 	for (int i = 0; i < RC_C_COUNT; i++)
 		f->base[i] = (float)obs_data_get_double(st, rc_control_def_get((rc_control_id)i)->key);
@@ -296,12 +447,61 @@ static void rc_update(void *data, obs_data_t *st)
 	f->res_w = (int)obs_data_get_int(st, "res_w");
 	f->res_h = (int)obs_data_get_int(st, "res_h");
 	rc_compute_size(f);
-	const char *err = obs_data_get_string(st, "last_error");
-	unsigned long long sig = rc_layout_sig(f->ulist, patch, *err != 0);
 	obs_leave_graphics();
+}
+
+/* Runs on the video thread (OBS defers video sources' updates to the tick) and once from create. It
+ * only reads settings; every write goes through rc_queue_settings. */
+static void rc_update(void *data, obs_data_t *st)
+{
+	recur_source *f = data;
+
+	/* a newly chosen shipped patch replaces the code; empty code loads the chosen patch */
+	const char *patch = obs_data_get_string(st, "patch");
+	if (!rc_patch_name_ok(patch))
+		patch = RC_DEFAULT_PATCH;
+	int patch_changed = f->patch_name && strcmp(f->patch_name, patch) != 0;
+	pthread_mutex_lock(&f->state_mutex);
+	char *code = f->code_pending ? bstrdup(f->code_pending) : NULL; /* not in settings yet */
+	pthread_mutex_unlock(&f->state_mutex);
+	int load = patch_changed || (!code && !*obs_data_get_string(st, "code"));
+	bfree(f->patch_name);
+	f->patch_name = bstrdup(patch);
+	if (load) {
+		struct dstr rel = {0};
+		dstr_printf(&rel, "patches/%s", patch);
+		char *text = rc_module_read(rel.array);
+		if (text) {
+			bfree(code);
+			code = bstrdup(text);
+			pthread_mutex_lock(&f->state_mutex);
+			bfree(f->code_pending);
+			f->code_pending = bstrdup(text);
+			pthread_mutex_unlock(&f->state_mutex);
+			rc_queue_settings(f, text, NULL, NULL, NULL);
+		} else {
+			blog(LOG_WARNING, "[recur] could not read %s", rel.array);
+		}
+		free(text);
+		dstr_free(&rel);
+	}
+	if (!code)
+		code = bstrdup(obs_data_get_string(st, "code"));
+	if (!f->code_want || strcmp(f->code_want, code) != 0) {
+		bfree(f->code_want);
+		f->code_want = code;
+		code = NULL;
+		f->code_time = f->time;
+	}
+	bfree(code);
+	/* the first load and a patch load compile now; an edit compiles once it rests (rc_tick) */
+	if (load || !f->code_seen)
+		rc_compile_wanted(f);
+
+	rc_read_values(f, st);
 
 	pthread_mutex_lock(&f->input_mutex);
-	const char *in = obs_data_get_string(st, "input_source");
+	const char *in = f->input_pending ? f->input_pending : obs_data_get_string(st, "input_source");
 	if (!f->input_name || strcmp(f->input_name, in) != 0) {
 		bfree(f->input_name);
 		f->input_name = bstrdup(in);
@@ -309,19 +509,7 @@ static void rc_update(void *data, obs_data_t *st)
 	}
 	pthread_mutex_unlock(&f->input_mutex);
 
-	/* a new patch, a changed set of patch controls, or entering/leaving the error state rebuilds the
-	 * panel now; a changed error text waits until the code rests (rc_tick), so typing is not
-	 * interrupted by a rebuild per keystroke */
-	int refresh = f->layout_sig && sig != f->layout_sig;
-	f->layout_sig = sig;
-	bfree(f->err_now);
-	f->err_now = bstrdup(err);
-	if (!f->err_shown || refresh) {
-		bfree(f->err_shown);
-		f->err_shown = bstrdup(err);
-	}
-	if (refresh)
-		obs_source_update_properties(f->self);
+	rc_panel_sync(f);
 }
 
 static void rc_defaults(obs_data_t *st)
@@ -452,13 +640,14 @@ static obs_properties_t *rc_properties(void *data)
 	obs_property_list_add_int(p, T_("Resolution.Canvas"), RC_RES_CANVAS);
 	obs_property_list_add_int(p, T_("Resolution.Custom"), RC_RES_CUSTOM);
 	obs_property_set_modified_callback(p, rc_res_changed);
-	obs_properties_add_int(props, "res_w", T_("Resolution.Width"), 16, 8192, 1);
-	obs_properties_add_int(props, "res_h", T_("Resolution.Height"), 16, 8192, 1);
+	obs_properties_add_int(props, "res_w", T_("Resolution.Width"), 16, RC_MAX_SIZE, 1);
+	obs_properties_add_int(props, "res_h", T_("Resolution.Height"), 16, RC_MAX_SIZE, 1);
 
 	p = obs_properties_add_list(props, "input_source", T_("InputSource"), OBS_COMBO_TYPE_LIST,
 				    OBS_COMBO_FORMAT_STRING);
 	obs_property_list_add_string(p, T_("InputSource.None"), "");
 	obs_enum_sources(rc_add_input, p);
+	obs_enum_scenes(rc_add_input, p); /* a scene holding this Recur is refused when bound (rc_bind_input) */
 
 	/* core controls, one group per table group, in table order */
 	obs_properties_t *grp = NULL;
@@ -500,13 +689,17 @@ static obs_properties_t *rc_properties(void *data)
 
 	obs_properties_add_text(props, "code", T_("Code"), OBS_TEXT_MULTILINE);
 
-	obs_data_t *st = f ? obs_source_get_settings(f->self) : NULL;
-	const char *err = st ? obs_data_get_string(st, "last_error") : "";
+	char *err = NULL;
+	if (f) {
+		pthread_mutex_lock(&f->state_mutex);
+		err = bstrdup(f->err_now ? f->err_now : "");
+		pthread_mutex_unlock(&f->state_mutex);
+	}
 	p = obs_properties_add_text(props, "last_error", T_("ShaderError"), OBS_TEXT_INFO);
 	obs_property_text_set_info_type(p, OBS_TEXT_INFO_ERROR);
-	obs_property_set_long_description(p, err);
+	obs_property_set_long_description(p, err ? err : "");
 	obs_property_set_visible(p, err && *err);
-	obs_data_release(st);
+	bfree(err);
 	return props;
 }
 
@@ -522,11 +715,32 @@ static void rc_free_parts(rc_patch_parts *pp)
 	memset(pp, 0, sizeof(*pp));
 }
 
+/* The bound input was renamed: follow it, and save the new name so a restart binds it again. */
+static void rc_on_rename(void *data, calldata_t *cd)
+{
+	recur_source *f = data;
+	const char *nn = calldata_string(cd, "new_name"), *pn = calldata_string(cd, "prev_name");
+	if (!nn || !*nn || !pn || !*pn)
+		return;
+	pthread_mutex_lock(&f->input_mutex);
+	int ours = f->input_name && !strcmp(f->input_name, pn);
+	if (ours) {
+		bfree(f->input_name);
+		f->input_name = bstrdup(nn); /* same source, still bound: no rebind */
+		bfree(f->input_pending);
+		f->input_pending = bstrdup(nn);
+	}
+	pthread_mutex_unlock(&f->input_mutex);
+	if (ours)
+		rc_queue_settings(f, NULL, NULL, nn, NULL);
+}
+
 static void *rc_create(obs_data_t *settings, obs_source_t *source)
 {
 	recur_source *f = bzalloc(sizeof(*f));
 	f->self = source;
 	pthread_mutex_init(&f->input_mutex, NULL);
+	pthread_mutex_init(&f->state_mutex, NULL);
 	f->parts.prelude = rc_module_read("patch/prelude.effect");
 	f->parts.def_generate = rc_module_read("patch/default_generate.effect");
 	f->parts.def_feedback = rc_module_read("patch/default_feedback.effect");
@@ -538,6 +752,7 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 	f->res = 720;
 	rc_compute_size(f);
 	rc_update(f, settings);
+	signal_handler_connect(obs_get_signal_handler(), "source_rename", rc_on_rename, f);
 	return f;
 }
 
@@ -554,15 +769,20 @@ static void rc_destroy_targets(recur_source *f)
 static void rc_destroy(void *data)
 {
 	recur_source *f = data;
+	signal_handler_disconnect(obs_get_signal_handler(), "source_rename", rc_on_rename, f);
 	obs_enter_graphics();
 	rc_destroy_targets(f);
 	gs_effect_destroy(f->effect);
 	obs_leave_graphics();
 	obs_weak_source_release(f->input_weak);
 	pthread_mutex_destroy(&f->input_mutex);
+	pthread_mutex_destroy(&f->state_mutex);
 	rc_free_parts(&f->parts);
 	bfree(f->err_shown);
 	bfree(f->err_now);
+	bfree(f->code_pending);
+	bfree(f->code_want);
+	bfree(f->input_pending);
 	bfree(f->input_refused);
 	bfree(f->ulist);
 	bfree(f->code_seen);
@@ -665,13 +885,27 @@ static void rc_tick(void *data, float seconds)
 	f->pending_dt += seconds;
 	f->tick_seq++;
 	rc_bind_input(f);
+	/* an edit compiles once the code has rested: a compile costs milliseconds of this thread */
+	if (f->code_want && f->code_seen && strcmp(f->code_want, f->code_seen) != 0 &&
+	    f->time - f->code_time >= RC_COMPILE_REST_S) {
+		rc_compile_wanted(f);
+		obs_data_t *st = obs_source_get_settings(f->self);
+		rc_read_values(f, st);
+		obs_data_release(st);
+		rc_panel_sync(f);
+	}
 	/* a changed error text is shown once the code has rested */
-	if (f->err_now && f->err_shown && strcmp(f->err_now, f->err_shown) != 0 &&
-	    f->time - f->code_time >= RC_ERROR_REFRESH_S) {
+	pthread_mutex_lock(&f->state_mutex);
+	int changed = f->err_now && f->err_shown && strcmp(f->err_now, f->err_shown) != 0;
+	char *err = changed ? bstrdup(f->err_now) : NULL;
+	pthread_mutex_unlock(&f->state_mutex);
+	if (changed && f->time - f->code_time >= RC_ERROR_REFRESH_S) {
 		bfree(f->err_shown);
-		f->err_shown = bstrdup(f->err_now);
+		f->err_shown = err;
+		err = NULL;
 		obs_source_update_properties(f->self);
 	}
+	bfree(err);
 }
 
 static uint32_t rc_width(void *data)
@@ -742,7 +976,7 @@ static void rc_set_uniforms(recur_source *f, gs_effect_t *e, int w, int h, gs_te
 		vec2_set(&v, (float)w, (float)h);
 		gs_effect_set_vec2(p, &v);
 	}
-	set_f(e, "iFrame", f->frame_no);
+	set_f(e, "iFrame", (float)f->frame_no);
 	static const char *const zero[] = {"iLevel", "iBass", "iMid", "iHigh", "iOnset", "lfo1", "lfo2", "lfo3", "lfo4"};
 	for (size_t i = 0; i < sizeof(zero) / sizeof(zero[0]); i++)
 		set_f(e, zero[i], 0.0f);
@@ -765,7 +999,11 @@ static void rc_set_uniforms(recur_source *f, gs_effect_t *e, int w, int h, gs_te
 			vec3_set(&c, f->uval[i][0], f->uval[i][1], f->uval[i][2]);
 			gs_effect_set_vec3(up, &c);
 		} else if (u->type == RC_U_BOOL) {
-			gs_effect_set_bool(up, f->uval[i][0] != 0.0f);
+			/* a `bool` takes a bool; a `float` declared @toggle takes 0 or 1 */
+			if (info.type == GS_SHADER_PARAM_BOOL)
+				gs_effect_set_bool(up, f->uval[i][0] != 0.0f);
+			else
+				gs_effect_set_float(up, f->uval[i][0] != 0.0f ? 1.0f : 0.0f);
 		} else {
 			float v = rc_uniform_value(u, f->uval[i][0], fc.macro);
 			if (info.type == GS_SHADER_PARAM_INT)
@@ -827,8 +1065,9 @@ static void rc_render(void *data, gs_effect_t *unused)
 	if (w != f->tw || h != f->th)
 		rc_make_targets(f, w, h);
 
-	/* one feedback step per OBS frame, however many times the source is drawn */
-	if (f->stepped_seq != f->tick_seq) {
+	/* one feedback step per OBS frame, however many times the source is drawn; a first draw before the
+	 * first tick steps too, so it does not show the empty buffer */
+	if (f->stepped_seq != f->tick_seq || f->frame_no == 0.0) {
 		f->stepped_seq = f->tick_seq;
 		float dt = (float)f->pending_dt;
 		f->pending_dt = 0.0;
@@ -846,7 +1085,7 @@ static void rc_render(void *data, gs_effect_t *unused)
 		rc_pass(f->fb[wr], e, "Feedback", w, h);
 		gs_blend_state_pop();
 		f->fb_read = wr;
-		f->frame_no += 1.0f;
+		f->frame_no += 1.0;
 	}
 
 	rc_set_uniforms(f, e, w, h, gs_texrender_get_texture(f->fb[f->fb_read]), gs_texrender_get_texture(f->gen_tr),

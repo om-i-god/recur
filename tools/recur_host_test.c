@@ -2,8 +2,9 @@
  * creates a Recur source and checks it renders, survives broken code and changes resolution.
  *
  *   recur_host_test <recur.plugin | recur.dll> <out_dir> [case]
- * Cases (all, in order, when none is given): default_runs broken_code resize input_late uniforms_exposed
- * input_used input_removed alpha_mode input_cycle all_patches. Each prints
+ * Cases (all, in order, when none is given): default_runs broken_code broken_from_start resize input_late
+ * uniforms_exposed uniform_kinds input_used input_removed input_renamed alpha_mode input_cycle all_patches.
+ * Each prints
  * "PASS <case>" or "FAIL <case>: why"; exits non-zero on any FAIL. Snapped frames go to <out_dir> as .ppm files.
  * macOS uses /Applications/OBS.app. Windows: run from OBS's bin/64bit with OBS_ROOT=<obs dir> and
  * RECUR_DATA=<staged data dir>. RECUR_VERBOSE=1 prints every log line; RECUR_FRAME_MS=1 prints all_patches'
@@ -13,6 +14,7 @@
 #include <obs-module.h>
 #include <graphics/graphics.h>
 #include <util/platform.h>
+#include <util/threading.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +29,7 @@ static char data_dir[1024]; /* the plugin's data folder (holds patches/) */
 static int compile_failed;
 static int cycle_refused;
 static int compiled_ok;
+static int compile_fail_count;
 static char last_fail[4096];
 
 static void log_handler(int lvl, const char *fmt, va_list args, void *p)
@@ -40,10 +43,52 @@ static void log_handler(int lvl, const char *fmt, va_list args, void *p)
 		compiled_ok++;
 	if (strstr(buf, "[recur] compile failed")) {
 		compile_failed = 1;
+		compile_fail_count++;
 		snprintf(last_fail, sizeof(last_fail), "%s", buf);
 	}
 	if (lvl <= LOG_WARNING || strstr(buf, "[recur]") || getenv("RECUR_VERBOSE"))
 		printf("%s\n", buf);
+}
+
+/* The harness's UI thread is main: libobs UI tasks queue here and run between frames (pace), as OBS runs
+ * them on its Qt thread. `ui_hold` keeps them queued, to see what is (not) written before they run. */
+typedef struct {
+	obs_task_t task;
+	void *param;
+} ui_task;
+static pthread_mutex_t ui_mutex;
+static ui_task ui_q[4096];
+static int ui_n, ui_hold;
+
+static void ui_handler(obs_task_t task, void *param, bool wait)
+{
+	if (wait) { /* not used by Recur; run in place */
+		task(param);
+		return;
+	}
+	pthread_mutex_lock(&ui_mutex);
+	if (ui_n < (int)(sizeof(ui_q) / sizeof(ui_q[0])))
+		ui_q[ui_n++] = (ui_task){task, param};
+	else
+		printf("UI task queue full; task dropped\n");
+	pthread_mutex_unlock(&ui_mutex);
+}
+
+static void ui_drain(void)
+{
+	while (!ui_hold) {
+		ui_task t[64];
+		pthread_mutex_lock(&ui_mutex);
+		int n = ui_n < 64 ? ui_n : 64;
+		memcpy(t, ui_q, sizeof(ui_task) * (size_t)n);
+		memmove(ui_q, ui_q + n, sizeof(ui_task) * (size_t)(ui_n - n));
+		ui_n -= n;
+		pthread_mutex_unlock(&ui_mutex);
+		if (!n)
+			return;
+		for (int i = 0; i < n; i++)
+			t[i].task(t[i].param);
+	}
 }
 
 /* one rendered frame of the source */
@@ -131,6 +176,7 @@ static void write_ppm(const frame *f, const char *name)
 static uint64_t next_due;
 static void pace(void)
 {
+	ui_drain();
 	uint64_t now = os_gettime_ns();
 	if (!next_due)
 		next_due = now;
@@ -141,16 +187,26 @@ static void pace(void)
 		next_due = now;
 }
 
-/* Renders n frames; returns the last one kept (pixels) so the caller can check it. */
-static frame run_frames(obs_source_t *src, int n)
+/* Renders n frames; returns the last one kept (pixels) so the caller can check it. With `blank`, every
+ * frame is read back and *blank counts the unread or all-black ones. */
+static frame run_frames_counted(obs_source_t *src, int n, int *blank)
 {
 	frame last = {0};
+	if (blank)
+		*blank = 0;
 	for (int i = 0; i < n; i++) {
 		pace();
 		frame_free(&last);
-		last = render(src, i == n - 1);
+		last = render(src, blank || i == n - 1);
+		if (blank && (!last.rgb || last.sum <= 0))
+			(*blank)++;
 	}
 	return last;
+}
+
+static frame run_frames(obs_source_t *src, int n)
+{
+	return run_frames_counted(src, n, NULL);
 }
 
 static int fails;
@@ -235,15 +291,28 @@ static char *insert_line(const char *code, int n, const char *line)
 	return out;
 }
 
-/* whether the properties panel shows an error mentioning `want` */
-static int panel_error_has(const char *want)
+/* whether the properties panel of `s` shows an error mentioning `want` */
+static int panel_error_of(obs_source_t *s, const char *want)
 {
-	obs_properties_t *props = obs_source_properties(src);
+	obs_properties_t *props = obs_source_properties(s);
 	obs_property_t *ep = props ? obs_properties_get(props, "last_error") : NULL;
 	int shown = ep && obs_property_visible(ep) && obs_property_long_description(ep) &&
 		    strstr(obs_property_long_description(ep), want);
 	obs_properties_destroy(props);
 	return shown;
+}
+
+static int panel_error_has(const char *want)
+{
+	return panel_error_of(src, want);
+}
+
+/* the text of a shipped patch (malloc'd by bmem), or NULL */
+static char *read_patch(const char *name)
+{
+	char path[1200];
+	snprintf(path, sizeof(path), "%s/patches/%s", data_dir, name);
+	return os_quick_read_utf8_file(path);
 }
 
 static void case_broken_code(void)
@@ -269,23 +338,41 @@ static void case_broken_code(void)
 	obs_source_update(src, s); /* OBS applies video sources' updates on its next video tick */
 	obs_data_release(s);
 	free(broken);
-	frame f = run_frames(src, 30);
+	/* settings are written on the UI thread only: held UI tasks leave last_error untouched */
+	ui_hold = 1;
+	int blank = 0;
+	frame f = run_frames_counted(src, 30, &blank);
+	cur = obs_source_get_settings(src);
+	int early_err = *obs_data_get_string(cur, "last_error") != 0;
+	obs_data_release(cur);
+	int panel_early = panel_error_has("line 3");
+	ui_hold = 0;
+	ui_drain();
 	if (!compile_failed || !strstr(last_fail, "line 3")) {
 		frame_free(&f);
+		bfree(good);
 		if (!compile_failed)
 			FAILF(c, "no '[recur] compile failed' log for broken code");
 		FAILF(c, "compile-failed log does not mention line 3: %s", last_fail);
+	}
+	if (early_err || !panel_early) {
+		frame_free(&f);
+		bfree(good);
+		FAILF(c, "with UI tasks held: settings last_error set %d (want 0), panel shows error %d (want 1)",
+		      early_err, panel_early);
 	}
 	cur = obs_source_get_settings(src);
 	int has_err = strstr(obs_data_get_string(cur, "last_error"), "line 3") != NULL;
 	obs_data_release(cur);
 	if (!has_err) {
 		frame_free(&f);
-		FAILF(c, "settings last_error does not mention line 3");
+		bfree(good);
+		FAILF(c, "settings last_error does not mention line 3 once UI tasks ran");
 	}
-	if (!f.rgb || f.sum <= 0) {
+	if (blank) {
 		frame_free(&f);
-		FAILF(c, "blank frame after broken code");
+		bfree(good);
+		FAILF(c, "%d of 30 frames blank or unread after broken code", blank);
 	}
 	write_ppm(&f, "broken");
 	frame_free(&f);
@@ -294,11 +381,13 @@ static void case_broken_code(void)
 		FAILF(c, "the properties do not show the shader error");
 	}
 
-	/* two more broken edits inside the debounce window: only the error text changes, so the panel
-	 * rebuilds once, after the code rests, showing the latest error */
+	/* two more broken edits inside the debounce window: the first is never compiled (the code did not
+	 * rest), only the error text changes, so the panel rebuilds once, after the code rests, showing the
+	 * latest error */
 	signal_handler_t *sh = obs_source_get_signal_handler(src);
 	signal_handler_connect(sh, "update_properties", on_update_properties, NULL);
 	prop_refreshes = 0;
+	compile_fail_count = 0;
 	char *b4 = insert_line(good, 1, "vec3 y = ;"), *b5 = insert_line(good, 2, "vec3 z = ;");
 	bfree(good);
 	obs_data_t *e = obs_data_create();
@@ -317,16 +406,64 @@ static void case_broken_code(void)
 	f = run_frames(src, 48); /* 1.0 s after the last edit */
 	frame_free(&f);
 	long total = prop_refreshes;
+	int compiles = compile_fail_count;
 	signal_handler_disconnect(sh, "update_properties", on_update_properties, NULL);
 	cur = obs_source_get_settings(src);
 	int latest = strstr(obs_data_get_string(cur, "last_error"), "line 2,") != NULL;
 	obs_data_release(cur);
+	if (compiles != 1)
+		FAILF(c, "two edits 0.1 s apart compiled %d times, want 1 (compiles wait for the code to rest)",
+		      compiles);
 	if (early != 0 || total != 1)
 		FAILF(c, "error-text edits refreshed the panel %ld times inside the window, %ld in all; want 0 then 1",
 		      early, total);
 	if (!latest || !panel_error_has("line 2,"))
 		FAILF(c, "after the window the shown error is not the latest (line 2)");
 	printf("PASS %s (error-text refreshes debounced: %ld)\n", c, total);
+}
+
+/* saved code that does not compile, from the very first frame (an OBS restart with broken work): the
+ * shipped patch stands in, the user's code and its error stay */
+static void case_broken_from_start(void)
+{
+	const char *c = "broken_from_start";
+	char *text = read_patch("default.glsl");
+	if (!text)
+		FAILF(c, "could not read patches/default.glsl");
+	char *broken = insert_line(text, 3, "vec3 x = ;");
+	bfree(text);
+	compile_failed = 0;
+	last_fail[0] = 0;
+	obs_data_t *s = obs_data_create();
+	obs_data_set_string(s, "patch", "default.glsl");
+	obs_data_set_string(s, "code", broken);
+	obs_source_t *bs = obs_source_create("recur_source", "broken_start", s, NULL);
+	obs_data_release(s);
+	if (!bs) {
+		free(broken);
+		FAILF(c, "obs_source_create returned NULL");
+	}
+	int blank = 0;
+	frame f = run_frames_counted(bs, 30, &blank);
+	obs_data_t *st = obs_source_get_settings(bs);
+	int kept = !strcmp(obs_data_get_string(st, "code"), broken);
+	int has_err = strstr(obs_data_get_string(st, "last_error"), "line 3") != NULL;
+	obs_data_release(st);
+	int panel = panel_error_of(bs, "line 3");
+	free(broken);
+	if (f.rgb)
+		write_ppm(&f, "broken_start");
+	frame_free(&f);
+	obs_source_release(bs);
+	if (!compile_failed)
+		FAILF(c, "no '[recur] compile failed' log");
+	if (blank)
+		FAILF(c, "%d of 30 frames blank or unread: nothing stands in for code that never compiled", blank);
+	if (!kept)
+		FAILF(c, "the saved code was replaced");
+	if (!has_err || !panel)
+		FAILF(c, "the error is not kept (settings %d, panel %d)", has_err, panel);
+	printf("PASS %s\n", c);
 }
 
 static void case_resize(void)
@@ -346,13 +483,35 @@ static void case_resize(void)
 			frame_free(&f);
 			FAILF(c, "res %d: source is %ux%u, want %dx%d", steps[i].res, w, h, steps[i].w, steps[i].h);
 		}
-		if (!f.rgb || f.sum <= 0 || f.w != steps[i].w) {
+		if (!f.rgb || f.sum <= 0 || f.w != steps[i].w || f.h != steps[i].h) {
 			frame_free(&f);
 			FAILF(c, "res %d: blank or unread frame", steps[i].res);
 		}
 		write_ppm(&f, steps[i].snap);
 		frame_free(&f);
 	}
+	/* custom sizes are capped at 4096 */
+	obs_data_t *s = obs_data_create();
+	obs_data_set_int(s, "res", -1);
+	obs_data_set_int(s, "res_w", 5000);
+	obs_data_set_int(s, "res_h", 300);
+	obs_source_update(src, s);
+	obs_data_release(s);
+	frame f = run_frames(src, 5);
+	uint32_t cw = obs_source_get_width(src), ch = obs_source_get_height(src);
+	int fok = f.rgb && f.sum > 0 && f.w == 4096 && f.h == 300;
+	frame_free(&f);
+	obs_properties_t *props = obs_source_properties(src);
+	obs_property_t *pw = obs_properties_get(props, "res_w"), *ph = obs_properties_get(props, "res_h");
+	int wmax = pw ? obs_property_int_max(pw) : 0, hmax = ph ? obs_property_int_max(ph) : 0;
+	obs_properties_destroy(props);
+	set_int("res", 720);
+	f = run_frames(src, 3);
+	frame_free(&f);
+	if (cw != 4096 || ch != 300 || !fok)
+		FAILF(c, "custom 5000x300: source is %ux%u (frame ok %d), want 4096x300", cw, ch, fok);
+	if (wmax != 4096 || hmax != 4096)
+		FAILF(c, "custom size property max %dx%d, want 4096x4096", wmax, hmax);
 	printf("PASS %s\n", c);
 }
 
@@ -447,7 +606,7 @@ static void case_uniforms_exposed(void)
 	compile_failed = 0;
 	set_str("code", patched);
 	free(patched);
-	frame f = run_frames(src, 5);
+	frame f = run_frames(src, 30); /* edits compile once the code rests (0.3 s) */
 	frame_free(&f);
 	if (compile_failed)
 		FAILF(c, "patch with `warp` did not compile: %s", last_fail);
@@ -470,6 +629,95 @@ static void case_uniforms_exposed(void)
 	if (has_err)
 		FAILF(c, "the shader error line is visible with no error");
 	printf("PASS %s (label '%s')\n", c, label);
+}
+
+/* toggle-float, bool and colour uniforms reach the shader: each colours its half of the frame */
+static const char *kinds_patch = "uniform float flag = 1.0; // @toggle\n"
+				 "uniform bool lit = true;\n"
+				 "uniform vec3 tint = vec3(1.0, 0.0, 1.0); // @color\n"
+				 "vec4 output(vec2 uv) {\n"
+				 "    vec3 right = lit ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);\n"
+				 "    return vec4(uv.x < 0.5 ? tint * flag : right, 1.0);\n"
+				 "}\n";
+
+static void px_at(const frame *f, int x, int y, int *rgb)
+{
+	const uint8_t *p = f->rgb + ((size_t)y * f->w + x) * 3;
+	rgb[0] = p[0];
+	rgb[1] = p[1];
+	rgb[2] = p[2];
+}
+
+/* pixel matches a 0/1 colour within a margin */
+static int px_is(const int *rgb, int r, int g, int b)
+{
+	int want[3] = {r, g, b};
+	for (int i = 0; i < 3; i++)
+		if (want[i] ? rgb[i] < 200 : rgb[i] > 50)
+			return 0;
+	return 1;
+}
+
+static void case_uniform_kinds(void)
+{
+	const char *c = "uniform_kinds";
+	compile_failed = 0;
+	obs_data_t *s = obs_data_create();
+	obs_data_set_string(s, "code", kinds_patch);
+	obs_source_t *ks = obs_source_create("recur_source", "kinds", s, NULL);
+	obs_data_release(s);
+	if (!ks)
+		FAILF(c, "obs_source_create returned NULL");
+	static const struct {
+		int flag, lit;
+		long long tint; /* ABGR */
+		int l[3], r[3];
+		const char *what;
+	} steps[] = {
+		{1, 1, -1, {1, 0, 1}, {0, 1, 0}, "defaults (toggle on, bool true, magenta)"},
+		{0, 0, 0xFF00FFFFLL, {0, 0, 0}, {0, 0, 1}, "toggle off, bool false"},
+		{1, 0, 0xFF00FFFFLL, {1, 1, 0}, {0, 0, 1}, "toggle on, tint yellow"},
+	};
+	char why[256] = "";
+	for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]) && !*why; i++) {
+		if (i) {
+			obs_data_t *u = obs_data_create();
+			obs_data_set_bool(u, "u.flag", steps[i].flag);
+			obs_data_set_bool(u, "u.lit", steps[i].lit);
+			obs_data_set_int(u, "u.tint", steps[i].tint);
+			obs_source_update(ks, u);
+			obs_data_release(u);
+		}
+		frame f = run_frames(ks, 10);
+		if (!f.rgb) {
+			snprintf(why, sizeof(why), "%s: could not read frame back", steps[i].what);
+		} else {
+			int l[3], r[3];
+			px_at(&f, f.w / 4, f.h / 2, l);
+			px_at(&f, 3 * f.w / 4, f.h / 2, r);
+			if (!px_is(l, steps[i].l[0], steps[i].l[1], steps[i].l[2]) ||
+			    !px_is(r, steps[i].r[0], steps[i].r[1], steps[i].r[2]))
+				snprintf(why, sizeof(why), "%s: left (%d, %d, %d) right (%d, %d, %d)", steps[i].what, l[0],
+					 l[1], l[2], r[0], r[1], r[2]);
+			if (i == 0)
+				write_ppm(&f, "uniform_kinds");
+		}
+		frame_free(&f);
+	}
+	obs_properties_t *props = obs_source_properties(ks);
+	obs_property_t *pf = obs_properties_get(props, "u.flag"), *pl = obs_properties_get(props, "u.lit"),
+		       *pt = obs_properties_get(props, "u.tint");
+	int kinds_ok = pf && pl && pt && obs_property_get_type(pf) == OBS_PROPERTY_BOOL &&
+		       obs_property_get_type(pl) == OBS_PROPERTY_BOOL && obs_property_get_type(pt) == OBS_PROPERTY_COLOR;
+	obs_properties_destroy(props);
+	obs_source_release(ks);
+	if (compile_failed)
+		FAILF(c, "kinds patch did not compile: %s", last_fail);
+	if (*why)
+		FAILF(c, "%s", why);
+	if (!kinds_ok)
+		FAILF(c, "u.flag/u.lit should be checkboxes and u.tint a colour picker");
+	printf("PASS %s\n", c);
 }
 
 static obs_source_t *in_src;
@@ -545,7 +793,54 @@ static void case_input_removed(void)
 	printf("PASS %s\n", c);
 }
 
-/* transparency: dark areas key out when on; fully opaque when off */
+/* the bound input is renamed: the saved settings follow, so a restart (re-created from them) binds it */
+static void case_input_renamed(void)
+{
+	const char *c = "input_renamed";
+	obs_data_t *cs = obs_data_create();
+	obs_data_set_int(cs, "color", 0xFFFF00FF); /* ABGR: magenta */
+	obs_data_set_int(cs, "width", 1280);
+	obs_data_set_int(cs, "height", 720);
+	obs_source_t *in = obs_source_create("color_source_v3", "ren_in", cs, NULL);
+	obs_data_release(cs);
+	if (!in)
+		FAILF(c, "could not create color_source_v3");
+	obs_data_t *s = obs_data_create();
+	obs_data_set_string(s, "input_source", "ren_in");
+	obs_data_set_double(s, "inputMix", 1.0);
+	obs_source_t *rs = obs_source_create("recur_source", "rename_test", s, NULL);
+	obs_data_release(s);
+	frame f = run_frames(rs, 10);
+	frame_free(&f);
+	obs_source_set_name(in, "ren_in_renamed");
+	f = run_frames(rs, 10);
+	frame_free(&f);
+	obs_data_t *saved = obs_save_source(rs);
+	obs_data_t *st = obs_data_get_obj(saved, "settings");
+	char name[128];
+	snprintf(name, sizeof(name), "%s", obs_data_get_string(st, "input_source"));
+	obs_data_release(st);
+	obs_source_release(rs);
+	ui_drain();
+	obs_source_t *rs2 = obs_load_source(saved);
+	obs_data_release(saved);
+	f = run_frames(rs2, 30);
+	int rgb[3] = {0, 0, 0}, ok = f.rgb != NULL;
+	if (ok)
+		px_at(&f, f.w / 2, f.h / 2, rgb);
+	frame_free(&f);
+	obs_source_release(rs2);
+	obs_source_remove(in);
+	obs_source_release(in);
+	if (strcmp(name, "ren_in_renamed") != 0)
+		FAILF(c, "saved input_source is '%s', want 'ren_in_renamed'", name);
+	if (!ok || !px_is(rgb, 1, 0, 1))
+		FAILF(c, "re-created source's centre (%d, %d, %d) is not the magenta input", rgb[0], rgb[1], rgb[2]);
+	printf("PASS %s\n", c);
+}
+
+/* transparency: dark areas key out and bright ones stay when on; fully opaque when off. The threshold
+ * splits the default patch's frame (most of it is near black, a quarter has luma above 0.05). */
 static void case_alpha_mode(void)
 {
 	const char *c = "alpha_mode";
@@ -556,8 +851,8 @@ static void case_alpha_mode(void)
 	reload_default();
 	obs_data_t *s = obs_data_create();
 	obs_data_set_bool(s, "alpha", true);
-	obs_data_set_double(s, "alpha_threshold", 0.9);
-	obs_data_set_double(s, "alpha_softness", 0.05);
+	obs_data_set_double(s, "alpha_threshold", 0.02);
+	obs_data_set_double(s, "alpha_softness", 0.02);
 	obs_source_update(src, s);
 	obs_data_release(s);
 	frame f = run_frames(src, 60);
@@ -565,13 +860,16 @@ static void case_alpha_mode(void)
 		frame_free(&f);
 		FAILF(c, "could not read frame back");
 	}
-	size_t n = (size_t)f.w * f.h, clear = 0;
-	for (size_t i = 0; i < n; i++)
+	size_t n = (size_t)f.w * f.h, clear = 0, solid = 0;
+	for (size_t i = 0; i < n; i++) {
 		clear += f.alpha[i] < 50;
+		solid += f.alpha[i] > 200;
+	}
 	frame_free(&f);
-	double pct = 100.0 * (double)clear / (double)n;
-	if (clear * 5 < n)
-		FAILF(c, "alpha on: only %.1f%% of pixels have alpha < 50, want >= 20%%", pct);
+	double pct = 100.0 * (double)clear / (double)n, spct = 100.0 * (double)solid / (double)n;
+	if (clear * 5 < n || solid * 10 < n)
+		FAILF(c, "alpha on: %.1f%% of pixels have alpha < 50 (want >= 20%%), %.1f%% alpha > 200 (want >= 10%%)",
+		      pct, spct);
 
 	set_bool("alpha", false);
 	f = run_frames(src, 10);
@@ -586,7 +884,7 @@ static void case_alpha_mode(void)
 	frame_free(&f);
 	if (opaque != m)
 		FAILF(c, "alpha off: %zu of %zu pixels are not opaque", m - opaque, m);
-	printf("PASS %s (%.1f%% keyed out)\n", c, pct);
+	printf("PASS %s (%.1f%% keyed out, %.1f%% kept)\n", c, pct, spct);
 }
 
 /* the input is a scene that contains this Recur: refused, no recursion, the source keeps rendering */
@@ -601,6 +899,13 @@ static void case_input_cycle(void)
 		obs_scene_release(scene);
 		FAILF(c, "could not add the Recur source to a scene");
 	}
+	/* scenes are offered as inputs */
+	obs_properties_t *props = obs_source_properties(src);
+	obs_property_t *lp = obs_properties_get(props, "input_source");
+	int listed = 0;
+	for (size_t i = 0; lp && i < obs_property_list_item_count(lp); i++)
+		listed |= !strcmp(obs_property_list_item_string(lp, i), "cycle");
+	obs_properties_destroy(props);
 	cycle_refused = 0;
 	set_str("input_source", "cycle");
 	frame f = run_frames(src, 30);
@@ -620,6 +925,8 @@ static void case_input_cycle(void)
 		FAILF(c, "want exactly one 'contains this Recur source' log, got %d", cycle_refused);
 	if (scene_active)
 		FAILF(c, "the scene was activated as Recur's input");
+	if (!listed)
+		FAILF(c, "the scene 'cycle' is not in the input list");
 	printf("PASS %s\n", c);
 }
 
@@ -861,6 +1168,7 @@ int main(int argc, char **argv)
 	out_dir = argv[2];
 	os_mkdirs(out_dir);
 	base_set_log_handler(log_handler, NULL);
+	pthread_mutex_init(&ui_mutex, NULL);
 	char cfg[1024];
 	snprintf(cfg, sizeof(cfg), "%s/obs-config", out_dir);
 	os_mkdirs(cfg);
@@ -868,6 +1176,7 @@ int main(int argc, char **argv)
 		printf("FAIL obs_startup\n");
 		return 1;
 	}
+	obs_set_ui_task_handler(ui_handler);
 #ifdef _WIN32
 	const char *root = getenv("OBS_ROOT");
 	if (!root) {
@@ -927,10 +1236,19 @@ int main(int argc, char **argv)
 	static const struct {
 		const char *name;
 		void (*fn)(void);
-	} cases[] = {{"default_runs", case_default_runs}, {"broken_code", case_broken_code}, {"resize", case_resize}, {"input_late", case_input_late},
-		       {"uniforms_exposed", case_uniforms_exposed}, {"input_used", case_input_used},
-		       {"input_removed", case_input_removed}, {"alpha_mode", case_alpha_mode},
-		       {"input_cycle", case_input_cycle}, {"all_patches", case_all_patches}};
+	} cases[] = {{"default_runs", case_default_runs},
+		       {"broken_code", case_broken_code},
+		       {"broken_from_start", case_broken_from_start},
+		       {"resize", case_resize},
+		       {"input_late", case_input_late},
+		       {"uniforms_exposed", case_uniforms_exposed},
+		       {"uniform_kinds", case_uniform_kinds},
+		       {"input_used", case_input_used},
+		       {"input_removed", case_input_removed},
+		       {"input_renamed", case_input_renamed},
+		       {"alpha_mode", case_alpha_mode},
+		       {"input_cycle", case_input_cycle},
+		       {"all_patches", case_all_patches}};
 	int ran = 0;
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		/* later cases build on default_runs' source */
@@ -946,6 +1264,7 @@ int main(int argc, char **argv)
 
 	obs_set_output_source(0, NULL);
 	obs_source_release(src);
+	ui_drain();
 	obs_shutdown();
 	printf(fails ? "RECUR HOST TEST FAILED (%d)\n" : "RECUR HOST TEST PASSED\n", fails);
 	return fails ? 1 : 0;
