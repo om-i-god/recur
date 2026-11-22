@@ -12,6 +12,14 @@ static void expect(const char *in, const char *want)
 
 static void splat(void) { expect("vec3 c = vec3(1.0);", "vec3 c = ((1.0) * float3(1.0, 1.0, 1.0));"); }
 
+/* single-arg vecN(...) is a scalar splat only: the shim has no types, so a vector argument (truncation)
+ * becomes a vector multiply, a type error on GL. Truncation is written as a swizzle (v4.xyz). */
+static void vector_arg_pinned(void)
+{
+	expect("vec3(v4)", "((v4) * float3(1.0, 1.0, 1.0))");
+	expect("vec3(v4.xyz)", "((v4.xyz) * float3(1.0, 1.0, 1.0))");
+}
+
 static void multi_arg_untouched(void) { expect("vec3(1.0, 0.0, a)", "vec3(1.0, 0.0, a)"); }
 
 static void nested_args(void)
@@ -81,6 +89,7 @@ static void line_count_preserved(void)
 int main(void)
 {
 	splat();
+	vector_arg_pinned();
 	multi_arg_untouched();
 	nested_args();
 	atan2_rewrite();

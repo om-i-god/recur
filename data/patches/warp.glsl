@@ -13,6 +13,7 @@ uniform float bands = 7.0; // @range 2 16 @step 0.5 @label "Band Count"
 uniform float bandWidth = 0.22; // @range 0.05 0.9 @step 0.01 @label "Band Width"
 // @group Trails
 uniform float trailKeep = 0.95; // @range 0.8 1 @step 0.005 @label "Trail Length"
+uniform float trailHue = 0.004; // @range 0 0.03 @step 0.001 @label "Trail Hue Drift"
 
 // value noise on a sin-free hash (cheaper than the prelude's noise; 13 lookups a pixel here)
 float warp_hash(vec2 p)
@@ -84,7 +85,7 @@ vec4 feedback(vec2 uv)
 	vec2 d = uv - 0.5;
 	vec2 p = rot(d, rotate) / zoom + 0.5 - flow * (0.003 + 0.012 * trailSwirl) * vec2(iResolution.y / iResolution.x, 1.0);
 	vec3 c = prev(p).rgb * (decay * trailKeep);
-	c = hue_rotate(c, hueShift + 0.004);
+	c = hue_rotate(c, hueShift + trailHue);
 	// the brighter of trail and band wins whole, so the colours stay pure where they cross
 	vec3 g = gen(uv).rgb;
 	c = mix(c, g, step(luma(c), luma(g)));
