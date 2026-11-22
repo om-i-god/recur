@@ -12,7 +12,7 @@ endif()
 
 option(RECUR_BUILD_PLUGIN "Build the OBS plugin (needs deps/obs-studio headers + OBS.app)" ON)
 
-file(GLOB RC_CORE_SRC "${CMAKE_SOURCE_DIR}/src/core/*.c")
+file(GLOB RC_CORE_SRC CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/core/*.c")
 add_library(rc_core STATIC ${RC_CORE_SRC})
 target_include_directories(rc_core PUBLIC src)
 set_target_properties(rc_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -38,6 +38,7 @@ function(rc_test name)
 endfunction()
 
 rc_test(str)
+rc_test(annot)
 
 # rc_obs_module(<target> <data dir> <sources...>): an OBS plugin module linked against rc_core.
 # macOS: <target>.plugin bundle with <data dir> in Contents/Resources. Windows: <target>.dll staged as
