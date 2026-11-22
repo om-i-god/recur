@@ -2,6 +2,7 @@
 #include "check.h"
 #include "core/rc_annot.h"
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 static int near(float a, float b) { return fabsf(a - b) < 1e-5f; }
@@ -79,6 +80,21 @@ static void builtin_name_rejected(void)
 	CHECK(!rc_is_builtin_name("warp") && !rc_is_builtin_name("macro9"), "non-names");
 }
 
+/* prelude helpers, stage names and prelude types are reserved too: a uniform using one gets the clear error */
+static void prelude_names_rejected(void)
+{
+	static const char *const names[] = {"prev", "gen", "input", "output", "rc_input", "rc_output", "rot",
+					    "hsv2rgb", "rgb2hsv", "hue_rotate", "noise", "palette", "luma", "rc_mod",
+					    "rc_hash", "rcSampler", "VSDefault", "VertData"};
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		char code[96], want[64];
+		snprintf(code, sizeof code, "uniform float %s;\n", names[i]);
+		snprintf(want, sizeof want, "'%s' is a built-in", names[i]);
+		rc_uniform_list l;
+		CHECK(rc_annot_parse(code, &l) == -1 && strstr(l.error, want), "%s: err '%s'", names[i], l.error);
+	}
+}
+
 static void bad_macro_rejected(void)
 {
 	rc_uniform_list l;
@@ -150,6 +166,7 @@ int main(void)
 	kinds();
 	order_preserved();
 	builtin_name_rejected();
+	prelude_names_rejected();
 	bad_macro_rejected();
 	duplicate_rejected();
 	vec3_without_color_rejected();
