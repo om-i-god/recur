@@ -5,6 +5,7 @@
 #include <util/platform.h>
 #include <util/bmem.h>
 #include <util/dstr.h>
+#include <util/threading.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +19,7 @@
 #define RC_DEFAULT_PATCH "default.glsl"
 #define RC_RES_CANVAS 0
 #define RC_RES_CUSTOM -1
+#define RC_ERROR_REFRESH_S 0.6 /* a changed error text refreshes the panel after the code rests this long */
 
 typedef struct recur_source {
 	obs_source_t *self;
@@ -30,11 +32,17 @@ typedef struct recur_source {
 	float base[RC_C_COUNT];
 	char *code_seen;  /* last code compiled (good or bad), so unchanged code is not recompiled */
 	char *patch_name; /* `patch` setting last applied */
+	pthread_mutex_t input_mutex; /* guards input_name, input_dirty, input_weak */
 	char *input_name;
-	obs_weak_source_t *input_weak; /* graphics thread; the input is kept showing while bound */
-	float alpha, alpha_threshold, alpha_softness;
-	unsigned long long layout_sig; /* controls the properties panel shows (patch uniforms + error) */
+	obs_weak_source_t *input_weak; /* bound in tick; an active child of this source while bound */
 	int input_dirty;
+	float alpha, alpha_threshold, alpha_softness;
+
+	/* properties refresh (update + tick, video thread) */
+	unsigned long long layout_sig; /* patch uniforms, patch name, error yes/no */
+	char *err_shown;               /* last_error as the panel last showed it */
+	char *err_now;                 /* current last_error */
+	double code_time;              /* source time of the last code change */
 	int res, res_w, res_h;
 	volatile int width, height; /* internal resolution */
 
@@ -227,7 +235,7 @@ static unsigned long long rc_hash(unsigned long long h, const void *p, size_t n)
 }
 
 /* what the properties panel depends on beyond the static controls */
-static unsigned long long rc_layout_sig(const rc_uniform_list *ul, const char *patch, const char *err)
+static unsigned long long rc_layout_sig(const rc_uniform_list *ul, const char *patch, int has_err)
 {
 	unsigned long long h = 14695981039346656037ull;
 	for (int i = 0; ul && i < ul->count; i++) {
@@ -242,7 +250,7 @@ static unsigned long long rc_layout_sig(const rc_uniform_list *ul, const char *p
 		h = rc_hash(h, &u->macro, sizeof(u->macro));
 	}
 	h = rc_hash(h, patch, strlen(patch) + 1);
-	return rc_hash(h, err, strlen(err) + 1);
+	return rc_hash(h, &has_err, sizeof(has_err));
 }
 
 static void rc_update(void *data, obs_data_t *st)
@@ -272,6 +280,7 @@ static void rc_update(void *data, obs_data_t *st)
 	if (!f->code_seen || strcmp(f->code_seen, code) != 0) {
 		bfree(f->code_seen);
 		f->code_seen = bstrdup(code);
+		f->code_time = f->time;
 		rc_compile(f, st, code);
 	}
 
@@ -286,17 +295,30 @@ static void rc_update(void *data, obs_data_t *st)
 	f->res_w = (int)obs_data_get_int(st, "res_w");
 	f->res_h = (int)obs_data_get_int(st, "res_h");
 	rc_compute_size(f);
+	const char *err = obs_data_get_string(st, "last_error");
+	unsigned long long sig = rc_layout_sig(f->ulist, patch, *err != 0);
+	obs_leave_graphics();
+
+	pthread_mutex_lock(&f->input_mutex);
 	const char *in = obs_data_get_string(st, "input_source");
 	if (!f->input_name || strcmp(f->input_name, in) != 0) {
 		bfree(f->input_name);
 		f->input_name = bstrdup(in);
 		f->input_dirty = 1;
 	}
-	unsigned long long sig = rc_layout_sig(f->ulist, patch, obs_data_get_string(st, "last_error"));
+	pthread_mutex_unlock(&f->input_mutex);
+
+	/* a new patch, a changed set of patch controls, or entering/leaving the error state rebuilds the
+	 * panel now; a changed error text waits until the code rests (rc_tick), so typing is not
+	 * interrupted by a rebuild per keystroke */
 	int refresh = f->layout_sig && sig != f->layout_sig;
 	f->layout_sig = sig;
-	obs_leave_graphics();
-	/* a new patch, a changed set of patch controls or a new error: rebuild the panel */
+	bfree(f->err_now);
+	f->err_now = bstrdup(err);
+	if (!f->err_shown || refresh) {
+		bfree(f->err_shown);
+		f->err_shown = bstrdup(err);
+	}
 	if (refresh)
 		obs_source_update_properties(f->self);
 }
@@ -503,6 +525,7 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 {
 	recur_source *f = bzalloc(sizeof(*f));
 	f->self = source;
+	pthread_mutex_init(&f->input_mutex, NULL);
 	f->parts.prelude = rc_module_read("patch/prelude.effect");
 	f->parts.def_generate = rc_module_read("patch/default_generate.effect");
 	f->parts.def_feedback = rc_module_read("patch/default_feedback.effect");
@@ -534,17 +557,86 @@ static void rc_destroy(void *data)
 	rc_destroy_targets(f);
 	gs_effect_destroy(f->effect);
 	obs_leave_graphics();
-	obs_source_t *in = obs_weak_source_get_source(f->input_weak);
-	if (in)
-		obs_source_dec_showing(in);
-	obs_source_release(in);
 	obs_weak_source_release(f->input_weak);
+	pthread_mutex_destroy(&f->input_mutex);
 	rc_free_parts(&f->parts);
+	bfree(f->err_shown);
+	bfree(f->err_now);
 	bfree(f->ulist);
 	bfree(f->code_seen);
 	bfree(f->patch_name);
 	bfree(f->input_name);
 	bfree(f);
+}
+
+/* strong ref to the bound input, or NULL (a removed source counts as none) */
+static obs_source_t *rc_input_get(recur_source *f)
+{
+	pthread_mutex_lock(&f->input_mutex);
+	obs_source_t *in = obs_weak_source_get_source(f->input_weak);
+	pthread_mutex_unlock(&f->input_mutex);
+	if (in && obs_source_removed(in)) {
+		obs_source_release(in);
+		in = NULL;
+	}
+	return in;
+}
+
+/* Binds the named input (tick thread, outside the graphics context). The input is an active child of
+ * this source, so libobs shows/activates it exactly while Recur itself is shown/active. */
+static void rc_bind_input(recur_source *f)
+{
+	obs_source_t *cur = rc_input_get(f);
+	pthread_mutex_lock(&f->input_mutex);
+	/* the named source may not exist yet (scene collection load), may have been removed or re-created
+	 * under the same name: look it up again, four times a second (a cheap name lookup) */
+	if (!cur && f->input_name && *f->input_name && f->time - f->input_lookup_time >= 0.25)
+		f->input_dirty = 1;
+	int dirty = f->input_dirty;
+	char *name = dirty && f->input_name ? bstrdup(f->input_name) : NULL;
+	f->input_dirty = 0;
+	pthread_mutex_unlock(&f->input_mutex);
+	if (!dirty) {
+		obs_source_release(cur);
+		return;
+	}
+	f->input_lookup_time = f->time;
+
+	obs_source_t *s = name && *name ? obs_get_source_by_name(name) : NULL;
+	bfree(name);
+	if (s && (s == f->self || rc_is_recur(s) || obs_source_removed(s))) {
+		obs_source_release(s);
+		s = NULL;
+	}
+	pthread_mutex_lock(&f->input_mutex);
+	obs_weak_source_t *old = f->input_weak;
+	obs_source_t *old_src = obs_weak_source_get_source(old);
+	f->input_weak = s ? obs_source_get_weak_source(s) : NULL;
+	pthread_mutex_unlock(&f->input_mutex);
+	if (old_src)
+		obs_source_remove_active_child(f->self, old_src);
+	obs_source_release(old_src);
+	obs_weak_source_release(old);
+	if (s && !obs_source_add_active_child(f->self, s)) { /* would recurse */
+		pthread_mutex_lock(&f->input_mutex);
+		obs_weak_source_release(f->input_weak);
+		f->input_weak = NULL;
+		pthread_mutex_unlock(&f->input_mutex);
+	}
+	obs_source_release(s);
+	obs_source_release(cur);
+}
+
+static void rc_enum_active(void *data, obs_source_enum_proc_t cb, void *param)
+{
+	recur_source *f = data;
+	/* the bound input even when removed: until it is unbound its show/active counts must stay balanced */
+	pthread_mutex_lock(&f->input_mutex);
+	obs_source_t *in = obs_weak_source_get_source(f->input_weak);
+	pthread_mutex_unlock(&f->input_mutex);
+	if (in)
+		cb(f->self, in, param);
+	obs_source_release(in);
 }
 
 static void rc_tick(void *data, float seconds)
@@ -555,6 +647,14 @@ static void rc_tick(void *data, float seconds)
 	f->time += seconds;
 	f->pending_dt += seconds;
 	f->tick_seq++;
+	rc_bind_input(f);
+	/* a changed error text is shown once the code has rested */
+	if (f->err_now && f->err_shown && strcmp(f->err_now, f->err_shown) != 0 &&
+	    f->time - f->code_time >= RC_ERROR_REFRESH_S) {
+		bfree(f->err_shown);
+		f->err_shown = bstrdup(f->err_now);
+		obs_source_update_properties(f->self);
+	}
 }
 
 static uint32_t rc_width(void *data)
@@ -679,28 +779,7 @@ static void rc_pass(gs_texrender_t *tr, gs_effect_t *e, const char *tech, int w,
 /* the input source, stretched to the internal resolution, or transparent */
 static void rc_render_input(recur_source *f, int w, int h)
 {
-	obs_source_t *in = f->input_weak ? obs_weak_source_get_source(f->input_weak) : NULL;
-	/* the named source may not exist yet (scene collection load) or may have been re-created under the
-	 * same name: look it up again, four times a second (a cheap name lookup) */
-	if (!in && f->input_name && *f->input_name && f->time - f->input_lookup_time >= 0.25)
-		f->input_dirty = 1;
-	if (f->input_dirty) {
-		f->input_dirty = 0;
-		f->input_lookup_time = f->time;
-		if (in)
-			obs_source_dec_showing(in);
-		obs_source_release(in);
-		in = NULL;
-		obs_weak_source_release(f->input_weak);
-		f->input_weak = NULL;
-		obs_source_t *s = f->input_name && *f->input_name ? obs_get_source_by_name(f->input_name) : NULL;
-		if (s && s != f->self && !rc_is_recur(s)) {
-			f->input_weak = obs_source_get_weak_source(s);
-			in = obs_source_get_ref(s);
-			obs_source_inc_showing(in);
-		}
-		obs_source_release(s);
-	}
+	obs_source_t *in = rc_input_get(f);
 	uint32_t iw = in ? obs_source_get_width(in) : 0, ih = in ? obs_source_get_height(in) : 0;
 	gs_texrender_reset(f->in_tr);
 	if (gs_texrender_begin(f->in_tr, w, h)) {
@@ -768,6 +847,7 @@ struct obs_source_info recur_source_info = {
 	.update = rc_update,
 	.get_defaults = rc_defaults,
 	.get_properties = rc_properties,
+	.enum_active_sources = rc_enum_active,
 	.video_tick = rc_tick,
 	.video_render = rc_render,
 	.get_width = rc_width,

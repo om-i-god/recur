@@ -190,6 +190,45 @@ static void case_default_runs(void)
 	printf("PASS %s (frame diff %.2f%% of max)\n", c, 100.0 * (double)diff / (double)max);
 }
 
+static volatile long prop_refreshes;
+static void on_update_properties(void *p, calldata_t *cd)
+{
+	(void)p;
+	(void)cd;
+	prop_refreshes++;
+}
+
+/* `code` with `line` inserted as line n (1-based); malloc'd */
+static char *insert_line(const char *code, int n, const char *line)
+{
+	char *out = malloc(strlen(code) + strlen(line) + 4);
+	const char *p = code;
+	for (int i = 0; i < n - 1 && *p; i++) {
+		const char *nl = strchr(p, '\n');
+		p = nl ? nl + 1 : p + strlen(p);
+	}
+	size_t head = (size_t)(p - code);
+	memcpy(out, code, head);
+	out[head] = 0;
+	if (head && out[head - 1] != '\n')
+		strcat(out, "\n");
+	strcat(out, line);
+	strcat(out, "\n");
+	strcat(out, p);
+	return out;
+}
+
+/* whether the properties panel shows an error mentioning `want` */
+static int panel_error_has(const char *want)
+{
+	obs_properties_t *props = obs_source_properties(src);
+	obs_property_t *ep = props ? obs_properties_get(props, "last_error") : NULL;
+	int shown = ep && obs_property_visible(ep) && obs_property_long_description(ep) &&
+		    strstr(obs_property_long_description(ep), want);
+	obs_properties_destroy(props);
+	return shown;
+}
+
 static void case_broken_code(void)
 {
 	const char *c = "broken_code";
@@ -202,20 +241,8 @@ static void case_broken_code(void)
 		FAILF(c, "settings 'code' is empty; the source should hold the running patch text");
 	}
 	/* the default patch with `vec3 x = ;` inserted as line 3 */
-	size_t n = strlen(code);
-	char *broken = malloc(n + 32);
-	const char *p = code;
-	for (int i = 0; i < 2 && *p; i++) {
-		const char *nl = strchr(p, '\n');
-		p = nl ? nl + 1 : p + strlen(p);
-	}
-	size_t head = (size_t)(p - code);
-	memcpy(broken, code, head);
-	broken[head] = 0;
-	if (head && broken[head - 1] != '\n')
-		strcat(broken, "\n");
-	strcat(broken, "vec3 x = ;\n");
-	strcat(broken, p);
+	char *good = bstrdup(code);
+	char *broken = insert_line(good, 3, "vec3 x = ;");
 	obs_data_release(cur);
 
 	compile_failed = 0;
@@ -245,14 +272,44 @@ static void case_broken_code(void)
 	}
 	write_ppm(&f, "broken");
 	frame_free(&f);
-	obs_properties_t *props = obs_source_properties(src);
-	obs_property_t *ep = props ? obs_properties_get(props, "last_error") : NULL;
-	int shown = ep && obs_property_visible(ep) && obs_property_long_description(ep) &&
-		    strstr(obs_property_long_description(ep), "line 3");
-	obs_properties_destroy(props);
-	if (!shown)
+	if (!panel_error_has("line 3")) {
+		bfree(good);
 		FAILF(c, "the properties do not show the shader error");
-	printf("PASS %s\n", c);
+	}
+
+	/* two more broken edits inside the debounce window: only the error text changes, so the panel
+	 * rebuilds once, after the code rests, showing the latest error */
+	signal_handler_t *sh = obs_source_get_signal_handler(src);
+	signal_handler_connect(sh, "update_properties", on_update_properties, NULL);
+	prop_refreshes = 0;
+	char *b4 = insert_line(good, 1, "vec3 y = ;"), *b5 = insert_line(good, 2, "vec3 z = ;");
+	bfree(good);
+	obs_data_t *e = obs_data_create();
+	obs_data_set_string(e, "code", b4);
+	obs_source_update(src, e);
+	f = run_frames(src, 6); /* 0.1 s */
+	frame_free(&f);
+	obs_data_set_string(e, "code", b5);
+	obs_source_update(src, e);
+	obs_data_release(e);
+	free(b4);
+	free(b5);
+	f = run_frames(src, 12); /* 0.2 s: still inside the window */
+	frame_free(&f);
+	long early = prop_refreshes;
+	f = run_frames(src, 48); /* 1.0 s after the last edit */
+	frame_free(&f);
+	long total = prop_refreshes;
+	signal_handler_disconnect(sh, "update_properties", on_update_properties, NULL);
+	cur = obs_source_get_settings(src);
+	int latest = strstr(obs_data_get_string(cur, "last_error"), "line 2,") != NULL;
+	obs_data_release(cur);
+	if (early != 0 || total != 1)
+		FAILF(c, "error-text edits refreshed the panel %ld times inside the window, %ld in all; want 0 then 1",
+		      early, total);
+	if (!latest || !panel_error_has("line 2,"))
+		FAILF(c, "after the window the shown error is not the latest (line 2)");
+	printf("PASS %s (error-text refreshes debounced: %ld)\n", c, total);
 }
 
 static void case_resize(void)
@@ -430,7 +487,21 @@ static void case_input_used(void)
 		FAILF(c, "could not read frame back");
 	if (!(r > 150 && b > 150 && g < 100))
 		FAILF(c, "centre pixel (%d, %d, %d) is not magenta", r, g, b);
-	printf("PASS %s (centre %d, %d, %d)\n", c, r, g, b);
+	/* Recur is the channel-0 output (shown + active), so its bound input is too, and stops being when unbound */
+	int showing = obs_source_showing(in_src), active = obs_source_active(in_src);
+	if (!showing || !active)
+		FAILF(c, "bound input under a shown Recur: showing %d active %d, want both", showing, active);
+	set_str("input_source", "");
+	f = run_frames(src, 5);
+	frame_free(&f);
+	showing = obs_source_showing(in_src);
+	active = obs_source_active(in_src);
+	set_str("input_source", "in"); /* bound again for input_removed */
+	f = run_frames(src, 5);
+	frame_free(&f);
+	if (showing || active)
+		FAILF(c, "unbound input still showing %d active %d", showing, active);
+	printf("PASS %s (centre %d, %d, %d; input shown+active while bound)\n", c, r, g, b);
 }
 
 /* the input goes away while in use: no crash, the source keeps rendering */
