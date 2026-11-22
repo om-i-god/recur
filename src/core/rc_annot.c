@@ -97,6 +97,10 @@ static int parse_comment(const char *c, annots *a, const char **msg)
 				*msg = "@range needs two numbers";
 				return -1;
 			}
+			if (a->rmax <= a->rmin) {
+				*msg = "@range min must be below max";
+				return -1;
+			}
 			a->has_range = 1;
 		} else if (!strcmp(key, "step")) {
 			if (!read_float(&c, &a->step) || a->step <= 0) {
@@ -287,28 +291,29 @@ int rc_annot_parse(const char *code, rc_uniform_list *out)
 			}
 		}
 		cs[n] = 0;
-		/* comment text must stop at end of line */
 		char cbuf[512];
 		annots a;
 		memset(&a, 0, sizeof a);
 		const char *msg = NULL;
-		if (comment) {
+		const char *cp = NULL; /* comment text to parse for annotations, if this line takes any */
+		const char *p = skip_ws(cs);
+		int is_decl = !strncmp(p, "uniform", 7) && (p[7] == ' ' || p[7] == '\t');
+		if (comment && (is_decl || (!*p && !strncmp(skip_ws(comment), "@group", 6)))) {
 			size_t cl = len - (size_t)(comment - code);
 			if (cl >= sizeof cbuf)
 				cl = sizeof cbuf - 1;
 			memcpy(cbuf, comment, cl);
 			cbuf[cl] = 0;
-			if (parse_comment(cbuf, &a, &msg) != 0) {
-				free(cs);
-				return fail(out, line, msg);
-			}
+			cp = cbuf;
 		}
-
-		const char *p = skip_ws(cs);
+		if (cp && parse_comment(cp, &a, &msg) != 0) {
+			free(cs);
+			return fail(out, line, msg);
+		}
 		if (!*p) {
-			if (comment && a.has_group)
+			if (a.has_group)
 				snprintf(group, sizeof group, "%s", a.group);
-		} else if (!strncmp(p, "uniform", 7) && (p[7] == ' ' || p[7] == '\t')) {
+		} else if (is_decl) {
 			if (parse_decl(p + 7, line, &a, a.has_group ? a.group : group, out) != 0) {
 				free(cs);
 				return -1;

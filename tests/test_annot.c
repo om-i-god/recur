@@ -57,6 +57,9 @@ static void kinds(void)
 	CHECK(l.u[1].type == RC_U_BOOL && near(l.u[1].def[0], 1), "bool");
 	CHECK(l.u[2].type == RC_U_BOOL, "toggle");
 	CHECK(l.u[3].type == RC_U_INT && near(l.u[3].step, 0.5f), "@int @step");
+	CHECK(l.u[4].type == RC_U_INT && near(l.u[4].def[0], 0) && near(l.u[4].min, 0) && near(l.u[4].max, 10) &&
+		      near(l.u[4].step, 1),
+	      "uniform int m");
 }
 
 static void order_preserved(void)
@@ -112,6 +115,23 @@ static void ignores_commented_out(void)
 	CHECK(r == 0 && l.count == 0, "count %d", l.count);
 }
 
+static void prose_comment_ignored(void)
+{
+	rc_uniform_list l;
+	int r = rc_annot_parse("// tweak with @range later\nfloat x = 1.0; // see @macro 99\n"
+			       "// @range 5 1 is not a group line\nuniform float a;\n",
+			       &l);
+	CHECK(r == 0 && l.count == 1, "r=%d %s", r, l.error);
+}
+
+static void bad_range_rejected(void)
+{
+	rc_uniform_list l;
+	CHECK(rc_annot_parse("uniform float a; // @range 2 1\n", &l) == -1, "reversed");
+	CHECK(strstr(l.error, "line 1: @range min must be below max"), "err %s", l.error);
+	CHECK(rc_annot_parse("uniform float a; // @range 1 1\n", &l) == -1, "equal");
+}
+
 static void too_many_rejected(void)
 {
 	char buf[4096] = "";
@@ -134,6 +154,8 @@ int main(void)
 	duplicate_rejected();
 	vec3_without_color_rejected();
 	ignores_commented_out();
+	prose_comment_ignored();
+	bad_range_rejected();
 	too_many_rejected();
 	if (!fails)
 		printf("ok\n");
