@@ -36,6 +36,7 @@ typedef struct recur_source {
 	char *input_name;
 	obs_weak_source_t *input_weak; /* bound in tick; an active child of this source while bound */
 	int input_dirty;
+	char *input_refused; /* tick thread: input name refused as a cycle, logged once */
 	float alpha, alpha_threshold, alpha_softness;
 
 	/* properties refresh (update + tick, video thread) */
@@ -562,6 +563,7 @@ static void rc_destroy(void *data)
 	rc_free_parts(&f->parts);
 	bfree(f->err_shown);
 	bfree(f->err_now);
+	bfree(f->input_refused);
 	bfree(f->ulist);
 	bfree(f->code_seen);
 	bfree(f->patch_name);
@@ -608,20 +610,35 @@ static void rc_bind_input(recur_source *f)
 		obs_source_release(s);
 		s = NULL;
 	}
+	/* unbind the old input, then add the new one as a child and only then publish it (obs-scene order):
+	 * add_active_child's recursion check walks the new input's tree, and if that tree holds this Recur
+	 * an already-published input would make the walk loop through rc_enum_active forever.
+	 * Race window: a show/hide of Recur between add_active_child and publishing (or between unpublishing
+	 * and remove_active_child) enumerates without that child, which can leave its show/active count off
+	 * by one; binds happen on the video thread, where show/hide normally run too. */
 	pthread_mutex_lock(&f->input_mutex);
 	obs_weak_source_t *old = f->input_weak;
 	obs_source_t *old_src = obs_weak_source_get_source(old);
-	f->input_weak = s ? obs_source_get_weak_source(s) : NULL;
+	f->input_weak = NULL;
 	pthread_mutex_unlock(&f->input_mutex);
 	if (old_src)
 		obs_source_remove_active_child(f->self, old_src);
 	obs_source_release(old_src);
 	obs_weak_source_release(old);
-	if (s && !obs_source_add_active_child(f->self, s)) { /* would recurse */
+	if (s && obs_source_add_active_child(f->self, s)) {
 		pthread_mutex_lock(&f->input_mutex);
-		obs_weak_source_release(f->input_weak);
-		f->input_weak = NULL;
+		f->input_weak = obs_source_get_weak_source(s);
 		pthread_mutex_unlock(&f->input_mutex);
+		bfree(f->input_refused);
+		f->input_refused = NULL;
+	} else if (s) {
+		/* the input contains this Recur: left unbound; logged once per name, the retry stays quiet */
+		const char *n = obs_source_get_name(s);
+		if (!f->input_refused || strcmp(f->input_refused, n) != 0) {
+			blog(LOG_WARNING, "[recur] input '%s' contains this Recur source; not used", n);
+			bfree(f->input_refused);
+			f->input_refused = bstrdup(n);
+		}
 	}
 	obs_source_release(s);
 	obs_source_release(cur);

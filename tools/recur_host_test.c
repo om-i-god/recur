@@ -3,7 +3,7 @@
  *
  *   recur_host_test <recur.plugin | recur.dll> <out_dir> [case]
  * Cases (all, in order, when none is given): default_runs broken_code resize input_late uniforms_exposed
- * input_used input_removed alpha_mode. Each prints
+ * input_used input_removed alpha_mode input_cycle. Each prints
  * "PASS <case>" or "FAIL <case>: why"; exits non-zero on any FAIL. Snapped frames go to <out_dir> as .ppm files.
  * macOS uses /Applications/OBS.app. Windows: run from OBS's bin/64bit with OBS_ROOT=<obs dir> and
  * RECUR_DATA=<staged data dir>. RECUR_VERBOSE=1 prints every log line.
@@ -23,6 +23,7 @@
 
 static const char *out_dir;
 static int compile_failed;
+static int cycle_refused;
 static char last_fail[4096];
 
 static void log_handler(int lvl, const char *fmt, va_list args, void *p)
@@ -30,6 +31,8 @@ static void log_handler(int lvl, const char *fmt, va_list args, void *p)
 	(void)p;
 	char buf[8192];
 	vsnprintf(buf, sizeof(buf), fmt, args);
+	if (strstr(buf, "contains this Recur source"))
+		cycle_refused++;
 	if (strstr(buf, "[recur] compile failed")) {
 		compile_failed = 1;
 		snprintf(last_fail, sizeof(last_fail), "%s", buf);
@@ -572,6 +575,40 @@ static void case_alpha_mode(void)
 	printf("PASS %s (%.1f%% keyed out)\n", c, pct);
 }
 
+/* the input is a scene that contains this Recur: refused, no recursion, the source keeps rendering */
+static void case_input_cycle(void)
+{
+	const char *c = "input_cycle";
+	if (!src)
+		FAILF(c, "no source (default_runs must run first)");
+	obs_scene_t *scene = obs_scene_create("cycle");
+	obs_sceneitem_t *item = obs_scene_add(scene, src);
+	if (!item) {
+		obs_scene_release(scene);
+		FAILF(c, "could not add the Recur source to a scene");
+	}
+	cycle_refused = 0;
+	set_str("input_source", "cycle");
+	frame f = run_frames(src, 30);
+	long sum = f.sum;
+	int ok = f.rgb != NULL;
+	frame_free(&f);
+	int scene_active = obs_source_active(obs_scene_get_source(scene));
+	set_str("input_source", "");
+	f = run_frames(src, 3);
+	frame_free(&f);
+	obs_sceneitem_remove(item);
+	obs_source_remove(obs_scene_get_source(scene));
+	obs_scene_release(scene);
+	if (!ok || sum <= 0)
+		FAILF(c, "blank or unread frame with a cyclic input");
+	if (cycle_refused != 1)
+		FAILF(c, "want exactly one 'contains this Recur source' log, got %d", cycle_refused);
+	if (scene_active)
+		FAILF(c, "the scene was activated as Recur's input");
+	printf("PASS %s\n", c);
+}
+
 static obs_module_t *load(const char *bin, const char *data)
 {
 	obs_module_t *mod = NULL;
@@ -660,7 +697,8 @@ int main(int argc, char **argv)
 		void (*fn)(void);
 	} cases[] = {{"default_runs", case_default_runs}, {"broken_code", case_broken_code}, {"resize", case_resize}, {"input_late", case_input_late},
 		       {"uniforms_exposed", case_uniforms_exposed}, {"input_used", case_input_used},
-		       {"input_removed", case_input_removed}, {"alpha_mode", case_alpha_mode}};
+		       {"input_removed", case_input_removed}, {"alpha_mode", case_alpha_mode},
+		       {"input_cycle", case_input_cycle}};
 	int ran = 0;
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		/* later cases build on default_runs' source */
