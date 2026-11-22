@@ -1,0 +1,17 @@
+float4 generate(float2 uv)
+{
+	float2 p = (uv - 0.5) * float2(iResolution.x / iResolution.y, 1.0);
+	float size = 0.12 + 0.18 * macro1;
+	float t = iTime * (0.1 + 0.5 * macro2);
+	float3 c = float3(0.0, 0.0, 0.0);
+	for (int i = 0; i < 3; i++) {
+		float fi = float(i);
+		float a = t + fi * 2.0944;
+		float2 centre = float2(cos(a * 1.3 + fi), sin(a * 0.9 + fi * 1.7)) * 0.28;
+		float d = length(p - centre);
+		float blob = smoothstep(size, 0.0, d);
+		c += palette(fi * 0.33 + t * 0.1) * blob;
+	}
+	return float4(c, 1.0);
+}
+

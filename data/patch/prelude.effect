@@ -1,0 +1,137 @@
+// Recur patch prelude: GLSL-style aliases, engine uniforms, helpers.
+#define vec2 float2
+#define vec3 float3
+#define vec4 float4
+#define mat2 float2x2
+#define mat3 float3x3
+#define mat4 float4x4
+#define mix lerp
+#define fract frac
+#define inversesqrt rsqrt
+#define dFdx ddx
+#define dFdy ddy
+#define rc_mod(x, y) ((x) - (y) * floor((x) / (y)))
+
+uniform float4x4 ViewProj;
+uniform texture2d prevTex;
+uniform texture2d genTex;
+uniform texture2d inputTex;
+
+uniform float zoom;
+uniform float rotate;
+uniform float decay;
+uniform float hueShift;
+uniform float saturation;
+uniform float inputMix;
+uniform float brightness;
+uniform float macro1;
+uniform float macro2;
+uniform float macro3;
+uniform float macro4;
+uniform float macro5;
+uniform float macro6;
+uniform float macro7;
+uniform float macro8;
+uniform float iTime;
+uniform float iDelta;
+uniform float2 iResolution;
+uniform float iFrame;
+uniform float iLevel;
+uniform float iBass;
+uniform float iMid;
+uniform float iHigh;
+uniform float iOnset;
+uniform float lfo1;
+uniform float lfo2;
+uniform float lfo3;
+uniform float lfo4;
+uniform float rcAlpha;
+uniform float rcAlphaThreshold;
+uniform float rcAlphaSoftness;
+
+sampler_state rcSampler {
+	Filter    = Linear;
+	AddressU  = Clamp;
+	AddressV  = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float4 prev(float2 uv) { return prevTex.Sample(rcSampler, uv); }
+float4 gen(float2 uv) { return genTex.Sample(rcSampler, uv); }
+float4 rc_input(float2 uv) { return inputTex.Sample(rcSampler, uv); }
+
+float luma(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
+
+float2 rot(float2 p, float a)
+{
+	float s = sin(a);
+	float c = cos(a);
+	return float2(c * p.x - s * p.y, s * p.x + c * p.y);
+}
+
+float3 hsv2rgb(float3 c)
+{
+	float3 k = abs(frac(c.xxx + float3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0);
+	return c.z * lerp(float3(1.0, 1.0, 1.0), saturate(k - 1.0), c.y);
+}
+
+float3 rgb2hsv(float3 c)
+{
+	float mx = max(c.r, max(c.g, c.b));
+	float mn = min(c.r, min(c.g, c.b));
+	float d = mx - mn;
+	float h = 0.0;
+	if (d > 0.00001) {
+		if (mx == c.r)
+			h = (c.g - c.b) / d;
+		else if (mx == c.g)
+			h = 2.0 + (c.b - c.r) / d;
+		else
+			h = 4.0 + (c.r - c.g) / d;
+		h = frac(h / 6.0);
+	}
+	float s = (mx > 0.00001) ? d / mx : 0.0;
+	return float3(h, s, mx);
+}
+
+float3 hue_rotate(float3 c, float turns)
+{
+	float3 h = rgb2hsv(c);
+	h.x = frac(h.x + turns);
+	return hsv2rgb(h);
+}
+
+float rc_hash(float2 p)
+{
+	return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453);
+}
+
+float noise(float2 p)
+{
+	float2 i = floor(p);
+	float2 f = frac(p);
+	float2 u = f * f * (3.0 - 2.0 * f);
+	float a = rc_hash(i);
+	float b = rc_hash(i + float2(1.0, 0.0));
+	float c = rc_hash(i + float2(0.0, 1.0));
+	float d = rc_hash(i + float2(1.0, 1.0));
+	return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+}
+
+float3 palette(float t)
+{
+	return 0.5 + 0.5 * cos(6.28318 * (float3(1.0, 1.0, 1.0) * t + float3(0.0, 0.33, 0.67)));
+}
+

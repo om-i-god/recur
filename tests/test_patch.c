@@ -1,0 +1,139 @@
+/* rc_patch tests: assembly of prelude + user code + default stages + passes. */
+#include "check.h"
+#include "core/rc_patch.h"
+#include <string.h>
+
+static rc_patch_parts parts;
+
+static int count_of(const char *hay, const char *needle)
+{
+	int n = 0;
+	for (const char *p = hay; (p = strstr(p, needle)); p += strlen(needle))
+		n++;
+	return n;
+}
+
+static void load_parts(void)
+{
+	parts.prelude = read_data("patch/prelude.effect");
+	parts.def_generate = read_data("patch/default_generate.effect");
+	parts.def_feedback = read_data("patch/default_feedback.effect");
+	parts.def_output = read_data("patch/default_output.effect");
+	parts.passes = read_data("patch/passes.effect");
+	CHECK(parts.prelude && parts.def_generate && parts.def_feedback && parts.def_output && parts.passes,
+	      "data/patch files readable");
+}
+
+static void defaults_inserted(void)
+{
+	rc_patch_info info;
+	char *s = rc_patch_assemble("vec4 generate(vec2 uv) { return vec4(1.0); }\n", &parts, &info);
+	CHECK(s != NULL, "assemble");
+	if (!s)
+		return;
+	CHECK(info.has_generate == 1 && info.has_feedback == 0 && info.has_output == 0, "flags %d %d %d",
+	      info.has_generate, info.has_feedback, info.has_output);
+	CHECK(count_of(s, "float4 feedback(") == 1, "feedback once");
+	CHECK(count_of(s, "float4 rc_output(") == 1, "output once");
+	CHECK(count_of(s, "float4 generate(") == 0, "default generate not inserted");
+	free(s);
+}
+
+static void user_stage_not_duplicated(void)
+{
+	rc_patch_info info;
+	char *s = rc_patch_assemble("float4 generate(float2 uv) { return 0; }\n"
+				    "float4 feedback(float2 uv) { return 0; }\n"
+				    "float4 rc_output(float2 uv) { return 0; }\n",
+				    &parts, &info);
+	CHECK(s != NULL, "assemble");
+	if (!s)
+		return;
+	CHECK(info.has_generate && info.has_feedback && info.has_output, "all detected");
+	CHECK(count_of(s, "float4 feedback(") == 1, "feedback once");
+	CHECK(count_of(s, "float4 rc_output(") == 1, "output once");
+	CHECK(count_of(s, "float4 generate(") == 1, "generate once");
+	free(s);
+}
+
+static void commented_stage_ignored(void)
+{
+	rc_patch_info info;
+	char *s = rc_patch_assemble("// vec4 output(vec2 uv) {}\n/* vec4 feedback(vec2 uv) {} */\n", &parts, &info);
+	CHECK(s != NULL, "assemble");
+	if (!s)
+		return;
+	CHECK(info.has_output == 0 && info.has_feedback == 0, "comments ignored");
+	free(s);
+}
+
+static void user_line0_correct(void)
+{
+	rc_patch_info info;
+	const char *user = "// first user line\nvec4 generate(vec2 uv) { return vec4(0.0); }\n";
+	char *s = rc_patch_assemble(user, &parts, &info);
+	CHECK(s != NULL, "assemble");
+	if (!s)
+		return;
+	const char *p = s;
+	for (int l = 1; l < info.user_line0; l++) {
+		p = strchr(p, '\n');
+		CHECK(p != NULL, "line exists");
+		if (!p) {
+			free(s);
+			return;
+		}
+		p++;
+	}
+	CHECK(strncmp(p, "// first user line\n", 19) == 0, "line %d is user line 1", info.user_line0);
+	CHECK(info.user_lines == 3, "user_lines %d", info.user_lines);
+	free(s);
+}
+
+static void techniques_present(void)
+{
+	rc_patch_info info;
+	char *s = rc_patch_assemble("", &parts, &info);
+	CHECK(s != NULL, "assemble");
+	if (!s)
+		return;
+	CHECK(strstr(s, "technique Generate") && strstr(s, "technique Feedback") && strstr(s, "technique Output"),
+	      "techniques");
+	free(s);
+}
+
+static void map_error_user(void)
+{
+	rc_patch_info info = {1, 1, 1, 120, 10};
+	char *m = rc_patch_map_error(&info, "patch (122, 5): Unexpected token");
+	CHECK(m && strstr(m, "line 3, col 5: Unexpected token"), "got [%s]", m ? m : "(null)");
+	free(m);
+}
+
+static void map_error_internal(void)
+{
+	rc_patch_info info = {1, 1, 1, 120, 10};
+	char *m = rc_patch_map_error(&info, "patch (10, 1): x");
+	CHECK(m && strstr(m, "internal line 10: x"), "got [%s]", m ? m : "(null)");
+	free(m);
+	m = rc_patch_map_error(&info, "something else entirely");
+	CHECK(m && strcmp(m, "something else entirely") == 0, "passthrough [%s]", m ? m : "(null)");
+	free(m);
+}
+
+int main(void)
+{
+	load_parts();
+	defaults_inserted();
+	user_stage_not_duplicated();
+	commented_stage_ignored();
+	user_line0_correct();
+	techniques_present();
+	map_error_user();
+	map_error_internal();
+	if (fails)
+		printf("%d failures\n", fails);
+	else
+		printf("patch: ok\n");
+	return fails != 0;
+}

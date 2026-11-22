@@ -1,0 +1,11 @@
+float4 feedback(float2 uv)
+{
+	float2 p = rot(uv - 0.5, rotate) / zoom + 0.5;
+	float3 c = prev(p).rgb * decay;
+	c = hue_rotate(c, hueShift);
+	c = max(c, gen(uv).rgb);
+	float4 inp = rc_input(uv);
+	c = lerp(c, inp.rgb, inputMix * inp.a);
+	return float4(c, 1.0);
+}
+

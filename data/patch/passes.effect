@@ -1,0 +1,43 @@
+float4 PSGenerate(VertData v_in) : TARGET
+{
+	return float4(generate(v_in.uv).rgb, 1.0);
+}
+
+float4 PSFeedback(VertData v_in) : TARGET
+{
+	return float4(feedback(v_in.uv).rgb, 1.0);
+}
+
+float4 PSOutput(VertData v_in) : TARGET
+{
+	float3 rgb = rc_output(v_in.uv).rgb;
+	float a = lerp(1.0, smoothstep(rcAlphaThreshold, rcAlphaThreshold + rcAlphaSoftness, luma(rgb)), rcAlpha);
+	return float4(rgb, a);
+}
+
+technique Generate
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSGenerate(v_in);
+	}
+}
+
+technique Feedback
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSFeedback(v_in);
+	}
+}
+
+technique Output
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSOutput(v_in);
+	}
+}
