@@ -31,7 +31,9 @@ typedef struct recur_source {
 	char *code_seen;  /* last code compiled (good or bad), so unchanged code is not recompiled */
 	char *patch_name; /* `patch` setting last applied */
 	char *input_name;
-	obs_weak_source_t *input_weak; /* graphics thread */
+	obs_weak_source_t *input_weak; /* graphics thread; the input is kept showing while bound */
+	float alpha, alpha_threshold, alpha_softness;
+	unsigned long long layout_sig; /* controls the properties panel shows (patch uniforms + error) */
 	int input_dirty;
 	int res, res_w, res_h;
 	volatile int width, height; /* internal resolution */
@@ -216,6 +218,33 @@ static void rc_read_uniforms(recur_source *f, obs_data_t *st)
 	dstr_free(&k);
 }
 
+static unsigned long long rc_hash(unsigned long long h, const void *p, size_t n)
+{
+	const unsigned char *b = p;
+	for (size_t i = 0; i < n; i++)
+		h = (h ^ b[i]) * 1099511628211ull;
+	return h;
+}
+
+/* what the properties panel depends on beyond the static controls */
+static unsigned long long rc_layout_sig(const rc_uniform_list *ul, const char *patch, const char *err)
+{
+	unsigned long long h = 14695981039346656037ull;
+	for (int i = 0; ul && i < ul->count; i++) {
+		const rc_uniform *u = &ul->u[i];
+		h = rc_hash(h, u->name, strlen(u->name) + 1);
+		h = rc_hash(h, u->label, strlen(u->label) + 1);
+		h = rc_hash(h, u->group, strlen(u->group) + 1);
+		h = rc_hash(h, &u->type, sizeof(u->type));
+		h = rc_hash(h, &u->min, sizeof(u->min));
+		h = rc_hash(h, &u->max, sizeof(u->max));
+		h = rc_hash(h, &u->step, sizeof(u->step));
+		h = rc_hash(h, &u->macro, sizeof(u->macro));
+	}
+	h = rc_hash(h, patch, strlen(patch) + 1);
+	return rc_hash(h, err, strlen(err) + 1);
+}
+
 static void rc_update(void *data, obs_data_t *st)
 {
 	recur_source *f = data;
@@ -250,6 +279,9 @@ static void rc_update(void *data, obs_data_t *st)
 	for (int i = 0; i < RC_C_COUNT; i++)
 		f->base[i] = (float)obs_data_get_double(st, rc_control_def_get((rc_control_id)i)->key);
 	rc_read_uniforms(f, st);
+	f->alpha = obs_data_get_bool(st, "alpha") ? 1.0f : 0.0f;
+	f->alpha_threshold = (float)obs_data_get_double(st, "alpha_threshold");
+	f->alpha_softness = (float)obs_data_get_double(st, "alpha_softness");
 	f->res = (int)obs_data_get_int(st, "res");
 	f->res_w = (int)obs_data_get_int(st, "res_w");
 	f->res_h = (int)obs_data_get_int(st, "res_h");
@@ -260,7 +292,13 @@ static void rc_update(void *data, obs_data_t *st)
 		f->input_name = bstrdup(in);
 		f->input_dirty = 1;
 	}
+	unsigned long long sig = rc_layout_sig(f->ulist, patch, obs_data_get_string(st, "last_error"));
+	int refresh = f->layout_sig && sig != f->layout_sig;
+	f->layout_sig = sig;
 	obs_leave_graphics();
+	/* a new patch, a changed set of patch controls or a new error: rebuild the panel */
+	if (refresh)
+		obs_source_update_properties(f->self);
 }
 
 static void rc_defaults(obs_data_t *st)
@@ -272,6 +310,9 @@ static void rc_defaults(obs_data_t *st)
 	obs_data_set_default_int(st, "res_h", 720);
 	obs_data_set_default_string(st, "input_source", "");
 	obs_data_set_default_string(st, "last_error", "");
+	obs_data_set_default_bool(st, "alpha", false);
+	obs_data_set_default_double(st, "alpha_threshold", 0.1);
+	obs_data_set_default_double(st, "alpha_softness", 0.2);
 	for (int i = 0; i < RC_C_COUNT; i++) {
 		const rc_control_def *d = rc_control_def_get((rc_control_id)i);
 		obs_data_set_default_double(st, d->key, d->def);
@@ -311,9 +352,70 @@ static void rc_add_patches(obs_property_t *list)
 	bfree(dir);
 }
 
+static bool rc_alpha_changed(obs_properties_t *props, obs_property_t *p, obs_data_t *st)
+{
+	(void)p;
+	bool on = obs_data_get_bool(st, "alpha");
+	obs_property_set_visible(obs_properties_get(props, "alpha_threshold"), on);
+	obs_property_set_visible(obs_properties_get(props, "alpha_softness"), on);
+	return true;
+}
+
+static int rc_is_recur(obs_source_t *s)
+{
+	const char *id = obs_source_get_unversioned_id(s);
+	return id && !strcmp(id, "recur_source");
+}
+
+static bool rc_add_input(void *list, obs_source_t *s)
+{
+	if (!rc_is_recur(s) && (obs_source_get_output_flags(s) & OBS_SOURCE_VIDEO)) {
+		const char *name = obs_source_get_name(s);
+		if (name && *name)
+			obs_property_list_add_string(list, name, name);
+	}
+	return true;
+}
+
+/* one group per patch @group, in declaration order */
+static void rc_add_patch_controls(obs_properties_t *props, const rc_uniform_list *ul)
+{
+	struct dstr k = {0}, label = {0};
+	for (int i = 0; i < ul->count; i++) {
+		const rc_uniform *u = &ul->u[i];
+		dstr_printf(&k, "pgrp_%s", u->group);
+		obs_property_t *gp = obs_properties_get(props, k.array);
+		obs_properties_t *grp = gp ? obs_property_group_content(gp) : NULL;
+		if (!grp) {
+			grp = obs_properties_create();
+			obs_properties_add_group(props, k.array, u->group, OBS_GROUP_NORMAL, grp);
+		}
+		rc_uniform_key(&k, u);
+		dstr_copy(&label, u->label[0] ? u->label : u->name);
+		if (u->macro)
+			dstr_catf(&label, " (Macro %d)", u->macro);
+		obs_property_t *p;
+		switch (u->type) {
+		case RC_U_BOOL: p = obs_properties_add_bool(grp, k.array, label.array); break;
+		case RC_U_COLOR: p = obs_properties_add_color(grp, k.array, label.array); break;
+		case RC_U_INT:
+			p = obs_properties_add_int_slider(grp, k.array, label.array, (int)lroundf(u->min),
+							  (int)lroundf(u->max), u->step >= 1 ? (int)lroundf(u->step) : 1);
+			break;
+		default:
+			p = obs_properties_add_float_slider(grp, k.array, label.array, u->min, u->max, u->step);
+			break;
+		}
+		if (u->macro)
+			obs_property_set_enabled(p, false); /* driven by its macro */
+	}
+	dstr_free(&k);
+	dstr_free(&label);
+}
+
 static obs_properties_t *rc_properties(void *data)
 {
-	(void)data;
+	recur_source *f = data;
 	obs_properties_t *props = obs_properties_create();
 	obs_property_t *p;
 
@@ -329,6 +431,11 @@ static obs_properties_t *rc_properties(void *data)
 	obs_property_set_modified_callback(p, rc_res_changed);
 	obs_properties_add_int(props, "res_w", T_("Resolution.Width"), 16, 8192, 1);
 	obs_properties_add_int(props, "res_h", T_("Resolution.Height"), 16, 8192, 1);
+
+	p = obs_properties_add_list(props, "input_source", T_("InputSource"), OBS_COMBO_TYPE_LIST,
+				    OBS_COMBO_FORMAT_STRING);
+	obs_property_list_add_string(p, T_("InputSource.None"), "");
+	obs_enum_sources(rc_add_input, p);
 
 	/* core controls, one group per table group, in table order */
 	obs_properties_t *grp = NULL;
@@ -349,6 +456,34 @@ static obs_properties_t *rc_properties(void *data)
 		obs_properties_add_float_slider(grp, d->key, T_(k.array), d->min, d->max, (d->max - d->min) / 200.0);
 	}
 	dstr_free(&k);
+
+	/* the running effect's uniforms (swapped inside the graphics context) */
+	if (f) {
+		rc_uniform_list *ul = bzalloc(sizeof(*ul));
+		obs_enter_graphics();
+		if (f->ulist)
+			*ul = *f->ulist;
+		obs_leave_graphics();
+		rc_add_patch_controls(props, ul);
+		bfree(ul);
+	}
+
+	obs_properties_t *tg = obs_properties_create();
+	p = obs_properties_add_bool(tg, "alpha", T_("Alpha"));
+	obs_property_set_modified_callback(p, rc_alpha_changed);
+	obs_properties_add_float_slider(tg, "alpha_threshold", T_("Alpha.Threshold"), 0.0, 1.0, 0.01);
+	obs_properties_add_float_slider(tg, "alpha_softness", T_("Alpha.Softness"), 0.01, 1.0, 0.01);
+	obs_properties_add_group(props, "grp_Transparency", T_("Group.Transparency"), OBS_GROUP_NORMAL, tg);
+
+	obs_properties_add_text(props, "code", T_("Code"), OBS_TEXT_MULTILINE);
+
+	obs_data_t *st = f ? obs_source_get_settings(f->self) : NULL;
+	const char *err = st ? obs_data_get_string(st, "last_error") : "";
+	p = obs_properties_add_text(props, "last_error", T_("ShaderError"), OBS_TEXT_INFO);
+	obs_property_text_set_info_type(p, OBS_TEXT_INFO_ERROR);
+	obs_property_set_long_description(p, err);
+	obs_property_set_visible(p, err && *err);
+	obs_data_release(st);
 	return props;
 }
 
@@ -399,6 +534,10 @@ static void rc_destroy(void *data)
 	rc_destroy_targets(f);
 	gs_effect_destroy(f->effect);
 	obs_leave_graphics();
+	obs_source_t *in = obs_weak_source_get_source(f->input_weak);
+	if (in)
+		obs_source_dec_showing(in);
+	obs_source_release(in);
 	obs_weak_source_release(f->input_weak);
 	rc_free_parts(&f->parts);
 	bfree(f->ulist);
@@ -490,10 +629,10 @@ static void rc_set_uniforms(recur_source *f, gs_effect_t *e, int w, int h, gs_te
 	static const char *const zero[] = {"iLevel", "iBass", "iMid", "iHigh", "iOnset", "lfo1", "lfo2", "lfo3", "lfo4"};
 	for (size_t i = 0; i < sizeof(zero) / sizeof(zero[0]); i++)
 		set_f(e, zero[i], 0.0f);
-	/* transparency settings arrive with the properties work; until then: opaque */
-	set_f(e, "rcAlpha", 0.0f);
-	set_f(e, "rcAlphaThreshold", 0.1f);
-	set_f(e, "rcAlphaSoftness", 0.2f);
+	/* transparency is the host's job: patches never handle alpha */
+	set_f(e, "rcAlpha", f->alpha);
+	set_f(e, "rcAlphaThreshold", f->alpha_threshold);
+	set_f(e, "rcAlphaSoftness", f->alpha_softness < 0.01f ? 0.01f : f->alpha_softness);
 
 	if (!f->ulist)
 		return;
@@ -548,14 +687,17 @@ static void rc_render_input(recur_source *f, int w, int h)
 	if (f->input_dirty) {
 		f->input_dirty = 0;
 		f->input_lookup_time = f->time;
+		if (in)
+			obs_source_dec_showing(in);
 		obs_source_release(in);
 		in = NULL;
 		obs_weak_source_release(f->input_weak);
 		f->input_weak = NULL;
 		obs_source_t *s = f->input_name && *f->input_name ? obs_get_source_by_name(f->input_name) : NULL;
-		if (s && s != f->self) {
+		if (s && s != f->self && !rc_is_recur(s)) {
 			f->input_weak = obs_source_get_weak_source(s);
 			in = obs_source_get_ref(s);
+			obs_source_inc_showing(in);
 		}
 		obs_source_release(s);
 	}

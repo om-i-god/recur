@@ -2,7 +2,8 @@
  * creates a Recur source and checks it renders, survives broken code and changes resolution.
  *
  *   recur_host_test <recur.plugin | recur.dll> <out_dir> [case]
- * Cases (all, in order, when none is given): default_runs broken_code resize input_late. Each prints
+ * Cases (all, in order, when none is given): default_runs broken_code resize input_late uniforms_exposed
+ * input_used input_removed alpha_mode. Each prints
  * "PASS <case>" or "FAIL <case>: why"; exits non-zero on any FAIL. Snapped frames go to <out_dir> as .ppm files.
  * macOS uses /Applications/OBS.app. Windows: run from OBS's bin/64bit with OBS_ROOT=<obs dir> and
  * RECUR_DATA=<staged data dir>. RECUR_VERBOSE=1 prints every log line.
@@ -41,13 +42,16 @@ static void log_handler(int lvl, const char *fmt, va_list args, void *p)
 typedef struct {
 	int w, h;
 	uint8_t *rgb; /* w*h*3, NULL when not kept */
+	uint8_t *alpha; /* w*h, kept with rgb */
 	long sum;
 } frame;
 
 static void frame_free(frame *f)
 {
 	free(f->rgb);
+	free(f->alpha);
 	f->rgb = NULL;
+	f->alpha = NULL;
 }
 
 /* Renders the source once at its own size; keeps the pixels when `keep`. */
@@ -74,12 +78,14 @@ static frame render(obs_source_t *src, int keep)
 			gs_stage_texture(stage, gs_texrender_get_texture(tr));
 			if (gs_stagesurface_map(stage, &data, &ls)) {
 				fr.rgb = malloc((size_t)fr.w * fr.h * 3);
+				fr.alpha = malloc((size_t)fr.w * fr.h);
 				for (int y = 0; y < fr.h; y++)
 					for (int x = 0; x < fr.w; x++) {
 						uint8_t *px = data + y * ls + x * 4, *o = fr.rgb + ((size_t)y * fr.w + x) * 3;
 						o[0] = px[0];
 						o[1] = px[1];
 						o[2] = px[2];
+						fr.alpha[(size_t)y * fr.w + x] = px[3];
 						fr.sum += px[0] + px[1] + px[2];
 					}
 				gs_stagesurface_unmap(stage);
@@ -239,6 +245,13 @@ static void case_broken_code(void)
 	}
 	write_ppm(&f, "broken");
 	frame_free(&f);
+	obs_properties_t *props = obs_source_properties(src);
+	obs_property_t *ep = props ? obs_properties_get(props, "last_error") : NULL;
+	int shown = ep && obs_property_visible(ep) && obs_property_long_description(ep) &&
+		    strstr(obs_property_long_description(ep), "line 3");
+	obs_properties_destroy(props);
+	if (!shown)
+		FAILF(c, "the properties do not show the shader error");
 	printf("PASS %s\n", c);
 }
 
@@ -311,6 +324,183 @@ static void case_input_late(void)
 	printf("PASS %s (centre %d, %d, %d)\n", c, r, g, b);
 }
 
+static void set_str(const char *k, const char *v)
+{
+	obs_data_t *s = obs_data_create();
+	obs_data_set_string(s, k, v);
+	obs_source_update(src, s);
+	obs_data_release(s);
+}
+
+static void set_dbl(const char *k, double v)
+{
+	obs_data_t *s = obs_data_create();
+	obs_data_set_double(s, k, v);
+	obs_source_update(src, s);
+	obs_data_release(s);
+}
+
+static void set_bool(const char *k, bool v)
+{
+	obs_data_t *s = obs_data_create();
+	obs_data_set_bool(s, k, v);
+	obs_source_update(src, s);
+	obs_data_release(s);
+}
+
+/* empty code reloads the chosen patch (default.glsl) */
+static void reload_default(void)
+{
+	set_str("code", "");
+	frame f = run_frames(src, 3);
+	frame_free(&f);
+}
+
+/* a patch-declared uniform becomes a control (macro-driven: disabled, labelled with its macro) */
+static void case_uniforms_exposed(void)
+{
+	const char *c = "uniforms_exposed";
+	if (!src)
+		FAILF(c, "no source (default_runs must run first)");
+	reload_default();
+	obs_data_t *cur = obs_source_get_settings(src);
+	const char *code = obs_data_get_string(cur, "code");
+	static const char *extra = "\nuniform float warp = 0.3; // @range 0 2 @macro 1 @label \"Warp\"\n";
+	char *patched = malloc(strlen(code) + strlen(extra) + 1);
+	strcpy(patched, code);
+	strcat(patched, extra);
+	obs_data_release(cur);
+	compile_failed = 0;
+	set_str("code", patched);
+	free(patched);
+	frame f = run_frames(src, 5);
+	frame_free(&f);
+	if (compile_failed)
+		FAILF(c, "patch with `warp` did not compile: %s", last_fail);
+	obs_properties_t *props = obs_source_properties(src);
+	if (!props)
+		FAILF(c, "obs_source_properties returned NULL");
+	obs_property_t *p = obs_properties_get(props, "u.warp");
+	int found = p != NULL, enabled = p && obs_property_enabled(p);
+	char label[128] = "";
+	if (p)
+		snprintf(label, sizeof(label), "%s", obs_property_description(p));
+	int has_err = obs_properties_get(props, "last_error") != NULL &&
+		      obs_property_visible(obs_properties_get(props, "last_error"));
+	obs_properties_destroy(props);
+	if (!found)
+		FAILF(c, "properties have no u.warp");
+	if (enabled || !strstr(label, "Warp") || !strstr(label, "(Macro 1)"))
+		FAILF(c, "u.warp should be disabled and labelled 'Warp (Macro 1)' (enabled %d, label '%s')", enabled,
+		      label);
+	if (has_err)
+		FAILF(c, "the shader error line is visible with no error");
+	printf("PASS %s (label '%s')\n", c, label);
+}
+
+static obs_source_t *in_src;
+
+/* the chosen input source shows through with inputMix 1 */
+static void case_input_used(void)
+{
+	const char *c = "input_used";
+	if (!src)
+		FAILF(c, "no source (default_runs must run first)");
+	obs_data_t *cs = obs_data_create();
+	obs_data_set_int(cs, "color", 0xFFFF00FF); /* ABGR: magenta */
+	obs_data_set_int(cs, "width", 1280);
+	obs_data_set_int(cs, "height", 720);
+	in_src = obs_source_create("color_source_v3", "in", cs, NULL);
+	obs_data_release(cs);
+	if (!in_src)
+		FAILF(c, "could not create color_source_v3");
+	set_str("input_source", "in");
+	set_dbl("inputMix", 1.0);
+	frame f = run_frames(src, 30);
+	int ok = f.rgb != NULL, r = 0, g = 0, b = 0;
+	if (ok) {
+		const uint8_t *px = f.rgb + ((size_t)(f.h / 2) * f.w + f.w / 2) * 3;
+		r = px[0];
+		g = px[1];
+		b = px[2];
+		write_ppm(&f, "input_used");
+	}
+	frame_free(&f);
+	if (!ok)
+		FAILF(c, "could not read frame back");
+	if (!(r > 150 && b > 150 && g < 100))
+		FAILF(c, "centre pixel (%d, %d, %d) is not magenta", r, g, b);
+	printf("PASS %s (centre %d, %d, %d)\n", c, r, g, b);
+}
+
+/* the input goes away while in use: no crash, the source keeps rendering */
+static void case_input_removed(void)
+{
+	const char *c = "input_removed";
+	if (!src)
+		FAILF(c, "no source (default_runs must run first)");
+	if (in_src) {
+		obs_source_remove(in_src);
+		obs_source_release(in_src);
+		in_src = NULL;
+	}
+	frame f = run_frames(src, 30);
+	long sum = f.sum;
+	int ok = f.rgb != NULL;
+	if (ok)
+		write_ppm(&f, "input_removed");
+	frame_free(&f);
+	if (!ok)
+		FAILF(c, "could not read frame back");
+	if (sum <= 0)
+		FAILF(c, "blank frame after the input was removed");
+	printf("PASS %s\n", c);
+}
+
+/* transparency: dark areas key out when on; fully opaque when off */
+static void case_alpha_mode(void)
+{
+	const char *c = "alpha_mode";
+	if (!src)
+		FAILF(c, "no source (default_runs must run first)");
+	set_str("input_source", "");
+	set_dbl("inputMix", 0.0);
+	reload_default();
+	obs_data_t *s = obs_data_create();
+	obs_data_set_bool(s, "alpha", true);
+	obs_data_set_double(s, "alpha_threshold", 0.9);
+	obs_data_set_double(s, "alpha_softness", 0.05);
+	obs_source_update(src, s);
+	obs_data_release(s);
+	frame f = run_frames(src, 60);
+	if (!f.alpha) {
+		frame_free(&f);
+		FAILF(c, "could not read frame back");
+	}
+	size_t n = (size_t)f.w * f.h, clear = 0;
+	for (size_t i = 0; i < n; i++)
+		clear += f.alpha[i] < 50;
+	frame_free(&f);
+	double pct = 100.0 * (double)clear / (double)n;
+	if (clear * 5 < n)
+		FAILF(c, "alpha on: only %.1f%% of pixels have alpha < 50, want >= 20%%", pct);
+
+	set_bool("alpha", false);
+	f = run_frames(src, 10);
+	if (!f.alpha) {
+		frame_free(&f);
+		FAILF(c, "could not read frame back");
+	}
+	size_t opaque = 0;
+	for (size_t i = 0; i < n && i < (size_t)f.w * f.h; i++)
+		opaque += f.alpha[i] == 255;
+	size_t m = (size_t)f.w * f.h;
+	frame_free(&f);
+	if (opaque != m)
+		FAILF(c, "alpha off: %zu of %zu pixels are not opaque", m - opaque, m);
+	printf("PASS %s (%.1f%% keyed out)\n", c, pct);
+}
+
 static obs_module_t *load(const char *bin, const char *data)
 {
 	obs_module_t *mod = NULL;
@@ -325,7 +515,7 @@ static obs_module_t *load(const char *bin, const char *data)
 int main(int argc, char **argv)
 {
 	if (argc < 3) {
-		fprintf(stderr, "usage: %s recur.plugin out_dir [default_runs|broken_code|resize|input_late]\n", argv[0]);
+		fprintf(stderr, "usage: %s recur.plugin out_dir [case]\n", argv[0]);
 		return 2;
 	}
 	const char *plugin = argv[1], *only = argc > 3 ? argv[3] : NULL;
@@ -397,7 +587,9 @@ int main(int argc, char **argv)
 	static const struct {
 		const char *name;
 		void (*fn)(void);
-	} cases[] = {{"default_runs", case_default_runs}, {"broken_code", case_broken_code}, {"resize", case_resize}, {"input_late", case_input_late}};
+	} cases[] = {{"default_runs", case_default_runs}, {"broken_code", case_broken_code}, {"resize", case_resize}, {"input_late", case_input_late},
+		       {"uniforms_exposed", case_uniforms_exposed}, {"input_used", case_input_used},
+		       {"input_removed", case_input_removed}, {"alpha_mode", case_alpha_mode}};
 	int ran = 0;
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		/* later cases build on default_runs' source */
