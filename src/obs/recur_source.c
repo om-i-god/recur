@@ -37,7 +37,7 @@ typedef struct recur_source {
 	volatile int width, height; /* internal resolution */
 
 	/* graphics thread (tick + render) */
-	double time, pending_dt;
+	double time, pending_dt, input_lookup_time;
 	unsigned tick_seq, stepped_seq;
 	float frame_no, last_dt;
 	gs_texrender_t *gen_tr, *in_tr, *fb[2];
@@ -540,16 +540,25 @@ static void rc_pass(gs_texrender_t *tr, gs_effect_t *e, const char *tech, int w,
 /* the input source, stretched to the internal resolution, or transparent */
 static void rc_render_input(recur_source *f, int w, int h)
 {
+	obs_source_t *in = f->input_weak ? obs_weak_source_get_source(f->input_weak) : NULL;
+	/* the named source may not exist yet (scene collection load) or may have been re-created under the
+	 * same name: look it up again, four times a second (a cheap name lookup) */
+	if (!in && f->input_name && *f->input_name && f->time - f->input_lookup_time >= 0.25)
+		f->input_dirty = 1;
 	if (f->input_dirty) {
 		f->input_dirty = 0;
+		f->input_lookup_time = f->time;
+		obs_source_release(in);
+		in = NULL;
 		obs_weak_source_release(f->input_weak);
 		f->input_weak = NULL;
 		obs_source_t *s = f->input_name && *f->input_name ? obs_get_source_by_name(f->input_name) : NULL;
-		if (s && s != f->self)
+		if (s && s != f->self) {
 			f->input_weak = obs_source_get_weak_source(s);
+			in = obs_source_get_ref(s);
+		}
 		obs_source_release(s);
 	}
-	obs_source_t *in = f->input_weak ? obs_weak_source_get_source(f->input_weak) : NULL;
 	uint32_t iw = in ? obs_source_get_width(in) : 0, ih = in ? obs_source_get_height(in) : 0;
 	gs_texrender_reset(f->in_tr);
 	if (gs_texrender_begin(f->in_tr, w, h)) {

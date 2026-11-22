@@ -2,7 +2,7 @@
  * creates a Recur source and checks it renders, survives broken code and changes resolution.
  *
  *   recur_host_test <recur.plugin | recur.dll> <out_dir> [case]
- * Cases (all, in order, when none is given): default_runs broken_code resize. Each prints
+ * Cases (all, in order, when none is given): default_runs broken_code resize input_late. Each prints
  * "PASS <case>" or "FAIL <case>: why"; exits non-zero on any FAIL. Snapped frames go to <out_dir> as .ppm files.
  * macOS uses /Applications/OBS.app. Windows: run from OBS's bin/64bit with OBS_ROOT=<obs dir> and
  * RECUR_DATA=<staged data dir>. RECUR_VERBOSE=1 prints every log line.
@@ -269,6 +269,48 @@ static void case_resize(void)
 	printf("PASS %s\n", c);
 }
 
+/* input named before it exists (as on scene-collection load) must be picked up once it appears */
+static void case_input_late(void)
+{
+	const char *c = "input_late";
+	if (!src)
+		FAILF(c, "no source (default_runs must run first)");
+	obs_data_t *s = obs_data_create();
+	obs_data_set_int(s, "res", 720);
+	obs_data_set_string(s, "input_source", "late");
+	obs_data_set_double(s, "inputMix", 1.0);
+	obs_source_update(src, s);
+	obs_data_release(s);
+	frame f = run_frames(src, 10);
+	frame_free(&f);
+
+	obs_data_t *cs = obs_data_create();
+	obs_data_set_int(cs, "color", 0xFFFF00FF); /* ABGR: magenta */
+	obs_data_set_int(cs, "width", 1280);
+	obs_data_set_int(cs, "height", 720);
+	obs_source_t *late = obs_source_create("color_source_v3", "late", cs, NULL);
+	obs_data_release(cs);
+	if (!late)
+		FAILF(c, "could not create color_source_v3");
+	f = run_frames(src, 30);
+	int ok = f.rgb != NULL, r = 0, g = 0, b = 0;
+	if (ok) {
+		const uint8_t *px = f.rgb + ((size_t)(f.h / 2) * f.w + f.w / 2) * 3;
+		r = px[0];
+		g = px[1];
+		b = px[2];
+		write_ppm(&f, "input_late");
+	}
+	frame_free(&f);
+	obs_source_remove(late);
+	obs_source_release(late);
+	if (!ok)
+		FAILF(c, "could not read frame back");
+	if (!(r > 150 && b > 150 && g < 100))
+		FAILF(c, "centre pixel (%d, %d, %d) is not magenta: the late input was never picked up", r, g, b);
+	printf("PASS %s (centre %d, %d, %d)\n", c, r, g, b);
+}
+
 static obs_module_t *load(const char *bin, const char *data)
 {
 	obs_module_t *mod = NULL;
@@ -283,7 +325,7 @@ static obs_module_t *load(const char *bin, const char *data)
 int main(int argc, char **argv)
 {
 	if (argc < 3) {
-		fprintf(stderr, "usage: %s recur.plugin out_dir [default_runs|broken_code|resize]\n", argv[0]);
+		fprintf(stderr, "usage: %s recur.plugin out_dir [default_runs|broken_code|resize|input_late]\n", argv[0]);
 		return 2;
 	}
 	const char *plugin = argv[1], *only = argc > 3 ? argv[3] : NULL;
@@ -333,6 +375,9 @@ int main(int argc, char **argv)
 	char bin[1024], data[1024];
 #ifdef _WIN32
 	/* libobs names a module after the text past the last '/', as OBS's own loader passes it */
+	snprintf(bin, sizeof(bin), "%s/obs-plugins/64bit/image-source.dll", root);
+	snprintf(data, sizeof(data), "%s/data/obs-plugins/image-source", root);
+	load(bin, data); /* color_source_v3 for input_late */
 	snprintf(bin, sizeof(bin), "%s", plugin);
 	snprintf(data, sizeof(data), "%s", getenv("RECUR_DATA") ? getenv("RECUR_DATA") : "data");
 	for (char *q = bin; *q; q++)
@@ -342,6 +387,8 @@ int main(int argc, char **argv)
 		if (*q == '\\')
 			*q = '/';
 #else
+	load(OBS_APP "/PlugIns/image-source.plugin/Contents/MacOS/image-source",
+	     OBS_APP "/PlugIns/image-source.plugin/Contents/Resources"); /* color_source_v3 for input_late */
 	snprintf(bin, sizeof(bin), "%s/Contents/MacOS/recur", plugin);
 	snprintf(data, sizeof(data), "%s/Contents/Resources", plugin);
 #endif
@@ -350,7 +397,7 @@ int main(int argc, char **argv)
 	static const struct {
 		const char *name;
 		void (*fn)(void);
-	} cases[] = {{"default_runs", case_default_runs}, {"broken_code", case_broken_code}, {"resize", case_resize}};
+	} cases[] = {{"default_runs", case_default_runs}, {"broken_code", case_broken_code}, {"resize", case_resize}, {"input_late", case_input_late}};
 	int ran = 0;
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		/* later cases build on default_runs' source */
