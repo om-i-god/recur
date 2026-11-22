@@ -3,10 +3,11 @@
  *
  *   recur_host_test <recur.plugin | recur.dll> <out_dir> [case]
  * Cases (all, in order, when none is given): default_runs broken_code resize input_late uniforms_exposed
- * input_used input_removed alpha_mode input_cycle. Each prints
+ * input_used input_removed alpha_mode input_cycle all_patches. Each prints
  * "PASS <case>" or "FAIL <case>: why"; exits non-zero on any FAIL. Snapped frames go to <out_dir> as .ppm files.
  * macOS uses /Applications/OBS.app. Windows: run from OBS's bin/64bit with OBS_ROOT=<obs dir> and
- * RECUR_DATA=<staged data dir>. RECUR_VERBOSE=1 prints every log line.
+ * RECUR_DATA=<staged data dir>. RECUR_VERBOSE=1 prints every log line; RECUR_FRAME_MS=1 prints all_patches'
+ * per-frame times.
  */
 #include <obs.h>
 #include <obs-module.h>
@@ -22,8 +23,10 @@
 #define CANVAS_H 720
 
 static const char *out_dir;
+static char data_dir[1024]; /* the plugin's data folder (holds patches/) */
 static int compile_failed;
 static int cycle_refused;
+static int compiled_ok;
 static char last_fail[4096];
 
 static void log_handler(int lvl, const char *fmt, va_list args, void *p)
@@ -33,6 +36,8 @@ static void log_handler(int lvl, const char *fmt, va_list args, void *p)
 	vsnprintf(buf, sizeof(buf), fmt, args);
 	if (strstr(buf, "contains this Recur source"))
 		cycle_refused++;
+	if (strstr(buf, "[recur] compiled "))
+		compiled_ok++;
 	if (strstr(buf, "[recur] compile failed")) {
 		compile_failed = 1;
 		snprintf(last_fail, sizeof(last_fail), "%s", buf);
@@ -57,8 +62,9 @@ static void frame_free(frame *f)
 	f->alpha = NULL;
 }
 
-/* Renders the source once at its own size; keeps the pixels when `keep`. */
-static frame render(obs_source_t *src, int keep)
+/* Renders the source once at its own size; keeps the pixels when `keep`. With `ms`, stores the wall
+ * time of the render plus the readback map (the GPU work has finished once the map returns). */
+static frame render_timed(obs_source_t *src, int keep, double *ms)
 {
 	frame fr = {0};
 	fr.w = (int)obs_source_get_width(src);
@@ -68,6 +74,7 @@ static frame render(obs_source_t *src, int keep)
 	obs_enter_graphics();
 	gs_texrender_t *tr = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
 	gs_stagesurf_t *stage = keep ? gs_stagesurface_create(fr.w, fr.h, GS_RGBA) : NULL;
+	uint64_t t0 = os_gettime_ns(); /* the harness's own target and stage surface are not timed */
 	if (gs_texrender_begin(tr, fr.w, fr.h)) {
 		struct vec4 clear;
 		vec4_zero(&clear);
@@ -80,6 +87,8 @@ static frame render(obs_source_t *src, int keep)
 		if (stage) {
 			gs_stage_texture(stage, gs_texrender_get_texture(tr));
 			if (gs_stagesurface_map(stage, &data, &ls)) {
+				if (ms)
+					*ms = (double)(os_gettime_ns() - t0) / 1e6;
 				fr.rgb = malloc((size_t)fr.w * fr.h * 3);
 				fr.alpha = malloc((size_t)fr.w * fr.h);
 				for (int y = 0; y < fr.h; y++)
@@ -99,6 +108,11 @@ static frame render(obs_source_t *src, int keep)
 	gs_texrender_destroy(tr);
 	obs_leave_graphics();
 	return fr;
+}
+
+static frame render(obs_source_t *src, int keep)
+{
+	return render_timed(src, keep, NULL);
 }
 
 static void write_ppm(const frame *f, const char *name)
@@ -609,6 +623,223 @@ static void case_input_cycle(void)
 	printf("PASS %s\n", c);
 }
 
+/* percentage of the maximum possible difference between two frames of the same size */
+static double frame_diff_pct(const frame *a, const frame *b)
+{
+	long long diff = 0, max = (long long)a->w * a->h * 3 * 255;
+	for (size_t i = 0; i < (size_t)a->w * a->h * 3; i++)
+		diff += abs((int)a->rgb[i] - (int)b->rgb[i]);
+	return 100.0 * (double)diff / (double)max;
+}
+
+#define PATCH_BUDGET_MS 8.0
+
+static int cmp_dbl(const void *a, const void *b)
+{
+	double x = *(const double *)a, y = *(const double *)b;
+	return x < y ? -1 : x > y;
+}
+
+/* Runs one shipped patch on its own Recur source (not the output, so this harness draws it alone and
+ * the timing covers the whole feedback step): 120 frames at 720p, each read back. Returns 0 on pass,
+ * 1 when only the time budget failed, -1 otherwise. */
+static int run_patch(const char *name, const char *input, const char *snap, double *mean_ms, double *median_ms,
+		     char *why, size_t wn)
+{
+	compile_failed = 0;
+	compiled_ok = 0;
+	obs_data_t *s = obs_data_create();
+	obs_data_set_string(s, "patch", name);
+	obs_data_set_int(s, "res", 720);
+	if (input) {
+		obs_data_set_string(s, "input_source", input);
+		obs_data_set_double(s, "inputMix", 0.5);
+	}
+	obs_source_t *ps = obs_source_create("recur_source", "patch_under_test", s, NULL);
+	obs_data_release(s);
+	if (!ps) {
+		snprintf(why, wn, "obs_source_create returned NULL");
+		return -1;
+	}
+	frame f30 = {0}, f120 = {0};
+	double total = 0.0, times[100];
+	int timed = 0, unread = 0;
+	for (int i = 1; i <= 120; i++) {
+		pace();
+		double ms = 0.0;
+		frame f = render_timed(ps, 1, &ms);
+		if (!f.rgb)
+			unread++;
+		if (getenv("RECUR_FRAME_MS"))
+			printf("%.2f%s", ms, i % 20 ? " " : "\n");
+		if (i > 20) {
+			total += ms;
+			times[timed++] = ms;
+		}
+		if (i == 30)
+			f30 = f;
+		else if (i == 120)
+			f120 = f;
+		else
+			frame_free(&f);
+	}
+	obs_source_release(ps);
+	int rc = -1;
+	*mean_ms = timed ? total / timed : 0.0;
+	qsort(times, (size_t)timed, sizeof(double), cmp_dbl);
+	*median_ms = timed ? times[timed / 2] : 0.0;
+	if (compile_failed)
+		snprintf(why, wn, "compile failed: %s", last_fail);
+	else if (!compiled_ok)
+		snprintf(why, wn, "no '[recur] compiled' log");
+	else if (unread || !f30.rgb || !f120.rgb || f30.w != 1280 || f30.h != 720)
+		snprintf(why, wn, "frames unread or not 1280x720 (%d unread)", unread);
+	else if (f30.sum <= 0 || f120.sum <= 0)
+		snprintf(why, wn, "blank frame (sum30 %ld, sum120 %ld)", f30.sum, f120.sum);
+	else if (frame_diff_pct(&f30, &f120) <= 1.0)
+		snprintf(why, wn, "frames 30 and 120 barely differ (%.3f%% of max)", frame_diff_pct(&f30, &f120));
+	else if (*mean_ms > PATCH_BUDGET_MS) {
+		snprintf(why, wn, "mean frame %.2f ms (median %.2f) over the %.1f ms budget", *mean_ms, *median_ms,
+			 PATCH_BUDGET_MS);
+		rc = 1;
+	} else
+		rc = 0;
+	if (f120.rgb)
+		write_ppm(&f120, snap);
+	frame_free(&f30);
+	frame_free(&f120);
+	return rc;
+}
+
+/* run_patch, retried up to twice when only the budget failed: another app's GPU load can spike single
+ * frames by tens of ms; the best mean of the attempts is the patch's own cost. Prints the result. */
+static int check_patch(const char *name, const char *input, const char *snap, const char *what)
+{
+	char why[4200] = "";
+	double mean = 0.0, median = 0.0;
+	int rc = 1, attempt = 0;
+	while (rc == 1 && attempt < 3) {
+		attempt++;
+		rc = run_patch(name, input, snap, &mean, &median, why, sizeof(why));
+	}
+	if (rc)
+		printf("  %s: FAIL %s\n", what, why);
+	else
+		printf("  %s: mean %.2f ms/frame, median %.2f (frames 21-120, 720p; attempt %d)\n", what, mean, median,
+		       attempt);
+	return rc ? 1 : 0;
+}
+
+/* a 640x360 24-bit BMP: hue bands across, a bright ring and dark bars, so a kaleidoscope of it reads */
+static int write_test_bmp(const char *path)
+{
+	const int w = 640, h = 360, row = w * 3;
+	FILE *fp = fopen(path, "wb");
+	if (!fp)
+		return -1;
+	uint8_t hdr[54] = {'B', 'M'};
+	uint32_t size = 54 + (uint32_t)(row * h);
+	memcpy(hdr + 2, &size, 4);
+	hdr[10] = 54;
+	hdr[14] = 40;
+	memcpy(hdr + 18, &w, 4);
+	memcpy(hdr + 22, &h, 4);
+	hdr[26] = 1;
+	hdr[28] = 24;
+	fwrite(hdr, 1, 54, fp);
+	uint8_t *line = malloc((size_t)row);
+	for (int y = h - 1; y >= 0; y--) { /* bottom-up */
+		for (int x = 0; x < w; x++) {
+			float hue = (float)x / (float)w * 6.0f, f = hue - (float)(int)hue;
+			float rgb[3];
+			switch ((int)hue % 6) {
+			case 0: rgb[0] = 1, rgb[1] = f, rgb[2] = 0; break;
+			case 1: rgb[0] = 1 - f, rgb[1] = 1, rgb[2] = 0; break;
+			case 2: rgb[0] = 0, rgb[1] = 1, rgb[2] = f; break;
+			case 3: rgb[0] = 0, rgb[1] = 1 - f, rgb[2] = 1; break;
+			case 4: rgb[0] = f, rgb[1] = 0, rgb[2] = 1; break;
+			default: rgb[0] = 1, rgb[1] = 0, rgb[2] = 1 - f; break;
+			}
+			float dx = (float)x - 420.0f, dy = (float)y - 150.0f, d = dx * dx + dy * dy;
+			int ring = d > 70.0f * 70.0f && d < 90.0f * 90.0f, bar = (y / 30) % 3 == 0 && x < 300;
+			for (int k = 0; k < 3; k++) {
+				float v = ring ? 1.0f : bar ? rgb[k] * 0.15f : rgb[k];
+				line[x * 3 + 2 - k] = (uint8_t)(v * 255.0f); /* BGR */
+			}
+		}
+		fwrite(line, 1, (size_t)row, fp);
+	}
+	free(line);
+	fclose(fp);
+	return 0;
+}
+
+/* every shipped patch compiles, is alive (not blank, not static) and fits the frame budget at 720p */
+static void case_all_patches(void)
+{
+	const char *c = "all_patches";
+	char pat[1200];
+	snprintf(pat, sizeof(pat), "%s/patches/*.glsl", data_dir);
+	os_glob_t *g = NULL;
+	if (os_glob(pat, 0, &g) != 0 || !g->gl_pathc) {
+		if (g)
+			os_globfree(g);
+		FAILF(c, "no %s", pat);
+	}
+	/* nothing else renders while patches are timed: the output channel is cleared and restored after */
+	obs_set_output_source(0, NULL);
+	int bad = 0, n = 0, have_mirror = 0;
+	static const char *const shipped[] = {"default.glsl", "kali.glsl", "warp.glsl", "mirror.glsl"};
+	for (size_t k = 0; k < sizeof(shipped) / sizeof(shipped[0]); k++) {
+		int found = 0;
+		for (size_t i = 0; i < g->gl_pathc; i++) {
+			const char *path = g->gl_pathv[i].path;
+			const char *name = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
+			found |= strcmp(name, shipped[k]) == 0;
+		}
+		if (found && !strcmp(shipped[k], "mirror.glsl"))
+			have_mirror = 1;
+		if (!found) {
+			printf("  %s: FAIL missing from the plugin's patches/\n", shipped[k]);
+			bad++;
+		}
+	}
+	for (size_t i = 0; i < g->gl_pathc; i++) {
+		const char *path = g->gl_pathv[i].path;
+		const char *name = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
+		char snap[256];
+		snprintf(snap, sizeof(snap), "%.*s", (int)(strcspn(name, ".")), name);
+		bad += check_patch(name, NULL, snap, name);
+		n++;
+	}
+	os_globfree(g);
+
+	/* mirror.glsl is an input-processing look: snap it with a test picture bound as its input (Recur
+	 * refuses other Recur sources as inputs, so a generated image file stands in for a camera) */
+	char img[1200];
+	snprintf(img, sizeof(img), "%s/test_input.bmp", out_dir);
+	obs_source_t *pic = NULL;
+	if (have_mirror && write_test_bmp(img) == 0) {
+		obs_data_t *s = obs_data_create();
+		obs_data_set_string(s, "file", img);
+		pic = obs_source_create("image_source", "test_picture", s, NULL);
+		obs_data_release(s);
+	}
+	if (pic) {
+		bad += check_patch("mirror.glsl", "test_picture", "mirror_input",
+				   "mirror.glsl + input (its render timed too)");
+		obs_source_remove(pic);
+		obs_source_release(pic);
+	} else if (have_mirror) {
+		printf("  mirror.glsl + input: FAIL could not make the test picture source\n");
+		bad++;
+	}
+	obs_set_output_source(0, src);
+	if (bad)
+		FAILF(c, "%d failures (%d patches found)", bad, n);
+	printf("PASS %s (%d patches within %.1f ms)\n", c, n, PATCH_BUDGET_MS);
+}
+
 static obs_module_t *load(const char *bin, const char *data)
 {
 	obs_module_t *mod = NULL;
@@ -691,6 +922,7 @@ int main(int argc, char **argv)
 	snprintf(data, sizeof(data), "%s/Contents/Resources", plugin);
 #endif
 	load(bin, data);
+	snprintf(data_dir, sizeof(data_dir), "%s", data);
 
 	static const struct {
 		const char *name;
@@ -698,7 +930,7 @@ int main(int argc, char **argv)
 	} cases[] = {{"default_runs", case_default_runs}, {"broken_code", case_broken_code}, {"resize", case_resize}, {"input_late", case_input_late},
 		       {"uniforms_exposed", case_uniforms_exposed}, {"input_used", case_input_used},
 		       {"input_removed", case_input_removed}, {"alpha_mode", case_alpha_mode},
-		       {"input_cycle", case_input_cycle}};
+		       {"input_cycle", case_input_cycle}, {"all_patches", case_all_patches}};
 	int ran = 0;
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		/* later cases build on default_runs' source */
