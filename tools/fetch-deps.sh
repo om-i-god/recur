@@ -7,7 +7,16 @@ OBS_VERSION="${OBS_VERSION:-33.0.1}"
 mkdir -p deps
 if [ ! -d deps/obs-studio ]; then
   git clone -q --depth 1 --branch "$OBS_VERSION" --filter=blob:none --sparse https://github.com/obsproject/obs-studio.git deps/obs-studio
-  git -C deps/obs-studio sparse-checkout set libobs cmake
+  git -C deps/obs-studio sparse-checkout set libobs cmake frontend/api
 fi
 [ -d deps/simde ] || git clone -q --depth 1 --branch v0.8.2 https://github.com/simd-everywhere/simde.git deps/simde
-echo "deps ready (obs-studio $OBS_VERSION headers + simde)"
+# obs-frontend-api headers (added after first fetch: extend an existing sparse checkout)
+git -C deps/obs-studio sparse-checkout add frontend/api >/dev/null 2>&1 || true
+# Qt 6 headers for the dock. MUST match the major.minor of OBS.app's bundled Qt (OBS 33.0.1 ships 6.11.1);
+# the obs-deps qt6 build below is Qt 6.11.1. Only headers are used: the dock links OBS.app's own frameworks.
+QT_DEPS_TAG="${QT_DEPS_TAG:-2026-06-25}"
+if [ ! -d deps/qt6/lib/QtCore.framework ]; then
+  mkdir -p deps/qt6
+  curl -sL "https://github.com/obsproject/obs-deps/releases/download/$QT_DEPS_TAG/macos-deps-qt6-$QT_DEPS_TAG-arm64.tar.xz" | tar -xJ -C deps/qt6
+fi
+echo "deps ready (obs-studio $OBS_VERSION headers + frontend api + Qt 6.11.1 headers + simde)"

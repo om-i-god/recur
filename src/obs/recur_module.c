@@ -1,5 +1,8 @@
 /* Recur — OBS module entry: registers the Recur source. */
 #include <obs-module.h>
+#ifdef RECUR_DOCK
+#include "dock/rc_dock_api.h"
+#endif
 
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE("recur", "en-US")
@@ -16,4 +19,11 @@ bool obs_module_load(void)
 	obs_register_source(&recur_source_info);
 	blog(LOG_INFO, "[recur] loaded");
 	return true;
+}
+
+void obs_module_post_load(void)
+{
+#ifdef RECUR_DOCK
+	recur_dock_register(); /* the dock is built on FINISHED_LOADING */
+#endif
 }

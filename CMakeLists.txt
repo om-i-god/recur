@@ -1,8 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
-project(recur VERSION 0.1.0 LANGUAGES C)
+project(recur VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
@@ -11,6 +13,12 @@ if(APPLE)
 endif()
 
 option(RECUR_BUILD_PLUGIN "Build the OBS plugin (needs deps/obs-studio headers + OBS.app)" ON)
+# The Qt control dock (macOS only this round). Needs deps/qt6 headers (tools/fetch-deps.sh) matching OBS.app's Qt.
+set(_dock_default OFF)
+if(APPLE)
+  set(_dock_default ON)
+endif()
+option(RECUR_BUILD_DOCK "Build the Qt dock into the OBS plugin" ${_dock_default})
 
 file(GLOB RC_CORE_SRC CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/core/*.c")
 add_library(rc_core STATIC ${RC_CORE_SRC})
@@ -113,6 +121,23 @@ endif()
 
 if(RC_OBS_OK)
   rc_obs_module(recur data src/obs/recur_module.c src/obs/recur_source.c)
+  if(RECUR_BUILD_DOCK AND APPLE)
+    set(QT_INC "${CMAKE_SOURCE_DIR}/deps/qt6/lib")
+    if(EXISTS "${QT_INC}/QtWidgets.framework/Headers" AND EXISTS "${OBS_SRC}/frontend/api/obs-frontend-api.h")
+      file(GLOB RC_DOCK_SRC CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/dock/*.cpp")
+      target_sources(recur PRIVATE ${RC_DOCK_SRC})
+      target_compile_definitions(recur PRIVATE RECUR_DOCK=1)
+      target_include_directories(recur PRIVATE "${OBS_SRC}/frontend/api")
+      # headers only from deps/qt6 (-iframework); the link is against OBS.app's own Qt frameworks
+      target_compile_options(recur PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-iframework${QT_INC}>"
+        "$<$<COMPILE_LANGUAGE:CXX>:-Wall>" "$<$<COMPILE_LANGUAGE:CXX>:-Wno-deprecated-declarations>")
+      target_link_libraries(recur PRIVATE
+        "-framework QtCore" "-framework QtGui" "-framework QtWidgets"
+        "${OBS_APP}/Contents/Frameworks/obs-frontend-api.dylib")
+    else()
+      message(WARNING "RECUR_BUILD_DOCK: deps/qt6 or frontend/api missing — building without the dock. Run tools/fetch-deps.sh")
+    endif()
+  endif()
 endif()
 
 # headless OBS test: loads the source into the real libobs with a throwaway config and renders frames
