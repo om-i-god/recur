@@ -1,0 +1,32 @@
+/* rc_preset: preset value sets, morph lerp, edited detection, core-usage scan, safe slugs. */
+#pragma once
+#include <stddef.h>
+
+typedef enum { RC_LERP_FLOAT, RC_LERP_STEP } rc_lerp_kind;
+typedef struct {
+	char key[64];
+	int n; /* 1, or 3 for colour */
+	float v[3];
+	rc_lerp_kind kind;
+} rc_value;
+typedef struct {
+	rc_value *items;
+	size_t count, cap;
+} rc_valueset;
+
+/* Adds or replaces `key`. n is clamped to 1..3. */
+void rc_valueset_set(rc_valueset *s, const char *key, int n, const float *v, rc_lerp_kind kind);
+const rc_value *rc_valueset_get(const rc_valueset *s, const char *key);
+void rc_valueset_free(rc_valueset *s);
+/* out = a->b at t in [0,1]; keys only in b take b's value; STEP switches at t >= 0.5.
+ * out is replaced (any previous contents freed). Keys only in a are dropped. */
+void rc_valueset_lerp(const rc_valueset *a, const rc_valueset *b, float t, rc_valueset *out);
+/* 1 if any key of `preset` differs from `cur` by more than eps (absolute, per component);
+ * a key absent from `cur` counts as differing. Keys only in `cur` are ignored. */
+int rc_valueset_differs(const rc_valueset *preset, const rc_valueset *cur, float eps);
+/* bitmask over rc_control_id: bit set if `code` references that core control as a whole-word
+ * identifier outside comments. */
+unsigned rc_core_usage(const char *code);
+/* name -> safe file stem: [a-z0-9-] only, lowercased, runs of other chars become one '-',
+ * max 48, never empty ("preset"). */
+void rc_preset_slug(const char *name, char *out, size_t outn);

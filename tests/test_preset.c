@@ -1,0 +1,122 @@
+/* rc_preset tests: value sets, morph lerp, edited detection, core usage, slugs. */
+#include "check.h"
+#include "core/rc_controls.h"
+#include "core/rc_preset.h"
+#include <math.h>
+#include <string.h>
+
+static int near(float a, float b) { return fabsf(a - b) < 1e-5f; }
+
+static void set1(rc_valueset *s, const char *k, float v, rc_lerp_kind kind)
+{
+	rc_valueset_set(s, k, 1, &v, kind);
+}
+
+static void lerp_float_midpoint(void)
+{
+	rc_valueset a = {0}, b = {0}, o = {0};
+	set1(&a, "zoom", 1.0f, RC_LERP_FLOAT);
+	set1(&b, "zoom", 1.02f, RC_LERP_FLOAT);
+	rc_valueset_lerp(&a, &b, 0.5f, &o);
+	const rc_value *v = rc_valueset_get(&o, "zoom");
+	CHECK(v && near(v->v[0], 1.01f), "zoom midpoint");
+	rc_valueset_free(&a); rc_valueset_free(&b); rc_valueset_free(&o);
+}
+
+static void lerp_colour_rgb(void)
+{
+	rc_valueset a = {0}, b = {0}, o = {0};
+	float ca[3] = {1, 0, 0}, cb[3] = {0, 0, 1};
+	rc_valueset_set(&a, "u.tint", 3, ca, RC_LERP_FLOAT);
+	rc_valueset_set(&b, "u.tint", 3, cb, RC_LERP_FLOAT);
+	rc_valueset_lerp(&a, &b, 0.5f, &o);
+	const rc_value *v = rc_valueset_get(&o, "u.tint");
+	CHECK(v && v->n == 3 && near(v->v[0], 0.5f) && near(v->v[1], 0) && near(v->v[2], 0.5f), "rgb mid");
+	rc_valueset_free(&a); rc_valueset_free(&b); rc_valueset_free(&o);
+}
+
+static void lerp_step_switches_at_half(void)
+{
+	rc_valueset a = {0}, b = {0}, o = {0};
+	set1(&a, "u.n", 2, RC_LERP_STEP);
+	set1(&b, "u.n", 5, RC_LERP_STEP);
+	rc_valueset_lerp(&a, &b, 0.49f, &o);
+	CHECK(near(rc_valueset_get(&o, "u.n")->v[0], 2), "before half");
+	rc_valueset_free(&o);
+	memset(&o, 0, sizeof o);
+	rc_valueset_lerp(&a, &b, 0.5f, &o);
+	CHECK(near(rc_valueset_get(&o, "u.n")->v[0], 5), "at half");
+	rc_valueset_free(&a); rc_valueset_free(&b); rc_valueset_free(&o);
+}
+
+static void lerp_key_only_in_b(void)
+{
+	rc_valueset a = {0}, b = {0}, o = {0};
+	set1(&a, "zoom", 1.0f, RC_LERP_FLOAT);
+	set1(&b, "zoom", 1.0f, RC_LERP_FLOAT);
+	set1(&b, "u.extra", 0.7f, RC_LERP_FLOAT);
+	rc_valueset_lerp(&a, &b, 0.1f, &o);
+	const rc_value *v = rc_valueset_get(&o, "u.extra");
+	CHECK(v && near(v->v[0], 0.7f), "b-only key");
+	rc_valueset_free(&a); rc_valueset_free(&b); rc_valueset_free(&o);
+}
+
+static void differs(void)
+{
+	rc_valueset p = {0}, c = {0};
+	set1(&p, "decay", 0.97f, RC_LERP_FLOAT);
+	set1(&c, "decay", 0.9700001f, RC_LERP_FLOAT);
+	CHECK(rc_valueset_differs(&p, &c, 1e-4f) == 0, "noise ignored");
+	rc_valueset_free(&c);
+	memset(&c, 0, sizeof c);
+	set1(&c, "decay", 0.95f, RC_LERP_FLOAT);
+	CHECK(rc_valueset_differs(&p, &c, 1e-4f) == 1, "edit detected");
+	rc_valueset_free(&c);
+	memset(&c, 0, sizeof c);
+	CHECK(rc_valueset_differs(&p, &c, 1e-4f) == 1, "missing key differs");
+	rc_valueset_free(&p);
+}
+
+static void core_usage(void)
+{
+	const char *code =
+		"// uses hueShift here\n"
+		"/* saturation too */\n"
+		"vec4 f(){ float zoomFactor = zoom * 2.0; return vec4(decay + zoomFactor); }\n";
+	unsigned m = rc_core_usage(code);
+	CHECK(m == ((1u << RC_C_ZOOM) | (1u << RC_C_DECAY)), "mask %x", m);
+	CHECK(rc_core_usage("macro3 + macro1") == ((1u << (RC_C_MACRO1 + 2)) | (1u << RC_C_MACRO1)), "macros");
+	CHECK(rc_core_usage(NULL) == 0, "null");
+}
+
+static void slug_safe(void)
+{
+	char o[64];
+	rc_preset_slug("Kali \xE2\x80\x94 Deep/../Tunnel", o, sizeof o);
+	CHECK(strcmp(o, "kali-deep-tunnel") == 0, "slug '%s'", o);
+	rc_preset_slug("", o, sizeof o);
+	CHECK(strcmp(o, "preset") == 0, "empty");
+	rc_preset_slug("///", o, sizeof o);
+	CHECK(strcmp(o, "preset") == 0, "all junk");
+	char longn[100];
+	memset(longn, 'a', 47); longn[47] = ' '; memset(longn + 48, 'b', 20); longn[68] = 0;
+	rc_preset_slug(longn, o, sizeof o);
+	CHECK(strlen(o) == 47 && o[46] == 'a', "trunc no trailing dash '%s'", o);
+}
+
+int main(void)
+{
+	lerp_float_midpoint();
+	lerp_colour_rgb();
+	lerp_step_switches_at_half();
+	lerp_key_only_in_b();
+	differs();
+	core_usage();
+	slug_safe();
+	if (fails) {
+		printf("%d failure(s)\n", fails);
+		return 1;
+	}
+	printf("preset: ok\n");
+	return 0;
+}
