@@ -104,8 +104,54 @@ static void slug_safe(void)
 	CHECK(strlen(o) == 47 && o[46] == 'a', "trunc no trailing dash '%s'", o);
 }
 
+static void lerp_aliasing(void)
+{
+	rc_valueset a = {0}, b = {0};
+	set1(&a, "zoom", 1.0f, RC_LERP_FLOAT);
+	set1(&b, "zoom", 1.02f, RC_LERP_FLOAT);
+	rc_valueset_lerp(&a, &b, 0.5f, &a);
+	CHECK(rc_valueset_get(&a, "zoom") && near(rc_valueset_get(&a, "zoom")->v[0], 1.01f), "out==a");
+	rc_valueset_free(&a);
+	memset(&a, 0, sizeof a);
+	set1(&a, "zoom", 1.0f, RC_LERP_FLOAT);
+	rc_valueset_lerp(&a, &b, 0.5f, &b);
+	CHECK(rc_valueset_get(&b, "zoom") && near(rc_valueset_get(&b, "zoom")->v[0], 1.01f), "out==b");
+	rc_valueset_free(&a); rc_valueset_free(&b);
+}
+
+static void long_key_rejected(void)
+{
+	rc_valueset s = {0};
+	char k[80];
+	memset(k, 'k', 70); k[70] = 0;
+	set1(&s, k, 1.0f, RC_LERP_FLOAT);
+	set1(&s, k, 2.0f, RC_LERP_FLOAT);
+	CHECK(s.count == 0, "count %zu", s.count);
+	CHECK(rc_valueset_get(&s, k) == NULL, "get long");
+	memset(k, 'k', 63); k[63] = 0;
+	set1(&s, k, 1.0f, RC_LERP_FLOAT);
+	CHECK(s.count == 1 && rc_valueset_get(&s, k), "63 ok");
+	rc_valueset_free(&s);
+}
+
+static void lerp_n_mismatch(void)
+{
+	rc_valueset a = {0}, b = {0}, o = {0};
+	float c[3] = {0, 1, 0};
+	set1(&a, "u.x", 0.0f, RC_LERP_FLOAT);
+	rc_valueset_set(&b, "u.x", 3, c, RC_LERP_FLOAT);
+	rc_valueset_lerp(&a, &b, 0.5f, &o);
+	const rc_value *v = rc_valueset_get(&o, "u.x");
+	CHECK(v && v->n == 3 && near(v->v[1], 1.0f), "mismatch takes b");
+	CHECK(rc_valueset_differs(&a, &b, 1e-4f) == 1, "differs on n mismatch");
+	rc_valueset_free(&a); rc_valueset_free(&b); rc_valueset_free(&o);
+}
+
 int main(void)
 {
+	lerp_aliasing();
+	long_key_rejected();
+	lerp_n_mismatch();
 	lerp_float_midpoint();
 	lerp_colour_rgb();
 	lerp_step_switches_at_half();

@@ -7,7 +7,7 @@
 
 void rc_valueset_set(rc_valueset *s, const char *key, int n, const float *v, rc_lerp_kind kind)
 {
-	if (!s || !key || !v)
+	if (!s || !key || !v || strlen(key) >= sizeof s->items[0].key)
 		return;
 	if (n < 1) n = 1;
 	if (n > 3) n = 3;
@@ -51,8 +51,11 @@ void rc_valueset_free(rc_valueset *s)
 void rc_valueset_lerp(const rc_valueset *a, const rc_valueset *b, float t, rc_valueset *out)
 {
 	if (!out) return;
-	rc_valueset_free(out);
-	if (!b) return;
+	rc_valueset tmp = {0};
+	if (!b) {
+		rc_valueset_free(out);
+		return;
+	}
 	if (t < 0) t = 0;
 	if (t > 1) t = 1;
 	for (size_t i = 0; i < b->count; i++) {
@@ -67,8 +70,10 @@ void rc_valueset_lerp(const rc_valueset *a, const rc_valueset *b, float t, rc_va
 			for (int k = 0; k < 3; k++)
 				r[k] = va->v[k] + (vb->v[k] - va->v[k]) * t;
 		}
-		rc_valueset_set(out, vb->key, vb->n, r, vb->kind);
+		rc_valueset_set(&tmp, vb->key, vb->n, r, vb->kind);
 	}
+	rc_valueset_free(out);
+	*out = tmp;
 }
 
 int rc_valueset_differs(const rc_valueset *preset, const rc_valueset *cur, float eps)
