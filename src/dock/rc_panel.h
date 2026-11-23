@@ -5,6 +5,7 @@
 
 #include "dock/rc_knob.h"
 
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QHash>
 #include <QtCore/QJsonObject>
 #include <QtCore/QStringList>
@@ -109,6 +110,11 @@ private:
 	QStringList m_presetOrder;
 	QHash<QString, bool> m_presetUser;
 	bool m_edited = false;
+	/* a preset picked here is shown until state reports it (the source applies it on its next tick) */
+	void holdPreset(const QString &id);
+	QString m_holdId;
+	QElapsedTimer m_hold;
+	QHash<QString, QString> m_presetNames;
 	double m_gpuMs = 0;
 	QString m_gpuKind;
 	bool m_lagging = false;

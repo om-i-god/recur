@@ -1,6 +1,7 @@
 /* Recur dock — custom-painted controls (see rc_knob.h). */
 #include "dock/rc_knob.h"
 
+#include <QtCore/QRegularExpression>
 #include <QtCore/QTimer>
 #include <QtGui/QMouseEvent>
 #include <QtGui/QPainter>
@@ -46,7 +47,7 @@ RcControl::RcControl(QWidget *parent) : QWidget(parent)
 
 QSize RcControl::sizeHint() const
 {
-	return QSize(kWidth, kHeight);
+	return QSize(kWidth, height());
 }
 
 void RcControl::setLabel(const QString &label)
@@ -55,6 +56,12 @@ void RcControl::setLabel(const QString &label)
 		return;
 	m_label = label;
 	setToolTip(label);
+	m_lines = layoutLabel(label, font(), kWidth);
+	const int h = std::max(kHeight, kFace + 6 + labelHeight(m_lines, font()) + 2);
+	if (h != height()) {
+		setFixedHeight(h);
+		updateGeometry();
+	}
 	update();
 }
 
@@ -117,23 +124,105 @@ QRectF RcControl::faceRect() const
 	return QRectF((width() - kFace) / 2.0, 3.0, kFace, kFace);
 }
 
-/* greedy word wrap of `text` into lines no wider than `w` (a word wider than `w` gets its own line) */
+/* greedy word wrap of `text` into lines no wider than `w` (a word wider than `w` gets its own line);
+ * a hyphenated word may break after its hyphen */
 static QStringList wrapWords(const QString &text, const QFontMetrics &fm, int w)
 {
 	QStringList lines;
 	QString cur;
 	for (const QString &word : text.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
-		const QString next = cur.isEmpty() ? word : cur + QLatin1Char(' ') + word;
-		if (!cur.isEmpty() && fm.horizontalAdvance(next) > w) {
-			lines.append(cur);
-			cur = word;
-		} else {
-			cur = next;
+		QStringList parts = word.split(QLatin1Char('-'));
+		for (int i = 0; i + 1 < parts.size(); i++)
+			parts[i] += QLatin1Char('-');
+		for (int i = 0; i < parts.size(); i++) {
+			if (parts[i].isEmpty())
+				continue;
+			const QString glue = (i == 0 && !cur.isEmpty()) ? QStringLiteral(" ") : QString();
+			const QString next = cur + glue + parts[i];
+			if (!cur.isEmpty() && fm.horizontalAdvance(next) > w) {
+				lines.append(cur);
+				cur = parts[i];
+			} else {
+				cur = next;
+			}
 		}
 	}
 	if (!cur.isEmpty())
 		lines.append(cur);
 	return lines;
+}
+
+namespace {
+constexpr int kSubPx = 8;
+constexpr int kSlack = 3; /* elidedText measures a hair wider than horizontalAdvance */
+
+bool linesFit(const QStringList &lines, const QFontMetrics &fm, int w, int maxLines)
+{
+	if (lines.size() > maxLines)
+		return false;
+	for (const QString &l : lines)
+		if (fm.horizontalAdvance(l) > w)
+			return false;
+	return true;
+}
+
+/* at most `maxLines`: the overflow joins the last line, then every line is elided to `w` */
+QStringList clampLines(QStringList lines, const QFontMetrics &fm, int w, int maxLines)
+{
+	if (lines.size() > maxLines) {
+		const QString rest = QStringList(lines.mid(maxLines - 1)).join(QLatin1Char(' '));
+		lines = lines.mid(0, maxLines - 1);
+		lines.append(rest);
+	}
+	for (QString &l : lines)
+		l = fm.elidedText(l, Qt::ElideRight, w + kSlack);
+	return lines;
+}
+} // namespace
+
+RcControl::LabelLines RcControl::layoutLabel(const QString &label, const QFont &base, int width)
+{
+	LabelLines out;
+	const int w = width - kSlack;
+	/* "Name (explanation)": the explanation goes small underneath */
+	QString main = label.trimmed(), sub;
+	static const QRegularExpression paren(QStringLiteral("^(.+?)\\s*\\((.+)\\)$"));
+	const QRegularExpressionMatch m = paren.match(main);
+	if (m.hasMatch()) {
+		main = m.captured(1).trimmed();
+		sub = m.captured(2).trimmed();
+	}
+	static const int tries[][2] = {{10, 100}, {9, 100}, {9, 88}};
+	for (const auto &t : tries) {
+		QFont f = base;
+		f.setPixelSize(t[0]);
+		f.setLetterSpacing(QFont::PercentageSpacing, t[1]);
+		QFontMetrics fm(f);
+		out.mainPx = t[0];
+		out.mainStretch = t[1];
+		out.main = wrapWords(main, fm, w);
+		if (linesFit(out.main, fm, w, 2))
+			break;
+	}
+	QFont mf = base;
+	mf.setPixelSize(out.mainPx);
+	mf.setLetterSpacing(QFont::PercentageSpacing, out.mainStretch);
+	out.main = clampLines(out.main, QFontMetrics(mf), w, 2);
+	if (!sub.isEmpty()) {
+		QFont sf = base;
+		sf.setPixelSize(kSubPx);
+		QFontMetrics fm(sf);
+		out.sub = clampLines(wrapWords(sub, fm, w), fm, w, 4);
+	}
+	return out;
+}
+
+int RcControl::labelHeight(const LabelLines &l, const QFont &base)
+{
+	QFont mf = base, sf = base;
+	mf.setPixelSize(l.mainPx);
+	sf.setPixelSize(kSubPx);
+	return (int)l.main.size() * QFontMetrics(mf).lineSpacing() + (int)l.sub.size() * QFontMetrics(sf).lineSpacing();
 }
 
 void RcControl::paintLabel(QPainter &p, const QString &alt) const
@@ -143,34 +232,30 @@ void RcControl::paintLabel(QPainter &p, const QString &alt) const
 	if (!value && m_hover && !m_dimmed)
 		c = Qt::white;
 	p.setPen(c);
-	const QRect r(0, kFace + 6, width(), height() - kFace - 6);
+	QRect r(0, kFace + 6, width(), height() - kFace - 6);
 	if (value) {
 		p.setFont(smallFont(this, 11, true));
 		p.drawText(r, Qt::AlignHCenter | Qt::AlignTop, QFontMetrics(p.font()).elidedText(alt, Qt::ElideRight, r.width()));
 		return;
 	}
-	/* up to two lines; a label that does not fit at 10 px tries 9 px, then elides its second line */
-	QStringList lines;
-	for (int px : {10, 9}) {
-		p.setFont(smallFont(this, px));
-		QFontMetrics fm(p.font());
-		/* a little slack: elidedText measures a hair wider than horizontalAdvance */
-		const int w = r.width() - 3;
-		lines = wrapWords(m_label, fm, w);
-		bool fits = lines.size() <= 2;
-		for (const QString &l : lines)
-			fits = fits && fm.horizontalAdvance(l) <= w;
-		if (fits)
-			break;
+	QFont mf = smallFont(this, m_lines.mainPx);
+	mf.setLetterSpacing(QFont::PercentageSpacing, m_lines.mainStretch);
+	p.setFont(mf);
+	const int ml = QFontMetrics(p.font()).lineSpacing();
+	for (const QString &l : m_lines.main) {
+		p.drawText(QRect(r.x(), r.y(), r.width(), ml), Qt::AlignHCenter | Qt::AlignTop, l);
+		r.setTop(r.top() + ml);
 	}
-	QFontMetrics fm(p.font());
-	if (lines.size() > 2) {
-		const QString rest = QStringList(lines.mid(1)).join(QLatin1Char(' '));
-		lines = {lines[0], rest};
+	if (m_lines.sub.isEmpty())
+		return;
+	p.setFont(smallFont(this, kSubPx));
+	QColor sc = m_dimmed ? kTextDim : QColor(0xa4, 0xa7, 0xb6);
+	p.setPen(sc);
+	const int sl = QFontMetrics(p.font()).lineSpacing();
+	for (const QString &l : m_lines.sub) {
+		p.drawText(QRect(r.x(), r.y(), r.width(), sl), Qt::AlignHCenter | Qt::AlignTop, l);
+		r.setTop(r.top() + sl);
 	}
-	for (QString &l : lines)
-		l = fm.elidedText(l, Qt::ElideRight, r.width());
-	p.drawText(r, Qt::AlignHCenter | Qt::AlignTop, lines.join(QLatin1Char('\n')));
 }
 
 /* --------------------------------------------------------------------------------------------- RcKnob */

@@ -39,6 +39,7 @@ const QColor kGroupAccents[] = {
 	QColor(0x4d, 0xa8, 0xff), /* blue */
 };
 const QColor kAmber(0xff, 0xb0, 0x20);
+constexpr int kPresetHoldMs = 500;
 
 /* A layout that places items left to right and wraps them to its width (Qt's flow layout example). */
 class FlowLayout : public QLayout {
@@ -263,8 +264,7 @@ void RcPanel::buildStatic()
 		const QString id = m_preset->itemData(i).toString();
 		if (id.isEmpty() || id == m_presetId)
 			return;
-		m_presetId = id;
-		m_edited = false;
+		holdPreset(id);
 		updatePresetBar();
 		if (onPreset)
 			onPreset(id);
@@ -444,6 +444,7 @@ void RcPanel::setEmpty(const QString &message)
 	m_presetSig.clear();
 	m_presetValues.clear();
 	m_edited = false;
+	m_holdId.clear();
 }
 
 void RcPanel::setSources(const QVector<QPair<QString, QString>> &sources, const QString &currentUuid)
@@ -558,9 +559,14 @@ bool RcPanel::applyState(const QByteArray &json)
 		m_body->show();
 	}
 
-	m_presetId = st.value(QLatin1String("preset")).toString();
-	m_presetName = st.value(QLatin1String("preset_name")).toString();
-	m_edited = st.value(QLatin1String("edited")).toBool();
+	const QString stateId = st.value(QLatin1String("preset")).toString();
+	const bool holding = !m_holdId.isEmpty() && stateId != m_holdId && m_hold.isValid() && m_hold.elapsed() < kPresetHoldMs;
+	if (!holding) {
+		m_holdId.clear();
+		m_presetId = stateId;
+		m_presetName = st.value(QLatin1String("preset_name")).toString();
+		m_edited = st.value(QLatin1String("edited")).toBool();
+	}
 	m_gpuMs = st.value(QLatin1String("gpu_ms")).toDouble();
 	m_gpuKind = st.value(QLatin1String("gpu_ms_kind")).toString(QStringLiteral("gpu"));
 
@@ -656,6 +662,8 @@ void RcPanel::applyValues(const QJsonObject &values, bool *moved)
 
 void RcPanel::rebuildPresets(const QJsonArray &presets)
 {
+	if (m_preset->view()->isVisible())
+		return; /* never pull the list out from under an open popup */
 	QString sig = m_presetId.isEmpty() ? QStringLiteral("custom|") : QString();
 	for (const QJsonValue &pv : presets) {
 		const QJsonObject p = pv.toObject();
@@ -668,6 +676,7 @@ void RcPanel::rebuildPresets(const QJsonArray &presets)
 		m_preset->clear();
 		m_presetOrder.clear();
 		m_presetUser.clear();
+		m_presetNames.clear();
 		auto *model = qobject_cast<QStandardItemModel *>(m_preset->model());
 		auto header = [&](const QString &t) {
 			m_preset->addItem(t, QString());
@@ -696,6 +705,7 @@ void RcPanel::rebuildPresets(const QJsonArray &presets)
 			m_preset->addItem(QStringLiteral("  ") + p.value(QLatin1String("name")).toString(), id);
 			m_presetOrder.append(id);
 			m_presetUser.insert(id, user);
+			m_presetNames.insert(id, p.value(QLatin1String("name")).toString());
 		}
 	}
 	QSignalBlocker block(m_preset);
@@ -724,6 +734,15 @@ void RcPanel::updatePresetBar()
 	m_next->setEnabled(!m_presetOrder.isEmpty());
 }
 
+void RcPanel::holdPreset(const QString &id)
+{
+	m_presetId = id;
+	m_presetName = m_presetNames.value(id, m_presetName);
+	m_edited = false;
+	m_holdId = id;
+	m_hold.start();
+}
+
 void RcPanel::stepPreset(int dir)
 {
 	const int n = (int)m_presetOrder.size();
@@ -732,8 +751,7 @@ void RcPanel::stepPreset(int dir)
 	int i = (int)m_presetOrder.indexOf(m_presetId);
 	i = i < 0 ? (dir > 0 ? 0 : n - 1) : ((i + dir) % n + n) % n;
 	const QString id = m_presetOrder[i];
-	m_presetId = id;
-	m_edited = false;
+	holdPreset(id);
 	m_presetSig.clear(); /* drops a "(custom)" row */
 	if (m_preset->findData(id) >= 0) {
 		QSignalBlocker block(m_preset);

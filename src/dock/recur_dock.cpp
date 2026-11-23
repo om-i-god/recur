@@ -43,6 +43,7 @@ constexpr int kPollMs = 250;
 constexpr int kGlidePollMs = 50;
 constexpr int kWriteMs = 16;     /* ≤ 60 Hz per key */
 constexpr qint64 kLagWindowMs = 3000;
+constexpr int kAfterWriteMs = 80; /* a burst of writes gets one poll this long after its last flush */
 
 class RecurDock;
 std::atomic<RecurDock *> g_dock{nullptr};
@@ -99,6 +100,9 @@ public:
 		QObject::connect(&m_poll, &QTimer::timeout, this, [this] { poll(); });
 		m_flush.setSingleShot(true);
 		QObject::connect(&m_flush, &QTimer::timeout, this, [this] { flush(); });
+		m_afterWrite.setSingleShot(true);
+		m_afterWrite.setInterval(kAfterWriteMs);
+		QObject::connect(&m_afterWrite, &QTimer::timeout, this, [this] { poll(); });
 		m_lists.setSingleShot(true);
 		m_lists.setInterval(150);
 		QObject::connect(&m_lists, &QTimer::timeout, this, [this] { listsChanged(); });
@@ -134,6 +138,7 @@ public:
 		dropScene();
 		m_poll.stop();
 		m_flush.stop();
+		m_afterWrite.stop();
 		m_lists.stop();
 		m_pending.clear();
 		unbind(QString());
@@ -524,8 +529,8 @@ private:
 		obs_data_release(d);
 		obs_source_release(s);
 		m_sinceWrite.restart();
-		/* the edited dot and the readout follow soon after a turn */
-		QTimer::singleShot(60, this, [this] { poll(); });
+		/* the edited dot and the readout follow soon after a turn: one poll after a burst of writes */
+		m_afterWrite.start();
 	}
 
 	/* ------------------------------------------------------------------------------ presets */
@@ -634,7 +639,7 @@ private:
 	QString m_uuid;
 	QString m_presetForValues;
 	QHash<QString, QVariant> m_pending;
-	QTimer m_poll, m_flush, m_lists;
+	QTimer m_poll, m_flush, m_lists, m_afterWrite;
 	QElapsedTimer m_sinceWrite;
 	std::deque<std::pair<qint64, uint32_t>> m_lagSamples;
 	qint64 m_glideUntil = 0;

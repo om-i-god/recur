@@ -11,6 +11,7 @@
 #include "dock/rc_panel.h"
 
 #include <QtCore/QDir>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonDocument>
@@ -226,6 +227,26 @@ void interact(const QByteArray &kali, const QByteArray &plasma, const QByteArray
 	check(at >= 0 && picked == order.value((at + 1) % order.size()), "next_preset", picked);
 	p.stepPreset(-1);
 	check(picked == order.value(at), "prev_preset", picked);
+
+	/* a pick is held while state still reports the old preset (the source applies it next tick):
+	 * pick -> stale poll -> second ▶ lands on the preset after next, not the same one again */
+	p.applyState(kali);
+	{
+		const QStringList ord = p.presetOrder();
+		const int k = (int)ord.indexOf(p.presetId());
+		p.stepPreset(1);
+		p.applyState(kali); /* stale: still the old id */
+		check(p.presetId() == ord.value((k + 1) % ord.size()), "pick_survives_stale_state", p.presetId());
+		p.stepPreset(1);
+		check(k >= 0 && picked == ord.value((k + 2) % ord.size()), "second_step_after_stale_state", picked);
+		/* the source never takes it: after the hold, state wins */
+		QElapsedTimer t;
+		t.start();
+		while (t.elapsed() < 550)
+			QApplication::processEvents(QEventLoop::AllEvents, 20);
+		p.applyState(kali);
+		check(p.presetId() == QLatin1String("factory/kali-deep-tunnel"), "hold_expires", p.presetId());
+	}
 
 	p.applyState(user);
 	check(p.presetIsUser() && p.edited(), "user_preset_edited");

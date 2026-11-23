@@ -154,6 +154,14 @@ typedef struct recur_source {
 	uint64_t gpu_win_ns;
 	volatile long gpu_us;
 	volatile long gpu_kind; /* where gpu_us came from: 1 GPU timers, 2 the CPU clock (0 none yet) */
+
+	/* published by each tick (state_mutex) so recur_state never enters graphics on the UI thread:
+	 * the live values and the running effect's uniforms */
+	unsigned ulist_gen;        /* graphics thread: bumped when ulist changes */
+	int pub_ok;                /* a tick has published */
+	unsigned pub_ul_gen;       /* the ulist_gen pub_ul was copied at */
+	rc_uniform_list *pub_ul;   /* NULL = no effect yet */
+	rc_valueset pub_live;
 } recur_source;
 
 /* ------------------------------------------------------------------------------------------- helpers */
@@ -278,6 +286,7 @@ static void rc_install(recur_source *f, gs_effect_t *e, rc_uniform_list *ul)
 	f->effect = e;
 	bfree(f->ulist);
 	f->ulist = ul;
+	f->ulist_gen++;
 	obs_leave_graphics();
 }
 
@@ -1397,11 +1406,22 @@ static void rc_now_get(recur_source *f, rc_now *n)
 {
 	memset(n, 0, sizeof(*n));
 	n->ul = bzalloc(sizeof(*n->ul));
-	obs_enter_graphics();
-	if (f->ulist)
-		*n->ul = *f->ulist;
-	rc_values_live(f, &n->live);
-	obs_leave_graphics();
+	/* the tick's snapshot (no graphics lock on the caller's thread); before the first tick, the source */
+	pthread_mutex_lock(&f->state_mutex);
+	int pub = f->pub_ok;
+	if (pub) {
+		if (f->pub_ul)
+			*n->ul = *f->pub_ul;
+		rc_valueset_copy(&f->pub_live, &n->live);
+	}
+	pthread_mutex_unlock(&f->state_mutex);
+	if (!pub) {
+		obs_enter_graphics();
+		if (f->ulist)
+			*n->ul = *f->ulist;
+		rc_values_live(f, &n->live);
+		obs_leave_graphics();
+	}
 	obs_data_t *st = obs_source_get_settings(f->self);
 	rc_values_from_settings(st, n->ul, &n->vals);
 	pthread_mutex_lock(&f->state_mutex);
@@ -1719,6 +1739,8 @@ static void rc_destroy(void *data)
 	bfree(f->preset_pending);
 	bfree(f->preset_seen);
 	rc_valueset_free(&f->vals_pending);
+	rc_valueset_free(&f->pub_live);
+	bfree(f->pub_ul);
 	rc_preset_state_set(f, NULL, NULL, NULL, NULL, NULL, NULL);
 	rc_valueset_free(&f->ps_vals);
 	rc_morph_stop(f);
@@ -1848,6 +1870,24 @@ static void rc_check_ui(recur_source *f)
 		blog(LOG_WARNING, "[recur] no UI task ran: settings are not written in this host");
 }
 
+/* (tick) what recur_state reads: the values rendered now and the running uniforms. This thread is the
+ * only writer of base/uval/ulist, so reading them here needs no graphics lock. */
+static void rc_publish(recur_source *f)
+{
+	rc_valueset live = {0};
+	rc_values_live(f, &live);
+	pthread_mutex_lock(&f->state_mutex);
+	rc_valueset_free(&f->pub_live);
+	f->pub_live = live;
+	if (!f->pub_ok || f->pub_ul_gen != f->ulist_gen) {
+		bfree(f->pub_ul);
+		f->pub_ul = f->ulist ? bmemdup(f->ulist, sizeof(*f->ulist)) : NULL;
+		f->pub_ul_gen = f->ulist_gen;
+	}
+	f->pub_ok = 1;
+	pthread_mutex_unlock(&f->state_mutex);
+}
+
 static void rc_tick(void *data, float seconds)
 {
 	recur_source *f = data;
@@ -1892,6 +1932,7 @@ static void rc_tick(void *data, float seconds)
 		if (t >= 1.0)
 			rc_morph_stop(f);
 	}
+	rc_publish(f);
 }
 
 static uint32_t rc_width(void *data)

@@ -28,7 +28,7 @@ public:
 	QSize minimumSizeHint() const override { return sizeHint(); }
 
 	static constexpr int kWidth = 54;
-	static constexpr int kHeight = 74;
+	static constexpr int kHeight = 74; /* the least height: room for two label lines */
 	static constexpr int kFace = 42; /* the dial's diameter; the face sits in a kFace-tall box at the top */
 
 protected:
@@ -42,6 +42,17 @@ protected:
 	void paintLabel(QPainter &p, const QString &alt = QString()) const;
 	QRectF faceRect() const;
 	bool showingValue() const;
+
+	/* the label laid out for the width: a name of up to 2 lines (10 px, else 9 px) and a trailing
+	 * "(explanation)" as up to 4 smaller, dimmer lines; the control grows to fit */
+	struct LabelLines {
+		QStringList main, sub;
+		int mainPx = 10;
+		int mainStretch = 100; /* a long single word is set condensed */
+	};
+	static LabelLines layoutLabel(const QString &label, const QFont &base, int width);
+	static int labelHeight(const LabelLines &l, const QFont &base);
+	LabelLines m_lines;
 
 	QString m_label;
 	QColor m_accent{0x2e, 0xe6, 0xd6};
