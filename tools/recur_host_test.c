@@ -1098,7 +1098,8 @@ static void case_all_patches(void)
 	/* nothing else renders while patches are timed: the output channel is cleared and restored after */
 	obs_set_output_source(0, NULL);
 	int bad = 0, n = 0, have_mirror = 0;
-	static const char *const shipped[] = {"default.glsl", "kali.glsl", "warp.glsl", "mirror.glsl"};
+	static const char *const shipped[] = {"default.glsl", "kali.glsl", "warp.glsl", "mirror.glsl",
+						      "reaction.glsl", "marble.glsl", "truchet.glsl", "cells.glsl"};
 	for (size_t k = 0; k < sizeof(shipped) / sizeof(shipped[0]); k++) {
 		int found = 0;
 		for (size_t i = 0; i < g->gl_pathc; i++) {

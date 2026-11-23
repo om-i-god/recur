@@ -1,0 +1,18 @@
+{
+  "name": "Marble — Ebru Bath",
+  "patch": "marble.glsl",
+  "values": {
+    "macro1": 0.2,
+    "macro2": 0.9,
+    "macro3": 0.7,
+    "macro4": 0.1,
+    "macro5": 0.1,
+    "u.drag": 0.95,
+    "zoom": 1.0,
+    "rotate": 0.004
+  },
+  "tags": [
+    "fluid",
+    "texture"
+  ]
+}

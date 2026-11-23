@@ -1,0 +1,16 @@
+{
+  "name": "Marble — Malachite",
+  "patch": "marble.glsl",
+  "values": {
+    "macro1": 0.9,
+    "macro2": 0.25,
+    "macro3": 0.35,
+    "macro4": 0.85,
+    "macro5": 0.95,
+    "u.inkSpread": 0.15
+  },
+  "tags": [
+    "fluid",
+    "texture"
+  ]
+}

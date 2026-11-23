@@ -1,0 +1,17 @@
+{
+  "name": "Cells — Lava Glass",
+  "patch": "cells.glsl",
+  "values": {
+    "macro1": 0.15,
+    "macro2": 1.0,
+    "macro3": 0.1,
+    "macro4": 0.48,
+    "macro5": 0.6,
+    "u.hueSpread": 0.22,
+    "u.dripSag": 0.8
+  },
+  "tags": [
+    "organic",
+    "glass"
+  ]
+}

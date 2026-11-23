@@ -1,0 +1,17 @@
+{
+  "name": "Reaction — Neon Maze",
+  "patch": "reaction.glsl",
+  "values": {
+    "macro1": 1.0,
+    "macro2": 0.3,
+    "macro3": 0.3,
+    "macro4": 0.82,
+    "u.ground": 0.8,
+    "u.relief": 1.4,
+    "decay": 0.99
+  },
+  "tags": [
+    "organic",
+    "simulation"
+  ]
+}

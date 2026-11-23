@@ -1,0 +1,18 @@
+{
+  "name": "Truchet — Candy Tubes",
+  "patch": "truchet.glsl",
+  "values": {
+    "macro1": 0.1,
+    "macro2": 1.0,
+    "macro3": 0.9,
+    "macro4": 0.3,
+    "macro5": 0.2,
+    "macro6": 0.0,
+    "u.floorLevel": 0.85,
+    "zoom": 1.0
+  },
+  "tags": [
+    "geometric",
+    "tiling"
+  ]
+}

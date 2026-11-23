@@ -1,0 +1,17 @@
+{
+  "name": "Cells — Mosaic",
+  "patch": "cells.glsl",
+  "values": {
+    "macro1": 1.0,
+    "macro2": 0.1,
+    "macro3": 0.9,
+    "macro4": 0.7,
+    "macro5": 1.0,
+    "u.paneShade": 0.8,
+    "zoom": 1.0
+  },
+  "tags": [
+    "geometric",
+    "glass"
+  ]
+}
