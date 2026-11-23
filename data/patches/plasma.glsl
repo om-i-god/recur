@@ -1,6 +1,6 @@
 // Plasma: old-school plasma laced with moiré. A sum of drifting sine waves sets a smooth colour
 // field, painted in hard saturated bands, and two (or three) sets of concentric rings sliding over
-// one another beat into big swimming moiré fringes that light and darken the bands. The
+// one another beat into big swimming moiré fringes that turn and shade the bands' colour. The
 // feedback lays a short ghost of the previous frames under the fresh plasma, so the fringes
 // leave glowing wakes as they swim.
 // Core controls: Zoom / Rotate pull the ghost outward and turn it, Decay sets how long the
@@ -61,12 +61,10 @@ vec4 generate(vec2 uv)
 	float band = floor(s);
 	float f = fract(s);
 	float hue = plasmaPalette + band * (0.61803 / max(colourBands, 1.0)) * 1.7 + 0.08 * f;
-	vec3 c = hsv2rgb(vec3(fract(hue), 0.9, 1.0));
-	vec3 c2b = hsv2rgb(vec3(fract(hue + 0.5), 0.95, 1.0));
-	// fringes swap a band toward its complement and darken it, so the moiré reads in colour
-	vec3 lit = c * (0.9 + 0.25 * smoothstep(0.0, 0.5, f));
-	vec3 dark = mix(c, c2b, 0.6) * (1.0 - 0.75 * fringeDepth);
-	vec3 col = mix(dark, lit, mix(1.0, fr, fringeDepth));
+	// fringes turn a band's hue toward its neighbour and shade it a little, at full saturation, so
+	// the moiré reads in pure colour (orange fringes go red, cyan go teal) and never browns
+	float dk = 1.0 - mix(1.0, fr, fringeDepth);
+	vec3 col = hsv2rgb(vec3(fract(hue - 0.22 * dk), 1.0, (1.0 - 0.3 * dk) * (0.9 + 0.25 * smoothstep(0.0, 0.5, f))));
 	// a thin bright seam at each band edge
 	col += vec3(1.0, 0.95, 0.85) * smoothstep(0.06, 0.0, min(f, 1.0 - f)) * 0.5;
 	return vec4(col, 1.0);

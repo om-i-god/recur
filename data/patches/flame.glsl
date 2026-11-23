@@ -2,8 +2,8 @@
 // maps to the previous frame's light (one spiral, two branches, each bent by a swirl), so the
 // light piles up into the maps' attractor: curling arms of glowing smoke that are densest where
 // the orbits crowd together. Brightness is the log of that density, colour follows which map
-// carried the light, and a soft bloom over a deep coloured ground makes it burn. The maps drift
-// slowly, so the flame keeps curling into new shapes.
+// carried the light, and a soft bloom plus a wide halo of light diffusing over a deep coloured
+// ground makes it burn. The maps drift slowly, so the flame keeps curling into new shapes.
 // Core controls: Zoom (scaled by Zoom Pull) / Rotate act on the whole flame each step (Rotate
 // turns it into a pinwheel), Decay sets how much density builds up (higher = denser, finer
 // smoke), Hue Shift turns the palette over time, Input Mix sows the flame from the input's
@@ -25,7 +25,7 @@ uniform float bloom = 0.8; // @range 0 2 @step 0.05 @label "Bloom"
 uniform float seedSpread = 1.4; // @range 0.4 2.4 @step 0.05 @label "Seed Spread"
 uniform float zoomPull = 0.3; // @range 0 1 @step 0.05 @label "Zoom Pull"
 
-// buffer layout: r = density, g = density * colour coordinate (0..1), b unused.
+// buffer layout: r = density, g = density * colour coordinate (0..1), b = halo (screen space).
 // The flame lives in a world space 2.4 units tall, centred on the screen.
 
 vec2 fl_world(vec2 uv)
@@ -65,6 +65,11 @@ vec2 fl_pull(vec2 w, float ang, vec2 sc, vec2 b, float sw, float p, float cc)
 	return vec2(s.x, 0.5 * s.y + 0.5 * cc * s.x) * k;
 }
 
+float fl_tone(float dens)
+{
+	return log2(1.0 + dens * 24.0) * 0.17;
+}
+
 vec4 feedback(vec2 uv)
 {
 	vec2 d = uv - 0.5;
@@ -93,12 +98,14 @@ vec4 feedback(vec2 uv)
 	vec2 dn = acc * decay + sd;
 	// keep half floats finite
 	dn = min(dn, vec2(4000.0));
-	return vec4(dn, 0.0, 1.0);
-}
-
-float fl_tone(float dens)
-{
-	return log2(1.0 + dens * 24.0) * 0.17;
+	// halo (b): the flame's light diffusing out over the ground in screen space, a few taps a frame
+	// at a turning angle so it spreads wide and smooth over many frames
+	float ha = iTime * 2.39;
+	vec2 hd = vec2(cos(ha), sin(ha)) * 26.0 / iResolution;
+	vec2 hp = vec2(-sin(ha), cos(ha)) * 26.0 / iResolution;
+	float hb = prev(uv + hd).b + prev(uv - hd).b + prev(uv + hp).b + prev(uv - hp).b;
+	float halo = hb * 0.25 * mix(1.0, 0.99, k) + fl_tone(dn.x) * 0.05 * k;
+	return vec4(dn, min(halo, 8.0), 1.0);
 }
 
 vec4 output(vec2 uv)
@@ -122,7 +129,8 @@ vec4 output(vec2 uv)
 	vec3 flameCol = hsv2rgb(vec3(fract(hue), clamp(1.05 - 0.35 * max(v - 0.7, 0.0), 0.6, 1.0), 1.0));
 	vec3 groundCol = hsv2rgb(vec3(fract(h + 0.68 + 0.05 * sin(uv.x * 2.0 + iTime * 0.05)), 0.9, ground));
 	vec3 bloomCol = hsv2rgb(vec3(fract(h + 0.85), 0.95, 1.0));
-	vec3 c = groundCol + bloomCol * b * bloom * 0.6;
+	vec3 haloCol = hsv2rgb(vec3(fract(h + 0.8), 0.9, 1.0));
+	vec3 c = groundCol + bloomCol * b * bloom * 0.6 + haloCol * sqrt(prev(uv).b) * bloom;
 	c = mix(c, flameCol * (0.55 + 0.9 * v), clamp(v * 1.4, 0.0, 1.0));
 	float l = luma(c);
 	c = mix(vec3(l), c, saturation) * brightness;
