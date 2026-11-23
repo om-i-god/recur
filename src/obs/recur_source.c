@@ -36,6 +36,7 @@
 #define RC_DEFAULT_PRESET "factory/default"
 #define RC_VALUE_EPS 1e-5f /* edited: a value differs from its preset by more than this */
 #define RC_TIMERS 4        /* GPU timers in flight: a result is read back RC_TIMERS renders later */
+#define RC_UNDO 8          /* states replaced by preset changes, kept for the properties dialog's Cancel */
 
 /* UI task health, shared by all Recur sources: a host without a UI task handler (libobs logs an error
  * and leaks each task) is detected once; settings writes are then skipped until a task does run. */
@@ -60,6 +61,14 @@ static void rc_token_release(rc_token *t)
 	if (t && os_atomic_dec_long(&t->refs) == 0)
 		bfree(t);
 }
+
+/* what a preset change replaced: the `preset` value then, and the patch, code and values it held */
+typedef struct {
+	char *seen; /* NULL = empty slot */
+	char *patch, *code;
+	rc_valueset vals;
+	rc_uniform_list *ul; /* the uniforms `vals` were read over */
+} rc_undo;
 
 typedef struct recur_source {
 	obs_source_t *self;
@@ -127,6 +136,8 @@ typedef struct recur_source {
 	double morph_t0, morph_dur;
 	int morphing;
 	int fresh_start; /* the next good compile is a new patch: snapshot + clear the buffers */
+	rc_undo undo[RC_UNDO]; /* video thread; ring, newest at undo_next - 1 */
+	int undo_next;
 
 	/* crossfade (graphics): the last frame of the previous patch, fading out over fade_dur */
 	gs_texrender_t *snap_tr, *out_tr;
@@ -142,6 +153,7 @@ typedef struct recur_source {
 	int gpu_acc_n, gpu_published;
 	uint64_t gpu_win_ns;
 	volatile long gpu_us;
+	volatile long gpu_kind; /* where gpu_us came from: 1 GPU timers, 2 the CPU clock (0 none yet) */
 } recur_source;
 
 /* ------------------------------------------------------------------------------------------- helpers */
@@ -312,9 +324,10 @@ static rc_lerp_kind rc_ukind(const rc_uniform *u)
 	return u->type == RC_U_INT || u->type == RC_U_BOOL ? RC_LERP_STEP : RC_LERP_FLOAT;
 }
 
+/* NaN-safe: NaN clamps to lo (a NaN in the feedback buffer would poison every later frame) */
 static float rc_clampf(float v, float lo, float hi)
 {
-	return v < lo ? lo : v > hi ? hi : v;
+	return !(v >= lo) ? lo : v > hi ? hi : v;
 }
 
 /* a colour channel as the settings store it (8 bits) */
@@ -403,7 +416,7 @@ static void rc_values_target(const rc_valueset *doc, const rc_uniform_list *ul, 
 			rc_valueset_set(out, k.array, 3, v, RC_LERP_FLOAT);
 			continue;
 		}
-		v[0] = pv && pv->n == 1 ? pv->v[0] : u->def[0];
+		v[0] = pv && pv->n == 1 && isfinite(pv->v[0]) ? pv->v[0] : u->def[0];
 		if (u->type == RC_U_BOOL)
 			v[0] = v[0] != 0.0f ? 1.0f : 0.0f;
 		else if (u->max > u->min)
@@ -843,6 +856,101 @@ static void rc_morph_follow(recur_source *f, obs_data_t *st, const rc_valueset *
 	rc_valueset_free(&cur);
 }
 
+/* ------------------------------------------------------------------------------------------- cancel */
+/* OBS's properties dialog cancels by clearing the settings and replaying the ones from before it opened
+ * (obs_source_reset_settings). For a `preset` changed in the dialog that replay is a change back to the
+ * old id: applying that preset would replace the edits it carries. So each preset change remembers what
+ * it replaced; a change back that brings exactly that patch, code and values restores them instead. */
+
+static void rc_undo_free(rc_undo *u)
+{
+	bfree(u->seen);
+	bfree(u->patch);
+	bfree(u->code);
+	bfree(u->ul);
+	rc_valueset_free(&u->vals);
+	memset(u, 0, sizeof(*u));
+}
+
+static void rc_undo_clear(recur_source *f)
+{
+	for (int i = 0; i < RC_UNDO; i++)
+		rc_undo_free(&f->undo[i]);
+	f->undo_next = 0;
+}
+
+/* remembers what plays now (settings + pending) before a preset change away from `seen` */
+static void rc_undo_push(recur_source *f, const char *seen, obs_data_t *st)
+{
+	rc_undo *u = &f->undo[f->undo_next];
+	f->undo_next = (f->undo_next + 1) % RC_UNDO;
+	rc_undo_free(u);
+	u->seen = bstrdup(seen ? seen : "");
+	u->ul = bzalloc(sizeof(*u->ul));
+	if (f->ulist)
+		*u->ul = *f->ulist;
+	rc_values_from_settings(st, u->ul, &u->vals);
+	pthread_mutex_lock(&f->state_mutex);
+	u->patch = bstrdup(f->patch_pending ? f->patch_pending : obs_data_get_string(st, "patch"));
+	u->code = bstrdup(f->code_pending ? f->code_pending : obs_data_get_string(st, "code"));
+	for (size_t i = 0; i < f->vals_pending.count; i++) {
+		const rc_value *v = &f->vals_pending.items[i];
+		rc_valueset_set(&u->vals, v->key, v->n, v->v, v->kind);
+	}
+	pthread_mutex_unlock(&f->state_mutex);
+}
+
+/* a remembered state that `want` + the settings bring back exactly (newest first), or NULL */
+static const rc_undo *rc_undo_match(recur_source *f, const char *want, obs_data_t *st)
+{
+	for (int k = 1; k <= RC_UNDO; k++) {
+		const rc_undo *u = &f->undo[(f->undo_next - k + RC_UNDO) % RC_UNDO];
+		if (!u->seen || strcmp(u->seen, want) != 0 || strcmp(u->patch, obs_data_get_string(st, "patch")) != 0 ||
+		    strcmp(u->code, obs_data_get_string(st, "code")) != 0)
+			continue;
+		rc_valueset cur = {0};
+		rc_values_from_settings(st, u->ul, &cur);
+		int same = !rc_valueset_differs(&u->vals, &cur, RC_VALUE_EPS);
+		rc_valueset_free(&cur);
+		if (same)
+			return u;
+	}
+	return NULL;
+}
+
+static int rc_preset_apply(recur_source *f, const char *id, int adopt, int instant);
+
+/* the settings came back to a remembered state: they rule (patch, code, values), `want` is selected
+ * again without applying it; other code than the running one starts as a new patch */
+static void rc_undo_restore(recur_source *f, const char *want, obs_data_t *st)
+{
+	if (*want) {
+		rc_preset_apply(f, want, 1, 0); /* adopt: the selection only */
+	} else {
+		pthread_mutex_lock(&f->state_mutex);
+		rc_preset_state_set(f, NULL, NULL, NULL, NULL, NULL, NULL);
+		pthread_mutex_unlock(&f->state_mutex);
+	}
+	pthread_mutex_lock(&f->state_mutex);
+	rc_drop_code_pending(f);
+	pthread_mutex_unlock(&f->state_mutex);
+	rc_morph_stop(f);
+	const char *patch = obs_data_get_string(st, "patch");
+	bfree(f->patch_name);
+	f->patch_name = bstrdup(rc_patch_name_ok(patch) ? patch : RC_DEFAULT_PATCH);
+	const char *code = obs_data_get_string(st, "code");
+	if (*code && (!f->code_want || strcmp(f->code_want, code) != 0)) {
+		bfree(f->code_want);
+		f->code_want = bstrdup(code);
+		f->code_time = f->time;
+		f->fresh_start = f->effect != NULL;
+		rc_compile_wanted(f);
+		f->fresh_start = 0;
+	}
+	rc_undo_clear(f);
+	blog(LOG_INFO, "[recur] preset %s restored with its edits", *want ? want : "(custom)");
+}
+
 /* Loads preset `id` as the selected one. Unless `adopt` (a saved scene keeps its own patch, code and
  * values), writes its patch, code and values to the settings and plays them: other code compiles now as
  * a new patch (snapshot crossfade, cleared buffers); the same code morphs the values over `morph` s, or
@@ -949,6 +1057,7 @@ static void rc_update(void *data, obs_data_t *st)
 			 : obs_data_has_user_value(st, "preset") ? obs_data_get_string(st, "preset")
 								   : NULL;
 	char *want = sp && (!f->preset_seen || strcmp(sp, f->preset_seen) != 0) ? bstrdup(sp) : NULL;
+	char *was = want && f->preset_seen ? bstrdup(f->preset_seen) : NULL;
 	if (want) {
 		bfree(f->preset_seen);
 		f->preset_seen = bstrdup(want);
@@ -965,11 +1074,18 @@ static void rc_update(void *data, obs_data_t *st)
 			fresh = !obs_data_has_user_value(st, rc_control_def_get((rc_control_id)i)->key);
 		rc_note_preset(f, fresh ? RC_DEFAULT_PRESET : "");
 		applied = fresh && rc_preset_apply(f, RC_DEFAULT_PRESET, 0, 1) == 0;
+	} else if (want && !f->creating && rc_undo_match(f, want, st)) {
+		rc_undo_restore(f, want, st); /* the properties dialog's Cancel */
+		applied = 1;
 	} else if (want && *want) {
 		/* a saved scene adopts its preset and keeps its own code and values */
 		int adopt = f->creating && has_code;
+		if (!f->creating)
+			rc_undo_push(f, was, st);
 		applied = rc_preset_apply(f, want, adopt, f->creating) == 0 && !adopt;
 	} else if (want) {
+		if (!f->creating)
+			rc_undo_push(f, was, st);
 		pthread_mutex_lock(&f->state_mutex);
 		rc_preset_state_set(f, NULL, NULL, NULL, NULL, NULL, NULL);
 		pthread_mutex_unlock(&f->state_mutex);
@@ -977,6 +1093,7 @@ static void rc_update(void *data, obs_data_t *st)
 		applied = rc_preset_apply(f, revert, 0, 1) == 0;
 	}
 	bfree(want);
+	bfree(was);
 	bfree(revert);
 
 	/* a newly chosen shipped patch replaces the code; empty code loads the chosen patch */
@@ -1337,6 +1454,9 @@ static void rc_proc_state(void *data, calldata_t *cd)
 	rc_json_key(&j, "gpu_ms");
 	rc_json_num(&j, (double)os_atomic_load_long(&f->gpu_us) / 1000.0);
 	dstr_cat(&j, ",");
+	rc_json_key(&j, "gpu_ms_kind");
+	rc_json_str(&j, os_atomic_load_long(&f->gpu_kind) == 1 ? "gpu" : "cpu");
+	dstr_cat(&j, ",");
 	rc_json_key(&j, "snapshots");
 	rc_json_num(&j, (double)os_atomic_load_long(&f->snapshots));
 
@@ -1602,6 +1722,7 @@ static void rc_destroy(void *data)
 	rc_preset_state_set(f, NULL, NULL, NULL, NULL, NULL, NULL);
 	rc_valueset_free(&f->ps_vals);
 	rc_morph_stop(f);
+	rc_undo_clear(f);
 	bfree(f->input_refused);
 	bfree(f->ulist);
 	bfree(f->code_seen);
@@ -1921,8 +2042,9 @@ static void rc_render_input(recur_source *f, int w, int h)
 
 /* ------------------------------------------------------------------------------------------- render time */
 
-static void rc_gpu_add(recur_source *f, double ms)
+static void rc_gpu_add(recur_source *f, double ms, long kind)
 {
+	os_atomic_set_long(&f->gpu_kind, kind);
 	uint64_t now = os_gettime_ns();
 	f->gpu_acc_ms += ms;
 	f->gpu_acc_n++;
@@ -1968,7 +2090,7 @@ static void rc_timer_collect(recur_source *f, int s)
 	} else { /* OpenGL: nanoseconds */
 		ms = (double)ticks / 1e6;
 	}
-	rc_gpu_add(f, ms);
+	rc_gpu_add(f, ms, 1);
 }
 
 /* starts timing a render: a GPU timer slot (>= 0), or -1 to use the CPU clock from *t0 */
@@ -2003,7 +2125,7 @@ static int rc_timer_begin(recur_source *f, uint64_t *t0)
 static void rc_timer_end(recur_source *f, int s, uint64_t t0)
 {
 	if (s < 0) {
-		rc_gpu_add(f, (double)(os_gettime_ns() - t0) / 1e6);
+		rc_gpu_add(f, (double)(os_gettime_ns() - t0) / 1e6, 2);
 		return;
 	}
 	gs_timer_end(f->timer[s]);

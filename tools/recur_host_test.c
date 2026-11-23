@@ -4,7 +4,7 @@
  *   recur_host_test <recur.plugin | recur.dll> <out_dir> [case]
  * Cases (all, in order, when none is given): default_runs broken_code broken_from_start resize input_late
  * uniforms_exposed uniform_kinds input_used input_removed input_renamed alpha_mode input_cycle all_patches dark_input
- * presets_apply preset_edited morph_same_patch morph_retarget preset_save legacy_scene.
+ * presets_apply preset_edited morph_same_patch morph_retarget preset_save legacy_scene preset_cancel.
  * Each prints
  * "PASS <case>" or "FAIL <case>: why"; exits non-zero on any FAIL. Snapped frames go to <out_dir> as .ppm files.
  * macOS uses /Applications/OBS.app. Windows: run from OBS's bin/64bit with OBS_ROOT=<obs dir> and
@@ -1572,6 +1572,8 @@ static void case_preset_edited(void)
 	int e0 = st_edited(ps);
 	obs_data_t *st = rstate(ps);
 	double gpu = st ? obs_data_get_double(st, "gpu_ms") : -1;
+	char gpu_kind[16];
+	snprintf(gpu_kind, sizeof(gpu_kind), "%s", st ? obs_data_get_string(st, "gpu_ms_kind") : "");
 	obs_data_array_t *core = st ? obs_data_get_array(st, "core") : NULL;
 	obs_data_array_t *macros = st ? obs_data_get_array(st, "macros") : NULL;
 	size_t ncore = core ? obs_data_array_count(core) : 0, nmac = macros ? obs_data_array_count(macros) : 0;
@@ -1600,13 +1602,19 @@ static void case_preset_edited(void)
 		FAILF(c, "state lists %zu core controls and %zu macros, want 7 and 8", ncore, nmac);
 	if (!(gpu > 0.0))
 		FAILF(c, "gpu_ms %g, want > 0 after 30 frames", gpu);
+	if (strcmp(gpu_kind, "gpu") != 0 && strcmp(gpu_kind, "cpu") != 0)
+		FAILF(c, "gpu_ms_kind '%s', want gpu or cpu", gpu_kind);
+#ifdef __APPLE__
+	if (strcmp(gpu_kind, "cpu") != 0) /* macOS OpenGL timer queries read 0: the CPU clock stands in */
+		FAILF(c, "gpu_ms_kind '%s' on macOS OpenGL, want cpu", gpu_kind);
+#endif
 	if (e1 != 1)
 		FAILF(c, "edited %d after zoom changed, want 1", e1);
 	if (!rv)
 		FAILF(c, "no recur_revert proc");
 	if (e2 != 0 || zoom > 1.029)
 		FAILF(c, "after revert edited %d zoom %g, want 0 and the preset's zoom", e2, zoom);
-	printf("PASS %s (gpu %.2f ms)\n", c, gpu);
+	printf("PASS %s (gpu_ms %.2f, %s)\n", c, gpu, gpu_kind);
 }
 
 /* a numeric value of the state's `values` */
@@ -1918,6 +1926,117 @@ static void case_legacy_scene(void)
 	printf("PASS %s\n", c);
 }
 
+/* the properties dialog's Cancel replays the settings from before it opened (clear + update): edits
+ * made before then survive, through a chain of preset changes, from a preset and from "(custom)" */
+static void case_preset_cancel(void)
+{
+	const char *c = "preset_cancel";
+	char why[600] = "";
+	obs_source_t *ps = preset_source("cancel_test", "factory/kali", 0.0);
+	if (!ps)
+		FAILF(c, "obs_source_create returned NULL");
+	frame f = run_frames(ps, 10);
+	frame_free(&f);
+	obs_data_t *d = obs_data_create();
+	obs_data_set_double(d, "zoom", 1.03);
+	obs_data_set_double(d, "macro2", 0.9);
+	obs_source_update(ps, d);
+	obs_data_release(d);
+	f = run_frames(ps, 5);
+	frame_free(&f);
+	ui_drain();
+	/* the dialog opens: OBS keeps a copy of the settings */
+	obs_data_t *old = obs_data_create();
+	obs_data_t *cur = obs_source_get_settings(ps);
+	obs_data_apply(old, cur);
+	obs_data_release(cur);
+	char *old_code = bstrdup(obs_data_get_string(old, "code"));
+	set_preset(ps, "factory/warp");
+	f = run_frames(ps, 10);
+	frame_free(&f);
+	set_preset(ps, "factory/mirror");
+	f = run_frames(ps, 10);
+	frame_free(&f);
+	ui_drain();
+	obs_source_reset_settings(ps, old); /* Cancel */
+	int blank = 0;
+	f = run_frames_counted(ps, 20, &blank);
+	frame_free(&f);
+	ui_drain();
+	obs_data_t *set = obs_source_get_settings(ps);
+	obs_data_t *st = rstate(ps);
+	if (fabs(obs_data_get_double(set, "zoom") - 1.03) > 1e-9 || fabs(obs_data_get_double(set, "macro2") - 0.9) > 1e-9)
+		snprintf(why, sizeof(why), "after Cancel zoom %g macro2 %g, want the edits 1.03 and 0.9",
+			 obs_data_get_double(set, "zoom"), obs_data_get_double(set, "macro2"));
+	else if (strcmp(obs_data_get_string(set, "preset"), "factory/kali") != 0 ||
+		 strcmp(obs_data_get_string(set, "patch"), "kali.glsl") != 0 ||
+		 strcmp(obs_data_get_string(set, "code"), old_code) != 0)
+		snprintf(why, sizeof(why), "after Cancel preset '%s' patch '%s' (code kept %d)",
+			 obs_data_get_string(set, "preset"), obs_data_get_string(set, "patch"),
+			 !strcmp(obs_data_get_string(set, "code"), old_code));
+	else if (!st || strcmp(st_str(st, "preset_name"), "Kali") != 0 || !obs_data_get_bool(st, "edited"))
+		snprintf(why, sizeof(why), "after Cancel state '%s' edited %d, want Kali, edited",
+			 st_str(st, "preset_name"), st ? (int)obs_data_get_bool(st, "edited") : -1);
+	else if (blank)
+		snprintf(why, sizeof(why), "%d blank frames after Cancel", blank);
+	else {
+		double z = 0;
+		if (!st_value(st, "zoom", &z) || fabs(z - 1.03) > 1e-5)
+			snprintf(why, sizeof(why), "after Cancel the render uses zoom %g, want 1.03", z);
+	}
+	obs_data_release(st);
+	obs_data_release(set);
+	obs_data_release(old);
+	bfree(old_code);
+	obs_source_release(ps);
+
+	/* "(custom)": a plan-1 scene with edited code picks a preset, then Cancel */
+	if (!*why) {
+		char *text = read_patch("warp.glsl");
+		char *edited = text ? insert_line(text, 1, "// my edit") : NULL;
+		bfree(text);
+		obs_data_t *s = obs_data_create();
+		obs_data_set_string(s, "patch", "warp.glsl");
+		obs_data_set_string(s, "code", edited ? edited : "");
+		obs_data_set_double(s, "zoom", 1.02);
+		obs_source_t *ls = obs_source_create("recur_source", "cancel_custom", s, NULL);
+		obs_data_release(s);
+		f = run_frames(ls, 5);
+		frame_free(&f);
+		ui_drain();
+		old = obs_data_create();
+		cur = obs_source_get_settings(ls);
+		obs_data_apply(old, cur);
+		obs_data_release(cur);
+		set_preset(ls, "factory/kali");
+		f = run_frames(ls, 10);
+		frame_free(&f);
+		ui_drain();
+		obs_source_reset_settings(ls, old);
+		f = run_frames(ls, 10);
+		frame_free(&f);
+		ui_drain();
+		set = obs_source_get_settings(ls);
+		st = rstate(ls);
+		if (!edited || strcmp(obs_data_get_string(set, "code"), edited) != 0 ||
+		    fabs(obs_data_get_double(set, "zoom") - 1.02) > 1e-9 || strcmp(obs_data_get_string(set, "patch"), "warp.glsl"))
+			snprintf(why, sizeof(why), "custom + Cancel: code kept %d zoom %g patch '%s'",
+				 edited && !strcmp(obs_data_get_string(set, "code"), edited), obs_data_get_double(set, "zoom"),
+				 obs_data_get_string(set, "patch"));
+		else if (strcmp(st_str(st, "preset_name"), "(custom)") != 0)
+			snprintf(why, sizeof(why), "custom + Cancel: preset_name '%s', want (custom)", st_str(st, "preset_name"));
+		obs_data_release(st);
+		obs_data_release(set);
+		obs_data_release(old);
+		obs_source_release(ls);
+		free(edited);
+	}
+	ui_drain();
+	if (*why)
+		FAILF(c, "%s", why);
+	printf("PASS %s\n", c);
+}
+
 static obs_module_t *load(const char *bin, const char *data)
 {
 	obs_module_t *mod = NULL;
@@ -2027,7 +2146,8 @@ int main(int argc, char **argv)
 		       {"morph_same_patch", case_morph_same_patch},
 		       {"morph_retarget", case_morph_retarget},
 		       {"preset_save", case_preset_save},
-		       {"legacy_scene", case_legacy_scene}};
+		       {"legacy_scene", case_legacy_scene},
+		       {"preset_cancel", case_preset_cancel}};
 	int ran = 0;
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		/* later cases build on default_runs' source */

@@ -1,5 +1,7 @@
 #include "core/rc_presetio.h"
 #include "core/rc_str.h"
+#include <float.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -101,7 +103,12 @@ static int jstring(jp *j, char **out)
 			rc_buf_append(&b, one);
 			continue;
 		}
-		c = *j->p++;
+		c = *j->p;
+		if (!c) { /* a backslash ending the text: never step past the terminator */
+			rc_buf_free(&b);
+			return jfail(j, "unterminated string");
+		}
+		j->p++;
 		switch (c) {
 		case '"': rc_buf_append(&b, "\""); break;
 		case '\\': rc_buf_append(&b, "\\"); break;
@@ -177,8 +184,11 @@ static int jnumber(jp *j, double *out)
 		double m = 1.0;
 		for (int i = 0; i < e; i++)
 			m *= 10.0;
-		v = es > 0 ? v * m : v / m;
+		if (v != 0.0) /* 0e999 is 0, not 0 * inf */
+			v = es > 0 ? v * m : v / m;
 	}
+	if (!isfinite(v))
+		return jfail(j, "number out of range");
 	j->p = p;
 	*out = sign * v;
 	return 0;
@@ -248,7 +258,7 @@ static int jvalues(jp *j, rc_valueset *vs)
 		} else if (lit(j, '[')) {
 			n = 0;
 			do {
-				if (n == 3 || jnumber(j, &d)) {
+				if (n == 3 || jnumber(j, &d) || fabs(d) > FLT_MAX) {
 					free(key);
 					return jfail(j, "a colour is [r, g, b]");
 				}
@@ -262,6 +272,10 @@ static int jvalues(jp *j, rc_valueset *vs)
 			if (jnumber(j, &d)) {
 				free(key);
 				return -1;
+			}
+			if (fabs(d) > FLT_MAX) {
+				free(key);
+				return jfail(j, "number out of range");
 			}
 			v[0] = (float)d;
 		} else {

@@ -93,8 +93,54 @@ static void round_trip(void)
 	rc_preset_doc_free(&n);
 }
 
+/* hostile input: each fails cleanly, or parses to finite values */
+static void hostile(void)
+{
+	char deep[400] = "{\"name\": \"x\", \"patch\": \"a.glsl\", \"tags\": ";
+	for (int i = 0; i < 40; i++)
+		strcat(deep, "[");
+	for (int i = 0; i < 40; i++)
+		strcat(deep, "]");
+	strcat(deep, "}");
+	static char digits[600];
+	strcpy(digits, "{\"name\": \"x\", \"patch\": \"a.glsl\", \"values\": {\"zoom\": ");
+	for (int i = 0; i < 400; i++)
+		strcat(digits, "9");
+	strcat(digits, "}}");
+	const char *fail[] = {
+		deep,
+		"{\"name\": \"abc",                                         /* unterminated string */
+		"{\"name\": \"abc\\",                                       /* trailing backslash */
+		"{\"name\": \"x\", \"patch\": \"a.glsl\", \"values\": {\"zoom\": 1e999}}", /* inf */
+		"{\"name\": \"x\", \"patch\": \"a.glsl\", \"values\": {\"zoom\": 1e300}}", /* not a float */
+		digits,                                                        /* 400 digits: inf */
+		"{\"name\": \"x\", \"patch\": \"a.glsl\", \"values\": {\"u.c\": [1, 1e999, 0]}}",
+	};
+	for (size_t i = 0; i < sizeof(fail) / sizeof(fail[0]); i++) {
+		rc_preset_doc d = {0};
+		char err[128] = "";
+		int r = rc_preset_parse(fail[i], &d, err, sizeof(err));
+		CHECK(r != 0 && *err, "hostile %zu accepted", i);
+		CHECK(!d.name && !d.values.count, "hostile %zu left output behind", i);
+		rc_preset_doc_free(&d);
+	}
+	/* 0e999 is zero; \u0000 becomes U+FFFD (no NUL inside a C string) */
+	rc_preset_doc d = {0};
+	char err[128] = "";
+	int r = rc_preset_parse("{\"name\": \"a\\u0000b\", \"patch\": \"a.glsl\", \"values\": {\"zoom\": 0e999}}", &d,
+				err, sizeof(err));
+	CHECK(r == 0, "0e999 / \\u0000 parse (%s)", err);
+	if (!r) {
+		const rc_value *v = rc_valueset_get(&d.values, "zoom");
+		CHECK(v && v->v[0] == 0.0f && isfinite(v->v[0]), "0e999 is 0");
+		CHECK(!strcmp(d.name, "a\xEF\xBF\xBD" "b"), "\\u0000 -> U+FFFD, got '%s'", d.name);
+	}
+	rc_preset_doc_free(&d);
+}
+
 int main(void)
 {
+	hostile();
 	parses_full_preset();
 	rejects_bad();
 	round_trip();
