@@ -92,9 +92,11 @@ vec4 feedback(vec2 uv)
 	vec3 s = dm_source(uv);
 	// the clean picture bleeds back as the smear decays; keyframe blocks snap back whole
 	c = mix(s, c, sqrt(decay));
-	float key = step(h1, refresh * 0.12) + step(dot(prev(uv).rgb, vec3(1.0)), 1e-4);
+	// a cleared buffer (first frame, new size) is exact 0 and keys to the source; every stored
+	// colour keeps a floor of 0.001 (invisible), so black areas are never mistaken for it and smear
+	float key = step(h1, refresh * 0.12) + step(dot(prev(uv).rgb, vec3(1.0)), 0.001);
 	c = mix(c, s, min(key, 1.0));
-	return vec4(max(c, vec3(0.0)), 1.0);
+	return vec4(max(c, vec3(0.001)), 1.0);
 }
 
 vec4 output(vec2 uv)

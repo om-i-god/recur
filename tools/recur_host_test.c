@@ -1039,8 +1039,9 @@ static int check_patch(const char *name, const char *input, const char *snap, co
 	return rc ? 1 : 0;
 }
 
-/* a 640x360 24-bit BMP: hue bands across, a bright ring and dark bars, so a kaleidoscope of it reads */
-static int write_test_bmp(const char *path)
+/* a 640x360 24-bit BMP: hue bands across, a bright ring and dark bars, so a kaleidoscope of it reads;
+ * with `split`, a pure black (0, 0, 0) band down the middle half, flat bright amber either side */
+static int write_test_bmp(const char *path, int split)
 {
 	const int w = 640, h = 360, row = w * 3;
 	FILE *fp = fopen(path, "wb");
@@ -1072,7 +1073,8 @@ static int write_test_bmp(const char *path)
 			float dx = (float)x - 420.0f, dy = (float)y - 150.0f, d = dx * dx + dy * dy;
 			int ring = d > 70.0f * 70.0f && d < 90.0f * 90.0f, bar = (y / 30) % 3 == 0 && x < 300;
 			for (int k = 0; k < 3; k++) {
-				float v = ring ? 1.0f : bar ? rgb[k] * 0.15f : rgb[k];
+				static const float amber[3] = {1.0f, 0.8f, 0.15f};
+				float v = split ? (x >= w / 4 && x < 3 * w / 4 ? 0.0f : amber[k]) : ring ? 1.0f : bar ? rgb[k] * 0.15f : rgb[k];
 				line[x * 3 + 2 - k] = (uint8_t)(v * 255.0f); /* BGR */
 			}
 		}
@@ -1132,7 +1134,7 @@ static void case_all_patches(void)
 	char img[1200];
 	snprintf(img, sizeof(img), "%s/test_input.bmp", out_dir);
 	obs_source_t *pic = NULL;
-	if (write_test_bmp(img) == 0) {
+	if (write_test_bmp(img, 0) == 0) {
 		obs_data_t *s = obs_data_create();
 		obs_data_set_string(s, "file", img);
 		pic = obs_source_create("image_source", "test_picture", s, NULL);
@@ -1156,6 +1158,90 @@ static void case_all_patches(void)
 	if (bad)
 		FAILF(c, "%d failures (%d patches found)", bad, n);
 	printf("PASS %s (%d patches within %.1f ms)\n", c, n, PATCH_BUDGET_MS);
+}
+
+/* fraction of pixels in columns [x0, x1) whose brightest channel is above `lo` (or, with lo < 0,
+ * at or below -lo) */
+static double frac_px(const frame *f, int x0, int x1, int lo)
+{
+	long n = 0, hit = 0;
+	for (int y = 0; y < f->h; y++)
+		for (int x = x0; x < x1; x++, n++) {
+			const uint8_t *p = f->rgb + ((size_t)y * f->w + x) * 3;
+			int m = p[0] > p[1] ? (p[0] > p[2] ? p[0] : p[2]) : (p[1] > p[2] ? p[1] : p[2]);
+			hit += lo >= 0 ? m > lo : m <= -lo;
+		}
+	return n ? (double)hit / (double)n : 0.0;
+}
+
+/* Patches that keep their history in the feedback buffer and seed it from an empty (cleared) buffer
+ * must not mistake true black for empty. Input: a pure black band down the middle half (where the
+ * slit sweeps), bright amber either side, Input Mix 0. Both must self-seed (frame 3 already shows the
+ * bright sides); slitscan's black history must reach the live bright right edge; datamosh's bright
+ * blocks must smear into the black band. */
+static void case_dark_input(void)
+{
+	const char *c = "dark_input";
+	char img[1200];
+	snprintf(img, sizeof(img), "%s/dark_input.bmp", out_dir);
+	if (write_test_bmp(img, 1) != 0)
+		FAILF(c, "could not write %s", img);
+	obs_data_t *is = obs_data_create();
+	obs_data_set_string(is, "file", img);
+	obs_source_t *pic = obs_source_create("image_source", "dark_picture", is, NULL);
+	obs_data_release(is);
+	if (!pic)
+		FAILF(c, "could not make the image source");
+	static const char *const patches[] = {"slitscan", "datamosh"};
+	int bad = 0;
+	for (size_t k = 0; k < sizeof(patches) / sizeof(patches[0]); k++) {
+		char file[64], snap[64];
+		snprintf(file, sizeof(file), "%s.glsl", patches[k]);
+		snprintf(snap, sizeof(snap), "dark_%s", patches[k]);
+		obs_data_t *s = obs_data_create();
+		obs_data_set_string(s, "patch", file);
+		obs_data_set_int(s, "res", 720);
+		obs_data_set_string(s, "input_source", "dark_picture");
+		obs_data_set_double(s, "inputMix", 0.0);
+		obs_source_t *ps = obs_source_create("recur_source", "dark_under_test", s, NULL);
+		obs_data_release(s);
+		frame f3 = {0}, f120 = {0};
+		for (int i = 1; i <= 120 && ps; i++) {
+			pace();
+			frame f = render(ps, i == 3 || i == 120);
+			if (i == 3)
+				f3 = f;
+			else if (i == 120)
+				f120 = f;
+			else
+				frame_free(&f);
+		}
+		obs_source_release(ps);
+		if (!f3.rgb || !f120.rgb) {
+			printf("  %s: FAIL frames unread\n", file);
+			bad++;
+		} else {
+			int w = f120.w;
+			double seeded = frac_px(&f3, w * 4 / 5, w, 100);
+			double kept = !strcmp(patches[k], "slitscan") ? frac_px(&f120, w * 4 / 5, w, -24)
+								     : frac_px(&f120, w * 3 / 10, w * 7 / 10, 64);
+			const char *what = !strcmp(patches[k], "slitscan") ? "black history over the bright edge"
+									   : "bright smear into the black band";
+			/* the old empty test scored 15% (slitscan) and 1.5% (datamosh); fixed, 100% and ~9% */
+			int ok = seeded > 0.5 && kept > (!strcmp(patches[k], "slitscan") ? 0.5 : 0.04);
+			printf("  %s: %s seeded %.1f%% bright at frame 3, %s %.1f%% at frame 120\n", file,
+			       ok ? "ok" : "FAIL", seeded * 100.0, what, kept * 100.0);
+			bad += !ok;
+			write_ppm(&f120, snap);
+		}
+		frame_free(&f3);
+		frame_free(&f120);
+	}
+	obs_source_remove(pic);
+	obs_source_release(pic);
+	if (bad)
+		FAILF(c, "%d of 2 patches mistake black for an empty buffer", bad);
+	printf("PASS %s\n", c);
 }
 
 static obs_module_t *load(const char *bin, const char *data)
@@ -1260,7 +1346,8 @@ int main(int argc, char **argv)
 		       {"input_renamed", case_input_renamed},
 		       {"alpha_mode", case_alpha_mode},
 		       {"input_cycle", case_input_cycle},
-		       {"all_patches", case_all_patches}};
+		       {"all_patches", case_all_patches},
+		       {"dark_input", case_dark_input}};
 	int ran = 0;
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		/* later cases build on default_runs' source */

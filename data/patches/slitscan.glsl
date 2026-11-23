@@ -88,10 +88,11 @@ vec4 feedback(vec2 uv)
 		c = prev(hp / asp + 0.5).rgb * pow(decay, fade);
 		c = hue_rotate(c, hueShift + ageHue * 0.006 * iDelta * 60.0);
 	}
-	// an empty history (just switched to this patch) starts as the plain source
-	if (dot(prev(uv).rgb, vec3(1.0)) < 1e-4)
+	// a cleared buffer (first frame, new size) is exact 0 and starts as the plain source; every
+	// stored colour keeps a floor of 0.001 (invisible), so true black history is never "empty"
+	if (dot(prev(uv).rgb, vec3(1.0)) < 0.001)
 		c = ss_source(uv);
-	return vec4(c, 1.0);
+	return vec4(max(c, vec3(0.001)), 1.0);
 }
 
 vec4 output(vec2 uv)
