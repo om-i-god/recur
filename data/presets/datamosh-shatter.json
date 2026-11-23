@@ -1,0 +1,18 @@
+{
+  "name": "Datamosh — Shatter",
+  "patch": "datamosh.glsl",
+  "values": {
+    "macro1": 0.7,
+    "macro2": 0.0,
+    "macro3": 0.9,
+    "macro4": 1.0,
+    "macro5": 0.8,
+    "macro6": 1.0,
+    "hueShift": 0.01,
+    "u.vectorRate": 12.0
+  },
+  "tags": [
+    "glitch",
+    "input"
+  ]
+}

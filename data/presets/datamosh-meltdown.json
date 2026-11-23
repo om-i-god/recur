@@ -1,0 +1,18 @@
+{
+  "name": "Datamosh — Meltdown",
+  "patch": "datamosh.glsl",
+  "values": {
+    "macro1": 1.0,
+    "macro2": 0.9,
+    "macro3": 0.05,
+    "macro4": 0.2,
+    "macro5": 0.15,
+    "macro6": 0.0,
+    "u.melt": 0.9,
+    "u.vectorRate": 2.0
+  },
+  "tags": [
+    "glitch",
+    "input"
+  ]
+}

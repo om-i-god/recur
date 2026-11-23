@@ -1,0 +1,17 @@
+{
+  "name": "Pixelsort — Sideways Melt",
+  "patch": "pixelsort.glsl",
+  "values": {
+    "macro1": 0.1,
+    "macro2": 1.0,
+    "macro3": 0.75,
+    "macro4": 0.2,
+    "macro5": 0.15,
+    "macro6": 1.0,
+    "u.lineWidth": 5.0
+  },
+  "tags": [
+    "glitch",
+    "input"
+  ]
+}

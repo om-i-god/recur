@@ -1097,10 +1097,13 @@ static void case_all_patches(void)
 	}
 	/* nothing else renders while patches are timed: the output channel is cleared and restored after */
 	obs_set_output_source(0, NULL);
-	int bad = 0, n = 0, have_mirror = 0;
-	static const char *const shipped[] = {"default.glsl", "kali.glsl", "warp.glsl", "mirror.glsl",
-						      "reaction.glsl", "marble.glsl", "truchet.glsl", "cells.glsl",
-						      "plasma.glsl", "tunnel.glsl", "flame.glsl", "julia.glsl"};
+	int bad = 0, n = 0;
+	static const char *const shipped[] = {"default.glsl",  "kali.glsl",     "warp.glsl",      "mirror.glsl",
+						      "reaction.glsl", "marble.glsl",   "truchet.glsl",   "cells.glsl",
+						      "plasma.glsl",   "tunnel.glsl",   "flame.glsl",     "julia.glsl",
+						      "datamosh.glsl", "slitscan.glsl", "pixelsort.glsl", "crt.glsl"};
+	/* input-processing looks: also run with a test picture bound as their input */
+	static const char *const input_patches[] = {"mirror", "datamosh", "slitscan", "pixelsort", "crt"};
 	for (size_t k = 0; k < sizeof(shipped) / sizeof(shipped[0]); k++) {
 		int found = 0;
 		for (size_t i = 0; i < g->gl_pathc; i++) {
@@ -1108,8 +1111,6 @@ static void case_all_patches(void)
 			const char *name = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
 			found |= strcmp(name, shipped[k]) == 0;
 		}
-		if (found && !strcmp(shipped[k], "mirror.glsl"))
-			have_mirror = 1;
 		if (!found) {
 			printf("  %s: FAIL missing from the plugin's patches/\n", shipped[k]);
 			bad++;
@@ -1125,24 +1126,30 @@ static void case_all_patches(void)
 	}
 	os_globfree(g);
 
-	/* mirror.glsl is an input-processing look: snap it with a test picture bound as its input (Recur
-	 * refuses other Recur sources as inputs, so a generated image file stands in for a camera) */
+	/* the input-processing looks are snapped (<patch>_input) and timed with a test picture bound as
+	 * their input (Recur refuses other Recur sources as inputs, so a generated image file stands in
+	 * for a camera) */
 	char img[1200];
 	snprintf(img, sizeof(img), "%s/test_input.bmp", out_dir);
 	obs_source_t *pic = NULL;
-	if (have_mirror && write_test_bmp(img) == 0) {
+	if (write_test_bmp(img) == 0) {
 		obs_data_t *s = obs_data_create();
 		obs_data_set_string(s, "file", img);
 		pic = obs_source_create("image_source", "test_picture", s, NULL);
 		obs_data_release(s);
 	}
 	if (pic) {
-		bad += check_patch("mirror.glsl", "test_picture", "mirror_input",
-				   "mirror.glsl + input (its render timed too)");
+		for (size_t k = 0; k < sizeof(input_patches) / sizeof(input_patches[0]); k++) {
+			char file[64], snap[64], what[128];
+			snprintf(file, sizeof(file), "%s.glsl", input_patches[k]);
+			snprintf(snap, sizeof(snap), "%s_input", input_patches[k]);
+			snprintf(what, sizeof(what), "%s + input (its render timed too)", file);
+			bad += check_patch(file, "test_picture", snap, what);
+		}
 		obs_source_remove(pic);
 		obs_source_release(pic);
-	} else if (have_mirror) {
-		printf("  mirror.glsl + input: FAIL could not make the test picture source\n");
+	} else {
+		printf("  input patches + input: FAIL could not make the test picture source\n");
 		bad++;
 	}
 	obs_set_output_source(0, src);

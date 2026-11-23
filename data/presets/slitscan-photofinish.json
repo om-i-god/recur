@@ -1,0 +1,18 @@
+{
+  "name": "Slitscan — Photo Finish",
+  "patch": "slitscan.glsl",
+  "values": {
+    "macro1": 0.8,
+    "macro2": 0.5,
+    "macro3": 0.0,
+    "macro4": 0.0,
+    "macro5": 0.2,
+    "macro6": 0.1,
+    "zoom": 1.0,
+    "u.centred": 0.0
+  },
+  "tags": [
+    "time",
+    "input"
+  ]
+}

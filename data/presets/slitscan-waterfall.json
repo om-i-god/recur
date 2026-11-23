@@ -1,0 +1,19 @@
+{
+  "name": "Slitscan — Waterfall",
+  "patch": "slitscan.glsl",
+  "values": {
+    "macro1": 0.6,
+    "macro2": 1.0,
+    "macro3": 0.8,
+    "macro4": 1.0,
+    "macro5": 0.85,
+    "macro6": 1.0,
+    "zoom": 1.0,
+    "u.centred": 0.0,
+    "u.bendWaves": 4.0
+  },
+  "tags": [
+    "time",
+    "input"
+  ]
+}
