@@ -1,0 +1,454 @@
+{
+    "preset": "factory/kali-deep-tunnel",
+    "preset_name": "Kali \u2014 Deep Tunnel",
+    "edited": false,
+    "patch": "kali.glsl",
+    "gpu_ms": 0.657,
+    "gpu_ms_kind": "cpu",
+    "snapshots": 0,
+    "core": [
+        {
+            "key": "zoom",
+            "label": "Zoom",
+            "min": 0.949999988,
+            "max": 1.04999995,
+            "def": 1.00999999,
+            "used": true
+        },
+        {
+            "key": "rotate",
+            "label": "Rotate",
+            "min": -0.0500000007,
+            "max": 0.0500000007,
+            "def": 0,
+            "used": true
+        },
+        {
+            "key": "decay",
+            "label": "Decay",
+            "min": 0.800000012,
+            "max": 1,
+            "def": 0.970000029,
+            "used": true
+        },
+        {
+            "key": "hueShift",
+            "label": "Hue Shift",
+            "min": -0.0500000007,
+            "max": 0.0500000007,
+            "def": 0,
+            "used": true
+        },
+        {
+            "key": "saturation",
+            "label": "Saturation",
+            "min": 0,
+            "max": 2,
+            "def": 1,
+            "used": false
+        },
+        {
+            "key": "inputMix",
+            "label": "Input Mix",
+            "min": 0,
+            "max": 1,
+            "def": 0,
+            "used": true
+        },
+        {
+            "key": "brightness",
+            "label": "Brightness",
+            "min": 0,
+            "max": 2,
+            "def": 1,
+            "used": false
+        }
+    ],
+    "macros": [
+        {
+            "n": 1,
+            "label": "Fold Scale",
+            "used": true
+        },
+        {
+            "n": 2,
+            "label": "Offset",
+            "used": true
+        },
+        {
+            "n": 3,
+            "label": "Colour Cycle",
+            "used": true
+        },
+        {
+            "n": 4,
+            "label": "Symmetry",
+            "used": true
+        },
+        {
+            "n": 5,
+            "label": "Macro 5",
+            "used": false
+        },
+        {
+            "n": 6,
+            "label": "Macro 6",
+            "used": false
+        },
+        {
+            "n": 7,
+            "label": "Macro 7",
+            "used": false
+        },
+        {
+            "n": 8,
+            "label": "Macro 8",
+            "used": false
+        }
+    ],
+    "uniforms": [
+        {
+            "key": "u.tunnel",
+            "label": "Tunnel",
+            "group": "Trails",
+            "type": "float",
+            "min": 1,
+            "max": 1.03999996,
+            "step": 0.00100000005,
+            "def": 1.00399995
+        },
+        {
+            "key": "u.swirl",
+            "label": "Swirl",
+            "group": "Trails",
+            "type": "float",
+            "min": -0.0299999993,
+            "max": 0.0299999993,
+            "step": 0.00100000005,
+            "def": 0.00800000038
+        },
+        {
+            "key": "u.trailHue",
+            "label": "Trail Hue Drift",
+            "group": "Trails",
+            "type": "float",
+            "min": 0,
+            "max": 0.0299999993,
+            "step": 0.00100000005,
+            "def": 0.00600000005
+        },
+        {
+            "key": "u.trailKeep",
+            "label": "Trail Length",
+            "group": "Trails",
+            "type": "float",
+            "min": 0.800000012,
+            "max": 1,
+            "step": 0.00499999989,
+            "def": 0.949999988
+        }
+    ],
+    "values": {
+        "zoom": 1.01199996,
+        "rotate": 0,
+        "decay": 0.959999979,
+        "hueShift": 0.0120000001,
+        "saturation": 1.60000002,
+        "inputMix": 0,
+        "brightness": 1,
+        "macro1": 0.850000024,
+        "macro2": 0.200000003,
+        "macro3": 1,
+        "macro4": 0,
+        "macro5": 0.5,
+        "macro6": 0.5,
+        "macro7": 0.5,
+        "macro8": 0.5,
+        "u.tunnel": 1.02499998,
+        "u.swirl": 0.0199999996,
+        "u.trailHue": 0.0199999996,
+        "u.trailKeep": 0.980000019
+    },
+    "presets": [
+        {
+            "id": "factory/cells",
+            "name": "Cells",
+            "user": false
+        },
+        {
+            "id": "factory/cells-lava",
+            "name": "Cells \u2014 Lava Glass",
+            "user": false
+        },
+        {
+            "id": "factory/cells-mosaic",
+            "name": "Cells \u2014 Mosaic",
+            "user": false
+        },
+        {
+            "id": "factory/chrome",
+            "name": "Chrome",
+            "user": false
+        },
+        {
+            "id": "factory/chrome-beads",
+            "name": "Chrome \u2014 Mercury Beads",
+            "user": false
+        },
+        {
+            "id": "factory/chrome-gold",
+            "name": "Chrome \u2014 Molten Gold",
+            "user": false
+        },
+        {
+            "id": "factory/crt",
+            "name": "CRT",
+            "user": false
+        },
+        {
+            "id": "factory/crt-arcade",
+            "name": "CRT \u2014 Arcade Monitor",
+            "user": false
+        },
+        {
+            "id": "factory/crt-reception",
+            "name": "CRT \u2014 Bad Reception",
+            "user": false
+        },
+        {
+            "id": "factory/datamosh",
+            "name": "Datamosh",
+            "user": false
+        },
+        {
+            "id": "factory/datamosh-meltdown",
+            "name": "Datamosh \u2014 Meltdown",
+            "user": false
+        },
+        {
+            "id": "factory/datamosh-shatter",
+            "name": "Datamosh \u2014 Shatter",
+            "user": false
+        },
+        {
+            "id": "factory/default",
+            "name": "Default",
+            "user": false
+        },
+        {
+            "id": "factory/default-spiral-bloom",
+            "name": "Default \u2014 Spiral Bloom",
+            "user": false
+        },
+        {
+            "id": "factory/flame",
+            "name": "Flame",
+            "user": false
+        },
+        {
+            "id": "factory/flame-nebula",
+            "name": "Flame \u2014 Nebula",
+            "user": false
+        },
+        {
+            "id": "factory/flame-pinwheel",
+            "name": "Flame \u2014 Pinwheel",
+            "user": false
+        },
+        {
+            "id": "factory/hyperspace",
+            "name": "Hyperspace",
+            "user": false
+        },
+        {
+            "id": "factory/hyperspace-cruise",
+            "name": "Hyperspace \u2014 Cruise",
+            "user": false
+        },
+        {
+            "id": "factory/hyperspace-ionstorm",
+            "name": "Hyperspace \u2014 Ion Storm",
+            "user": false
+        },
+        {
+            "id": "factory/ink",
+            "name": "Ink",
+            "user": false
+        },
+        {
+            "id": "factory/ink-storm",
+            "name": "Ink \u2014 Storm",
+            "user": false
+        },
+        {
+            "id": "factory/ink-tidepool",
+            "name": "Ink \u2014 Tidepool",
+            "user": false
+        },
+        {
+            "id": "factory/julia",
+            "name": "Julia",
+            "user": false
+        },
+        {
+            "id": "factory/julia-dragon",
+            "name": "Julia \u2014 Dragon",
+            "user": false
+        },
+        {
+            "id": "factory/julia-rings",
+            "name": "Julia \u2014 Ring Trap",
+            "user": false
+        },
+        {
+            "id": "factory/kali",
+            "name": "Kali",
+            "user": false
+        },
+        {
+            "id": "factory/kali-deep-tunnel",
+            "name": "Kali \u2014 Deep Tunnel",
+            "user": false
+        },
+        {
+            "id": "factory/mandala",
+            "name": "Mandala",
+            "user": false
+        },
+        {
+            "id": "factory/mandala-lotus",
+            "name": "Mandala \u2014 Lotus",
+            "user": false
+        },
+        {
+            "id": "factory/mandala-starwheel",
+            "name": "Mandala \u2014 Star Wheel",
+            "user": false
+        },
+        {
+            "id": "factory/marble",
+            "name": "Marble",
+            "user": false
+        },
+        {
+            "id": "factory/marble-ebru",
+            "name": "Marble \u2014 Ebru Bath",
+            "user": false
+        },
+        {
+            "id": "factory/marble-malachite",
+            "name": "Marble \u2014 Malachite",
+            "user": false
+        },
+        {
+            "id": "factory/mirror",
+            "name": "Mirror",
+            "user": false
+        },
+        {
+            "id": "factory/mirror-rose-window",
+            "name": "Mirror \u2014 Rose Window",
+            "user": false
+        },
+        {
+            "id": "factory/pixelsort",
+            "name": "Pixelsort",
+            "user": false
+        },
+        {
+            "id": "factory/pixelsort-sparks",
+            "name": "Pixelsort \u2014 Rising Sparks",
+            "user": false
+        },
+        {
+            "id": "factory/pixelsort-melt",
+            "name": "Pixelsort \u2014 Sideways Melt",
+            "user": false
+        },
+        {
+            "id": "factory/plasma",
+            "name": "Plasma",
+            "user": false
+        },
+        {
+            "id": "factory/plasma-acid",
+            "name": "Plasma \u2014 Acid Bands",
+            "user": false
+        },
+        {
+            "id": "factory/plasma-opart",
+            "name": "Plasma \u2014 Op Art",
+            "user": false
+        },
+        {
+            "id": "factory/reaction",
+            "name": "Reaction",
+            "user": false
+        },
+        {
+            "id": "factory/reaction-mitosis",
+            "name": "Reaction \u2014 Mitosis",
+            "user": false
+        },
+        {
+            "id": "factory/reaction-maze",
+            "name": "Reaction \u2014 Neon Maze",
+            "user": false
+        },
+        {
+            "id": "factory/slitscan",
+            "name": "Slitscan",
+            "user": false
+        },
+        {
+            "id": "factory/slitscan-photofinish",
+            "name": "Slitscan \u2014 Photo Finish",
+            "user": false
+        },
+        {
+            "id": "factory/slitscan-waterfall",
+            "name": "Slitscan \u2014 Waterfall",
+            "user": false
+        },
+        {
+            "id": "factory/truchet",
+            "name": "Truchet",
+            "user": false
+        },
+        {
+            "id": "factory/truchet-candy",
+            "name": "Truchet \u2014 Candy Tubes",
+            "user": false
+        },
+        {
+            "id": "factory/truchet-neon",
+            "name": "Truchet \u2014 Neon Loops",
+            "user": false
+        },
+        {
+            "id": "factory/tunnel",
+            "name": "Tunnel",
+            "user": false
+        },
+        {
+            "id": "factory/tunnel-corridor",
+            "name": "Tunnel \u2014 Neon Corridor",
+            "user": false
+        },
+        {
+            "id": "factory/tunnel-wormhole",
+            "name": "Tunnel \u2014 Wormhole",
+            "user": false
+        },
+        {
+            "id": "factory/warp",
+            "name": "Warp",
+            "user": false
+        },
+        {
+            "id": "factory/warp-lava-lamp",
+            "name": "Warp \u2014 Lava Lamp",
+            "user": false
+        }
+    ]
+}

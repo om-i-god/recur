@@ -136,6 +136,16 @@ if(RC_OBS_OK)
       target_link_libraries(recur PRIVATE
         "-framework QtCore" "-framework QtGui" "-framework QtWidgets"
         "${OBS_APP}/Contents/Frameworks/obs-frontend-api.dylib")
+      # dock_preview: the panel from canned recur_state JSON, offscreen -> PNGs + synthetic input checks.
+      # Plain Qt (no libobs); not installed. ctest runs it on Qt's offscreen platform from OBS.app.
+      add_executable(dock_preview tools/dock_preview.cpp src/dock/rc_panel.cpp src/dock/rc_knob.cpp)
+      target_include_directories(dock_preview PRIVATE src)
+      target_compile_options(dock_preview PRIVATE "-iframework${QT_INC}" -Wall -Wextra -Wno-deprecated-declarations)
+      target_link_libraries(dock_preview PRIVATE "-F${OBS_APP}/Contents/Frameworks"
+        "-framework QtCore" "-framework QtGui" "-framework QtWidgets" "-Wl,-rpath,${OBS_APP}/Contents/Frameworks")
+      add_test(NAME dock_preview COMMAND dock_preview "${CMAKE_SOURCE_DIR}/tools/dock_fixtures" "${CMAKE_BINARY_DIR}/dock_preview_png")
+      set_tests_properties(dock_preview PROPERTIES ENVIRONMENT
+        "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORM_PLUGIN_PATH=${OBS_APP}/Contents/PlugIns/platforms")
     else()
       message(WARNING "RECUR_BUILD_DOCK: deps/qt6 or frontend/api missing — building without the dock. Run tools/fetch-deps.sh")
     endif()

@@ -1,38 +1,690 @@
-/* Recur — the control dock. No Q_OBJECT / moc: signals are lambdas, behaviour is overridden virtuals. */
+/* Recur — the control dock: binds the knob panel (rc_panel) to a Recur source.
+ * No Q_OBJECT / moc: signals are lambdas, behaviour is overridden virtuals.
+ *
+ * Threading and lifetime (everything below runs on the UI thread unless marked):
+ * - The dock holds only an obs_weak_source_t for its source (and one for the scene whose selection it
+ *   follows). Each use upgrades it, works, and releases it in the same call; a failed upgrade, or a
+ *   source marked removed, empties the dock.
+ * - libobs' global signals (source_create/destroy/remove/rename) can fire on any thread: their handlers
+ *   only queue work onto the dock (QMetaObject::invokeMethod, queued) and touch nothing else. The one
+ *   per-source connection is the followed scene's item_select, same rule. All of them are disconnected
+ *   on OBS_FRONTEND_EVENT_EXIT (and a scene's when the dock moves to another scene); signal_handler_
+ *   disconnect waits for an emit in flight, so no handler runs after that.
+ * - Knob turns write single keys through obs_source_update, coalesced and at most every 16 ms (60 Hz).
+ * - recur_state is polled every 250 ms (50 ms while the values glide, e.g. a preset morph) and shortly
+ *   after each write. */
 #include "dock/rc_dock_api.h"
+#include "dock/rc_panel.h"
 
 #include <obs-module.h>
 #include <obs-frontend-api.h>
+#include <util/bmem.h>
 
-#include <QtWidgets/QLabel>
+extern "C" {
+#include "obs/recur_presets.h"
+}
+
+#include <QtCore/QDateTime>
+#include <QtCore/QPointer>
+#include <QtCore/QTimer>
+#include <QtWidgets/QInputDialog>
+#include <QtWidgets/QLineEdit>
+#include <QtWidgets/QMessageBox>
 #include <QtWidgets/QVBoxLayout>
 #include <QtWidgets/QWidget>
 
+#include <atomic>
+#include <cstring>
+#include <deque>
+
 namespace {
+
+constexpr int kPollMs = 250;
+constexpr int kGlidePollMs = 50;
+constexpr int kWriteMs = 16;     /* ≤ 60 Hz per key */
+constexpr qint64 kLagWindowMs = 3000;
+
+class RecurDock;
+std::atomic<RecurDock *> g_dock{nullptr};
+bool g_created = false;
+
+bool is_recur(obs_source_t *s)
+{
+	const char *id = s ? obs_source_get_unversioned_id(s) : nullptr;
+	return id && !strcmp(id, "recur_source");
+}
+
+QString uuid_of(obs_source_t *s)
+{
+	const char *u = obs_source_get_uuid(s);
+	return u ? QString::fromUtf8(u) : QString();
+}
 
 class RecurDock : public QWidget {
 public:
 	RecurDock() : QWidget(nullptr)
 	{
+		RcPanel::text = [](const char *key, const char *fallback) {
+			const char *t = obs_module_text(key);
+			/* obs_module_text returns the key itself when the locale lacks it */
+			return QString::fromUtf8(t && strcmp(t, key) != 0 ? t : fallback);
+		};
+		m_panel = new RcPanel();
 		auto *lay = new QVBoxLayout(this);
-		lay->addWidget(new QLabel(QStringLiteral("Recur"), this));
-		lay->addStretch(1);
+		lay->setContentsMargins(0, 0, 0, 0);
+		lay->addWidget(rc_panel_wrap(m_panel, this));
+
+		m_panel->onSet = [this](const QString &key, const QVariant &v) { queueWrite(key, v); };
+		m_panel->onPreset = [this](const QString &id) {
+			queueWrite(QStringLiteral("preset"), id);
+			loadPresetValues(id);
+			glide();
+		};
+		m_panel->onInput = [this](const QString &name) { queueWrite(QStringLiteral("input_source"), name); };
+		m_panel->onSource = [this](const QString &uuid) { bind(uuid); };
+		m_panel->onSourcesPopup = [this] { refreshSources(); };
+		m_panel->onInputsPopup = [this] { refreshInputs(); };
+		m_panel->onSave = [this] { save(); };
+		m_panel->onSaveAs = [this] { saveAs(); };
+		m_panel->onRevert = [this] { revert(); };
+		m_panel->onDelete = [this] { deletePreset(); };
+		m_panel->onEditCode = [this] {
+			if (obs_source_t *s = source()) {
+				obs_frontend_open_source_properties(s);
+				obs_source_release(s);
+			}
+		};
+
+		m_poll.setInterval(kPollMs);
+		QObject::connect(&m_poll, &QTimer::timeout, this, [this] { poll(); });
+		m_flush.setSingleShot(true);
+		QObject::connect(&m_flush, &QTimer::timeout, this, [this] { flush(); });
+		m_lists.setSingleShot(true);
+		m_lists.setInterval(150);
+		QObject::connect(&m_lists, &QTimer::timeout, this, [this] { listsChanged(); });
+		m_sinceWrite.start();
 	}
+
+	/* normally EXIT came first and this is a no-op; otherwise let go here */
+	~RecurDock() override { shutdown(); }
+
+	/* ------------------------------------------------------------------------- frontend + signals */
+
+	void start()
+	{
+		signal_handler_t *sh = obs_get_signal_handler();
+		for (const char *sig : {"source_create", "source_destroy", "source_remove", "source_rename"})
+			signal_handler_connect(sh, sig, on_global_source, nullptr);
+		g_dock.store(this);
+		m_poll.start();
+		followScene();
+		refreshSources();
+	}
+
+	/* OBS_FRONTEND_EVENT_EXIT: let go of everything before the sources and the dock go away */
+	void shutdown()
+	{
+		if (m_down)
+			return;
+		m_down = true;
+		g_dock.store(nullptr);
+		signal_handler_t *sh = obs_get_signal_handler();
+		for (const char *sig : {"source_create", "source_destroy", "source_remove", "source_rename"})
+			signal_handler_disconnect(sh, sig, on_global_source, nullptr);
+		dropScene();
+		m_poll.stop();
+		m_flush.stop();
+		m_lists.stop();
+		m_pending.clear();
+		unbind(QString());
+	}
+
+	/* scene changed / collection loaded: follow its selected (or first) Recur source */
+	void followScene()
+	{
+		if (m_down)
+			return;
+		obs_source_t *scene = obs_frontend_preview_program_mode_active() ? obs_frontend_get_current_preview_scene()
+										 : obs_frontend_get_current_scene();
+		if (!scene) {
+			dropScene();
+			return;
+		}
+		watchScene(scene);
+		QString pick = recurInScene(scene, true);
+		if (pick.isEmpty() && !inScene(scene, m_uuid))
+			pick = recurInScene(scene, false);
+		obs_source_release(scene);
+		if (!pick.isEmpty() && pick != m_uuid)
+			bind(pick);
+		else if (m_uuid.isEmpty())
+			bindAny();
+	}
+
+	/* the collection is going away: drop every reference now */
+	void collectionCleanup()
+	{
+		dropScene();
+		m_pending.clear();
+		unbind(RcPanel::text("Dock.NoSource", "No Recur source."));
+	}
+
+private:
+	/* any thread: queue only */
+	static void on_global_source(void *, calldata_t *cd)
+	{
+		RecurDock *d = g_dock.load();
+		if (!d)
+			return;
+		obs_source_t *s = (obs_source_t *)calldata_ptr(cd, "source");
+		const bool recur = is_recur(s);
+		/* `d` is the context: a call still queued when the dock is deleted is dropped */
+		QMetaObject::invokeMethod(
+			d,
+			[d, recur] {
+				if (d->m_down)
+					return;
+				if (!d->m_lists.isActive())
+					d->m_lists.start();
+				if (recur)
+					d->m_recurChanged = true;
+			},
+			Qt::QueuedConnection);
+	}
+
+	/* any thread: queue only */
+	static void on_item_select(void *, calldata_t *cd)
+	{
+		RecurDock *d = g_dock.load();
+		obs_sceneitem_t *item = (obs_sceneitem_t *)calldata_ptr(cd, "item");
+		obs_source_t *s = item ? obs_sceneitem_get_source(item) : nullptr;
+		if (!d || !is_recur(s))
+			return;
+		const QString uuid = uuid_of(s);
+		QMetaObject::invokeMethod(
+			d,
+			[d, uuid] {
+				if (!d->m_down && uuid != d->m_uuid)
+					d->bind(uuid);
+			},
+			Qt::QueuedConnection);
+	}
+
+	void watchScene(obs_source_t *scene)
+	{
+		if (m_sceneWeak && obs_weak_source_references_source(m_sceneWeak, scene))
+			return;
+		dropScene();
+		m_sceneWeak = obs_source_get_weak_source(scene);
+		signal_handler_connect(obs_source_get_signal_handler(scene), "item_select", on_item_select, nullptr);
+	}
+
+	void dropScene()
+	{
+		if (!m_sceneWeak)
+			return;
+		/* a scene already destroyed took its signal handler (and our connection) with it */
+		if (obs_source_t *old = obs_weak_source_get_source(m_sceneWeak)) {
+			signal_handler_disconnect(obs_source_get_signal_handler(old), "item_select", on_item_select, nullptr);
+			obs_source_release(old);
+		}
+		obs_weak_source_release(m_sceneWeak);
+		m_sceneWeak = nullptr;
+	}
+
+	struct SceneFind {
+		bool selectedOnly;
+		const char *uuid;
+		QString found;
+	};
+
+	static bool scene_item_cb(obs_scene_t *, obs_sceneitem_t *item, void *param)
+	{
+		auto *f = static_cast<SceneFind *>(param);
+		obs_source_t *s = obs_sceneitem_get_source(item);
+		if (obs_sceneitem_is_group(item))
+			obs_sceneitem_group_enum_items(item, scene_item_cb, param);
+		if (!f->found.isEmpty())
+			return false;
+		if (f->uuid) {
+			if (s && !strcmp(obs_source_get_uuid(s), f->uuid))
+				f->found = QString::fromUtf8(f->uuid);
+		} else if (is_recur(s) && (!f->selectedOnly || obs_sceneitem_selected(item))) {
+			f->found = uuid_of(s);
+		}
+		return f->found.isEmpty();
+	}
+
+	static QString recurInScene(obs_source_t *sceneSrc, bool selectedOnly)
+	{
+		SceneFind f{selectedOnly, nullptr, QString()};
+		if (obs_scene_t *scene = obs_scene_from_source(sceneSrc))
+			obs_scene_enum_items(scene, scene_item_cb, &f);
+		return f.found;
+	}
+
+	static bool inScene(obs_source_t *sceneSrc, const QString &uuid)
+	{
+		if (uuid.isEmpty())
+			return false;
+		const QByteArray u = uuid.toUtf8();
+		SceneFind f{false, u.constData(), QString()};
+		if (obs_scene_t *scene = obs_scene_from_source(sceneSrc))
+			obs_scene_enum_items(scene, scene_item_cb, &f);
+		return !f.found.isEmpty();
+	}
+
+	/* ------------------------------------------------------------------------------ binding */
+
+	/* the bound source (strong, caller releases), or null — and then the dock empties */
+	obs_source_t *source()
+	{
+		if (!m_weak)
+			return nullptr;
+		obs_source_t *s = obs_weak_source_get_source(m_weak);
+		if (s && !obs_source_removed(s))
+			return s;
+		obs_source_release(s);
+		unbind(RcPanel::text("Dock.Removed", "The Recur source was removed. Pick another above."));
+		refreshSources();
+		return nullptr;
+	}
+
+	void unbind(const QString &message)
+	{
+		if (m_weak) {
+			obs_weak_source_release(m_weak);
+			m_weak = nullptr;
+		}
+		m_uuid.clear();
+		m_pending.clear();
+		m_flush.stop();
+		m_presetForValues.clear();
+		m_lagSamples.clear();
+		if (!m_down)
+			m_panel->setEmpty(message.isEmpty() ? RcPanel::text("Dock.NoSource", "No Recur source.") : message);
+	}
+
+	void bind(const QString &uuid)
+	{
+		if (m_down)
+			return;
+		flush(); /* the old source gets its last turn */
+		obs_source_t *s = obs_get_source_by_uuid(uuid.toUtf8().constData());
+		if (!s || !is_recur(s) || obs_source_removed(s)) {
+			obs_source_release(s);
+			refreshSources();
+			return;
+		}
+		if (m_weak)
+			obs_weak_source_release(m_weak);
+		m_weak = obs_source_get_weak_source(s);
+		m_uuid = uuid;
+		obs_source_release(s);
+		m_presetForValues.clear();
+		refreshSources();
+		refreshInputs();
+		poll();
+	}
+
+	void bindAny()
+	{
+		struct Any {
+			QString uuid;
+		} a;
+		obs_enum_sources(
+			[](void *p, obs_source_t *s) {
+				if (is_recur(s) && !obs_source_removed(s)) {
+					static_cast<Any *>(p)->uuid = uuid_of(s);
+					return false;
+				}
+				return true;
+			},
+			&a);
+		if (!a.uuid.isEmpty())
+			bind(a.uuid);
+		else
+			unbind(QString());
+	}
+
+	void listsChanged()
+	{
+		const bool recur = m_recurChanged;
+		m_recurChanged = false;
+		/* a Recur source created/removed/renamed, or any input (the input list) */
+		if (m_weak) {
+			if (obs_source_t *s = source())
+				obs_source_release(s);
+		} else if (recur) {
+			bindAny();
+		}
+		refreshSources();
+		refreshInputs();
+	}
+
+	void refreshSources()
+	{
+		QVector<QPair<QString, QString>> list;
+		obs_enum_sources(
+			[](void *p, obs_source_t *s) {
+				if (is_recur(s) && !obs_source_removed(s)) {
+					const char *name = obs_source_get_name(s);
+					static_cast<QVector<QPair<QString, QString>> *>(p)->append(
+						{uuid_of(s), QString::fromUtf8(name ? name : "")});
+				}
+				return true;
+			},
+			&list);
+		m_panel->setSources(list, m_uuid);
+	}
+
+	void refreshInputs()
+	{
+		obs_source_t *self = source();
+		if (!self)
+			return;
+		QStringList names;
+		auto add = [](void *p, obs_source_t *s) {
+			if (!is_recur(s) && (obs_source_get_output_flags(s) & OBS_SOURCE_VIDEO)) {
+				const char *n = obs_source_get_name(s);
+				if (n && *n)
+					static_cast<QStringList *>(p)->append(QString::fromUtf8(n));
+			}
+			return true;
+		};
+		obs_enum_sources(add, &names);
+		obs_enum_scenes(add, &names);
+		obs_data_t *st = obs_source_get_settings(self);
+		const QString cur = QString::fromUtf8(obs_data_get_string(st, "input_source"));
+		obs_data_release(st);
+		obs_source_release(self);
+		/* a just-picked input not written yet stays shown */
+		const QVariant pend = m_pending.value(QStringLiteral("input_source"));
+		m_panel->setInputs(names, pend.isValid() ? pend.toString() : cur);
+	}
+
+	/* ------------------------------------------------------------------------------ state */
+
+	void poll()
+	{
+		if (m_down)
+			return;
+		obs_source_t *s = source();
+		if (!s)
+			return;
+		calldata_t cd = {};
+		QByteArray json;
+		if (proc_handler_call(obs_source_get_proc_handler(s), "recur_state", &cd)) {
+			const char *j = calldata_string(&cd, "json");
+			if (j)
+				json = QByteArray(j);
+		}
+		calldata_free(&cd);
+		obs_source_release(s);
+		if (json.isEmpty())
+			return;
+
+		/* render lag: OBS's missed-frame counter rose within the window */
+		const qint64 now = QDateTime::currentMSecsSinceEpoch();
+		m_lagSamples.push_back({now, obs_get_lagged_frames()});
+		while (m_lagSamples.size() > 1 && now - m_lagSamples.front().first > kLagWindowMs)
+			m_lagSamples.pop_front();
+		m_panel->setLagging(m_lagSamples.back().second > m_lagSamples.front().second);
+
+		const bool moved = m_panel->applyState(json);
+		/* the input may be changed from Properties too: re-read it about once a second */
+		if (++m_polls % 4 == 0)
+			refreshInputs();
+		if (m_panel->presetId() != m_presetForValues)
+			loadPresetValues(m_panel->presetId());
+		if (moved)
+			glide();
+		else if (m_glideUntil && now > m_glideUntil) {
+			m_glideUntil = 0;
+			m_poll.setInterval(kPollMs);
+		}
+	}
+
+	/* values are moving (a morph): poll faster so the knobs follow it smoothly */
+	void glide()
+	{
+		m_glideUntil = QDateTime::currentMSecsSinceEpoch() + 600;
+		if (m_poll.interval() != kGlidePollMs)
+			m_poll.setInterval(kGlidePollMs);
+	}
+
+	/* the selected preset's stored values, for double-click */
+	void loadPresetValues(const QString &id)
+	{
+		m_presetForValues = id;
+		QHash<QString, QVector<double>> out;
+		if (!id.isEmpty()) {
+			rc_valueset vals = {};
+			char *patch = nullptr, *code = nullptr, *name = nullptr;
+			if (recur_preset_load(id.toUtf8().constData(), &vals, &patch, &code, &name) == 0) {
+				for (size_t i = 0; i < vals.count; i++) {
+					QVector<double> v;
+					for (int c = 0; c < vals.items[i].n; c++)
+						v.append(vals.items[i].v[c]);
+					out.insert(QString::fromUtf8(vals.items[i].key), v);
+				}
+				rc_valueset_free(&vals);
+				bfree(patch);
+				bfree(code);
+				bfree(name);
+			}
+		}
+		m_panel->setPresetValues(out);
+	}
+
+	/* ------------------------------------------------------------------------------ writes */
+
+	void queueWrite(const QString &key, const QVariant &v)
+	{
+		m_pending.insert(key, v);
+		if (m_flush.isActive())
+			return;
+		const qint64 since = m_sinceWrite.elapsed();
+		if (since >= kWriteMs)
+			flush();
+		else
+			m_flush.start((int)(kWriteMs - since));
+	}
+
+	void flush()
+	{
+		m_flush.stop();
+		if (m_pending.isEmpty())
+			return;
+		const QHash<QString, QVariant> pend = m_pending;
+		m_pending.clear();
+		obs_source_t *s = source();
+		if (!s)
+			return;
+		obs_data_t *d = obs_data_create();
+		for (auto it = pend.cbegin(); it != pend.cend(); ++it) {
+			const QByteArray k = it.key().toUtf8();
+			const QVariant &v = it.value();
+			switch (v.typeId()) {
+			case QMetaType::Bool:
+				obs_data_set_bool(d, k.constData(), v.toBool());
+				break;
+			case QMetaType::LongLong:
+				obs_data_set_int(d, k.constData(), v.toLongLong());
+				break;
+			case QMetaType::QString:
+				obs_data_set_string(d, k.constData(), v.toString().toUtf8().constData());
+				break;
+			default:
+				obs_data_set_double(d, k.constData(), v.toDouble());
+				break;
+			}
+		}
+		obs_source_update(s, d);
+		obs_data_release(d);
+		obs_source_release(s);
+		m_sinceWrite.restart();
+		/* the edited dot and the readout follow soon after a turn */
+		QTimer::singleShot(60, this, [this] { poll(); });
+	}
+
+	/* ------------------------------------------------------------------------------ presets */
+
+	/* recur_save; returns the error ("" = saved) */
+	QString callSave(const QString &name, bool overwrite)
+	{
+		obs_source_t *s = source();
+		if (!s)
+			return RcPanel::text("Dock.Removed", "The Recur source was removed.");
+		calldata_t cd = {};
+		const QByteArray n = name.toUtf8();
+		calldata_set_string(&cd, "name", n.constData());
+		calldata_set_bool(&cd, "overwrite", overwrite);
+		QString err;
+		if (proc_handler_call(obs_source_get_proc_handler(s), "recur_save", &cd)) {
+			const char *e = calldata_string(&cd, "error");
+			err = QString::fromUtf8(e ? e : "");
+		} else {
+			err = QStringLiteral("recur_save is missing");
+		}
+		calldata_free(&cd);
+		obs_source_release(s);
+		return err;
+	}
+
+	void saveNamed(const QString &name, bool overwrite)
+	{
+		flush();
+		QString err = callSave(name, overwrite);
+		if (!err.isEmpty() && !overwrite && (err.contains(QLatin1String("already exists")) || err.contains(QLatin1String("would replace")))) {
+			const auto r = QMessageBox::question(this, RcPanel::text("Dock.SaveAsTitle", "Save preset"),
+							     err + QStringLiteral("\n\n") + RcPanel::text("Dock.Overwrite", "Replace it?"),
+							     QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+			if (r != QMessageBox::Yes)
+				return;
+			err = callSave(name, true);
+		}
+		if (!err.isEmpty()) {
+			QMessageBox::warning(this, RcPanel::text("Dock.SaveAsTitle", "Save preset"), err);
+			return;
+		}
+		m_presetForValues.clear(); /* reload the saved values */
+		poll();
+	}
+
+	void save()
+	{
+		if (m_panel->presetIsUser())
+			saveNamed(m_panel->presetName(), true);
+		else
+			saveAs();
+	}
+
+	void saveAs()
+	{
+		QString suggestion = m_panel->presetName();
+		if (m_panel->presetId().isEmpty() || !m_panel->presetIsUser())
+			suggestion = suggestion.startsWith(QLatin1Char('(')) ? QString() : suggestion + RcPanel::text("Dock.Copy", " (mine)");
+		bool ok = false;
+		const QString name = QInputDialog::getText(this, RcPanel::text("Dock.SaveAsTitle", "Save preset"),
+							   RcPanel::text("Dock.SaveAsName", "Name:"), QLineEdit::Normal,
+							   suggestion, &ok)
+					     .trimmed();
+		if (ok && !name.isEmpty())
+			saveNamed(name, false);
+	}
+
+	void revert()
+	{
+		m_pending.clear();
+		m_flush.stop();
+		if (obs_source_t *s = source()) {
+			calldata_t cd = {};
+			proc_handler_call(obs_source_get_proc_handler(s), "recur_revert", &cd);
+			calldata_free(&cd);
+			obs_source_release(s);
+		}
+		poll();
+	}
+
+	void deletePreset()
+	{
+		const QString id = m_panel->presetId();
+		if (!m_panel->presetIsUser())
+			return;
+		const auto r = QMessageBox::question(this, RcPanel::text("Dock.DeleteTitle", "Delete preset"),
+						     RcPanel::text("Dock.DeleteAsk", "Delete the preset “%1”?").arg(m_panel->presetName()),
+						     QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+		if (r != QMessageBox::Yes)
+			return;
+		if (obs_source_t *s = source()) {
+			calldata_t cd = {};
+			const QByteArray i = id.toUtf8();
+			calldata_set_string(&cd, "id", i.constData());
+			proc_handler_call(obs_source_get_proc_handler(s), "recur_delete", &cd);
+			calldata_free(&cd);
+			obs_source_release(s);
+		}
+		poll();
+	}
+
+	RcPanel *m_panel = nullptr;
+	obs_weak_source_t *m_weak = nullptr;      /* the bound Recur source */
+	obs_weak_source_t *m_sceneWeak = nullptr; /* the scene whose item_select we follow */
+	QString m_uuid;
+	QString m_presetForValues;
+	QHash<QString, QVariant> m_pending;
+	QTimer m_poll, m_flush, m_lists;
+	QElapsedTimer m_sinceWrite;
+	std::deque<std::pair<qint64, uint32_t>> m_lagSamples;
+	qint64 m_glideUntil = 0;
+	unsigned m_polls = 0;
+	bool m_recurChanged = false;
+	bool m_down = false;
 };
 
-bool g_created = false;
+QPointer<RecurDock> g_widget;
 
 void on_frontend_event(enum obs_frontend_event ev, void *)
 {
-	if (ev != OBS_FRONTEND_EVENT_FINISHED_LOADING || g_created)
-		return;
-	g_created = true;
-	/* the frontend takes ownership of the widget */
-	if (!obs_frontend_add_dock_by_id("recur_dock", "Recur", new RecurDock())) {
-		blog(LOG_WARNING, "[recur] dock id already registered");
-		return;
+	switch (ev) {
+	case OBS_FRONTEND_EVENT_FINISHED_LOADING: {
+		if (g_created)
+			return;
+		g_created = true;
+		auto *dock = new RecurDock();
+		/* the frontend takes ownership of the widget */
+		if (!obs_frontend_add_dock_by_id("recur_dock", "Recur", dock)) {
+			blog(LOG_WARNING, "[recur] dock id already registered");
+			delete dock;
+			return;
+		}
+		g_widget = dock;
+		dock->start();
+		blog(LOG_INFO, "[recur] dock ready");
+		break;
 	}
-	blog(LOG_INFO, "[recur] dock ready");
+	case OBS_FRONTEND_EVENT_SCENE_CHANGED:
+	case OBS_FRONTEND_EVENT_PREVIEW_SCENE_CHANGED:
+	case OBS_FRONTEND_EVENT_STUDIO_MODE_ENABLED:
+	case OBS_FRONTEND_EVENT_STUDIO_MODE_DISABLED:
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
+		if (g_widget)
+			g_widget->followScene();
+		break;
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP:
+		if (g_widget)
+			g_widget->collectionCleanup();
+		break;
+	case OBS_FRONTEND_EVENT_EXIT:
+		if (g_widget)
+			g_widget->shutdown();
+		/* reverse iteration in the frontend makes removing the running callback safe */
+		obs_frontend_remove_event_callback(on_frontend_event, nullptr);
+		break;
+	default:
+		break;
+	}
 }
 
 } // namespace

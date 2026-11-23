@@ -10,7 +10,9 @@
  * macOS uses /Applications/OBS.app. Windows: run from OBS's bin/64bit with OBS_ROOT=<obs dir> and
  * RECUR_DATA=<staged data dir>. RECUR_VERBOSE=1 prints every log line; RECUR_FRAME_MS=1 prints all_patches'
  * per-frame times; RECUR_PRESET_FRAMES=n renders n frames (default 15) after each preset in presets_apply
- * before its snap (preset_<stem>.ppm); RECUR_PRESET_ONLY=text limits it to the ids containing text.
+ * before its snap (preset_<stem>.ppm); RECUR_PRESET_ONLY=text limits it to the ids containing text;
+ * RECUR_STATE_DUMP=1 also writes each preset's raw recur_state JSON to <out_dir>/state_<stem>.json (the dock
+ * preview's fixtures).
  */
 #include <obs.h>
 #include <obs-module.h>
@@ -1304,6 +1306,25 @@ static obs_data_t *rstate(obs_source_t *s)
 	return d;
 }
 
+/* RECUR_STATE_DUMP: the raw recur_state JSON to <out_dir>/<name>.json */
+static void dump_state(obs_source_t *s, const char *name)
+{
+	if (!getenv("RECUR_STATE_DUMP"))
+		return;
+	calldata_t cd = {0};
+	if (proc_handler_call(obs_source_get_proc_handler(s), "recur_state", &cd)) {
+		const char *j = calldata_string(&cd, "json");
+		char path[1024];
+		snprintf(path, sizeof(path), "%s/%s.json", out_dir, name);
+		FILE *fp = j ? fopen(path, "wb") : NULL;
+		if (fp) {
+			fputs(j, fp);
+			fclose(fp);
+		}
+	}
+	calldata_free(&cd);
+}
+
 static const char *st_str(obs_data_t *st, const char *k)
 {
 	return st ? obs_data_get_string(st, k) : "";
@@ -1547,6 +1568,8 @@ static void case_presets_apply(void)
 			char snap[300];
 			snprintf(snap, sizeof(snap), "preset_%.*s", (int)(strlen(base) - 5), base);
 			write_ppm(&f, snap);
+			snprintf(snap, sizeof(snap), "state_%.*s", (int)(strlen(base) - 5), base);
+			dump_state(ps, snap);
 		}
 		frame_free(&f);
 		obs_data_release(set);
