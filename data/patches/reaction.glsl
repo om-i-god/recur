@@ -126,7 +126,10 @@ vec4 output(vec2 uv)
 	float spec = pow(lit, 24.0);
 	float body = smoothstep(0.08, 0.3, v);
 	// hue wanders across the screen and over time so the culture is never one flat colour
-	float h = paletteTurn - 0.5 + hueShift / max(iDelta, 0.0001) * iTime + 0.06 * sin(uv.x * 2.3 + iTime * 0.05) + 0.05 * sin(uv.y * 3.1 - iTime * 0.04);
+	// hueShift arrives pre-scaled to this frame (base * iDelta * 60, same clamped iDelta), so
+	// hueShift / iDelta is exactly 60 * the knob (turns per second), with no
+	// frame-time jitter; only the very first draw has iDelta = 0 (and hueShift = 0 with it)
+	float h = paletteTurn - 0.5 + (iDelta > 0.0 ? hueShift / iDelta : 0.0) * iTime + 0.06 * sin(uv.x * 2.3 + iTime * 0.05) + 0.05 * sin(uv.y * 3.1 - iTime * 0.04);
 	vec3 groundCol = hsv2rgb(vec3(fract(h + 0.62), 0.92, ground));
 	vec3 wakeCol = hsv2rgb(vec3(fract(h + 0.82), 0.95, 1.0));
 	float bodyHue = h + 0.96 + 0.08 * body + 0.08 * sin(uv.x * 5.1 - uv.y * 3.7 + iTime * 0.11);
