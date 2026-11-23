@@ -17,7 +17,7 @@ uniform float juliaPalette = 0.5; // @range 0 1 @macro 4 @label "Palette"
 uniform float morphSpeed = 0.5; // @range 0 1 @macro 5 @label "Morph Speed"
 uniform float trailKeep = 0.9; // @range 0.8 1 @macro 6 @label "Trail Length"
 // @group Fractal
-uniform float iterations = 40.0; // @range 16 64 @step 1 @int @label "Iterations"
+uniform float iterations = 40.0; // @range 16 56 @step 1 @int @label "Iterations"
 uniform float radius = 0.7885; // @range 0.6 0.85 @step 0.005 @label "Parameter Loop Radius"
 uniform float spinRate = 0.3; // @range 0 1 @step 0.05 @label "Spin"
 // @group Colour
@@ -40,7 +40,7 @@ vec4 generate(vec2 uv)
 	float n = 0.0;
 	float escaped = 0.0;
 	vec2 tp = vec2(0.3 * sin(t * 2.3), 0.3 * cos(t * 1.9));
-	for (int i = 0; i < 64; i++) {
+	for (int i = 0; i < 56; i++) {
 		if (float(i) >= iterations)
 			break;
 		z = vec2(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y) + c;
