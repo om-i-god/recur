@@ -1,0 +1,17 @@
+{
+  "name": "Plasma — Op Art",
+  "patch": "plasma.glsl",
+  "values": {
+    "macro1": 0.95,
+    "macro2": 0.2,
+    "macro3": 0.35,
+    "macro4": 0.15,
+    "macro5": 0.0,
+    "macro6": 1.0,
+    "u.orbit": 0.9
+  },
+  "tags": [
+    "pattern",
+    "retro"
+  ]
+}

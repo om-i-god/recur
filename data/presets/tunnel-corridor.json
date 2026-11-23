@@ -1,0 +1,18 @@
+{
+  "name": "Tunnel — Neon Corridor",
+  "patch": "tunnel.glsl",
+  "values": {
+    "macro1": 0.25,
+    "macro2": 0.3,
+    "macro3": 1.0,
+    "macro4": 0.0,
+    "macro5": 0.8,
+    "macro6": 0.4,
+    "u.ribs": 1.6,
+    "u.grout": 0.26
+  },
+  "tags": [
+    "tunnel",
+    "motion"
+  ]
+}

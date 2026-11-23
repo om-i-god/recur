@@ -1,0 +1,17 @@
+{
+  "name": "Julia — Ring Trap",
+  "patch": "julia.glsl",
+  "values": {
+    "macro1": 0.75,
+    "macro2": 0.4,
+    "macro3": 1.0,
+    "macro4": 0.1,
+    "macro5": 0.6,
+    "macro6": 1.0,
+    "u.bandRate": 1.0,
+    "zoom": 1.03
+  },
+  "tags": [
+    "fractal"
+  ]
+}

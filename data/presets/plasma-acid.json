@@ -1,0 +1,19 @@
+{
+  "name": "Plasma — Acid Bands",
+  "patch": "plasma.glsl",
+  "values": {
+    "macro1": 0.1,
+    "macro2": 1.0,
+    "macro3": 0.85,
+    "macro4": 0.8,
+    "macro5": 1.0,
+    "macro6": 0.1,
+    "u.ghost": 0.8,
+    "zoom": 1.03,
+    "hueShift": 0.01
+  },
+  "tags": [
+    "pattern",
+    "retro"
+  ]
+}

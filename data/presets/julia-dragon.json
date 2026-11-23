@@ -1,0 +1,15 @@
+{
+  "name": "Julia — Dragon",
+  "patch": "julia.glsl",
+  "values": {
+    "macro1": 0.1,
+    "macro2": 0.9,
+    "macro3": 0.0,
+    "macro4": 0.3,
+    "macro5": 0.4,
+    "macro6": 0.5
+  },
+  "tags": [
+    "fractal"
+  ]
+}

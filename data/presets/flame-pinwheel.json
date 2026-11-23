@@ -1,0 +1,17 @@
+{
+  "name": "Flame — Pinwheel",
+  "patch": "flame.glsl",
+  "values": {
+    "macro1": 1.0,
+    "macro2": 0.2,
+    "macro3": 0.6,
+    "macro4": 0.65,
+    "macro5": 0.8,
+    "macro6": 0.6,
+    "rotate": 0.02
+  },
+  "tags": [
+    "fractal",
+    "glow"
+  ]
+}

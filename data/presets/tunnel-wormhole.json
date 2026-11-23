@@ -1,0 +1,19 @@
+{
+  "name": "Tunnel — Wormhole",
+  "patch": "tunnel.glsl",
+  "values": {
+    "macro1": 0.85,
+    "macro2": 1.0,
+    "macro3": 0.0,
+    "macro4": 0.6,
+    "macro5": 0.15,
+    "macro6": 0.45,
+    "rotate": 0.01,
+    "u.grout": 0.05,
+    "u.ribs": 2.0
+  },
+  "tags": [
+    "tunnel",
+    "motion"
+  ]
+}
