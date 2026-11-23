@@ -1,8 +1,9 @@
 // Truchet: a hex Truchet tiling of thick glossy tubes. Every hex carries three arcs that join
 // its edge midpoints, so the tiles link into endless winding loops; tiles keep flipping a
 // sixth of a turn at their own moments (old arcs unzip, new ones zip in, the joins at the
-// tile borders stay put), breaking and re-linking the loops as the tiling morphs. Light pulses race along the tubes, and over the coloured hex floor the feedback
-// leaves zooming echoes of the tubes behind.
+// tile borders stay put), breaking and re-linking the loops as the tiling morphs. Light pulses
+// race along the tubes, and over the coloured hex floor the feedback leaves zooming echoes of
+// the tubes behind.
 // Core controls: Zoom / Rotate drive the echo tunnel, Decay sets the echo length, Hue Shift
 // turns the echoes' colour, Input Mix shows the input on the floor.
 // Macros: 1 tile size, 2 tube width, 3 morph speed, 4 palette, 5 pulse speed, 6 echo.
