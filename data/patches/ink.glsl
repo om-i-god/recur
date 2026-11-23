@@ -106,12 +106,17 @@ vec4 feedback(vec2 uv)
 {
 	float f60 = iDelta * 60.0;
 	vec2 px = 1.0 / iResolution;
-	// the corner texel is the tank's clock: seconds since the buffer was empty, and a seed
+	// the corner texel is the tank's clock: seconds since the buffer was empty, a seed, and a
+	// tag (0.25). Anything else in that texel (an empty buffer, or what another patch left
+	// there) reads as a fresh tank, so the ink always opens full.
 	vec3 clk = prev(px * 0.5).rgb;
-	float age = clk.r;
-	float seed = clk.g > 0.0 ? clk.g : fract(iTime * 0.37) + 0.05;
+	bool valid = abs(clk.b - 0.25) < 0.01 && clk.r >= 0.0 && clk.r <= 2.0 && clk.g >= 0.05 && clk.g <= 1.05;
+	float age = valid ? clk.r : 0.0;
+	float seed = valid ? clk.g : fract(iTime * 0.37) + 0.05;
 	if (uv.x < px.x && uv.y < px.y)
-		return vec4(min(age + iDelta, 2.0), seed, 0.0, 1.0);
+		return vec4(min(age + iDelta, 2.0), seed, 0.25, 1.0);
+	// no ink sample may reach the clock texel: keep every read off the first row and column
+	vec2 lo = px * 1.5;
 	vec2 d = uv - 0.5;
 	// core Zoom / Rotate, softened: the whole tank turns and spreads slowly
 	vec2 p = rot(d, rotate * spread) / mix(1.0, zoom, spread) + 0.5;
@@ -128,8 +133,8 @@ vec4 feedback(vec2 uv)
 	p -= (curl * (0.3 + 2.6 * current) + curl2 * (0.15 + 1.2 * current)) * px * f60;
 	// diffusion: a soft blur lets every cloud bleed outward into the clear water
 	vec2 o = px * (0.8 + 1.6 * diffuse);
-	vec3 a0 = prev(p).rgb;
-	vec3 avg = (prev(p - vec2(o.x, 0.0)).rgb + prev(p + vec2(o.x, 0.0)).rgb + prev(p - vec2(0.0, o.y)).rgb + prev(p + vec2(0.0, o.y)).rgb) * 0.25;
+	vec3 a0 = prev(max(p, lo)).rgb;
+	vec3 avg = (prev(max(p - vec2(o.x, 0.0), lo)).rgb + prev(max(p + vec2(o.x, 0.0), lo)).rgb + prev(max(p - vec2(0.0, o.y), lo)).rgb + prev(max(p + vec2(0.0, o.y), lo)).rgb) * 0.25;
 	vec3 a = mix(a0, avg, clamp(0.18 * diffuse * f60, 0.0, 0.9));
 	// the water clears (Decay, softened by Clearing)
 	float keep = pow(mix(1.0, decay, clearing), f60);
