@@ -51,6 +51,7 @@ rc_test(shim)
 rc_test(controls)
 rc_test(patch)
 rc_test(preset)
+rc_test(presetio)
 
 # rc_obs_module(<target> <data dir> <sources...>): an OBS plugin module linked against rc_core.
 # macOS: <target>.plugin bundle with <data dir> in Contents/Resources. Windows: <target>.dll staged as
