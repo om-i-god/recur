@@ -1,5 +1,13 @@
 /* Recur — OBS source: compiles the assembled patch effect and renders, once per frame,
- * generate -> feedback (ping-pong RGBA16F) -> output at the internal resolution. */
+ * generate -> feedback (ping-pong RGBA16F) -> output at the internal resolution. Presets set the patch,
+ * code and values: same code morphs the values, other code crossfades from a snapshot of the last frame
+ * while the new patch starts from cleared buffers. The Recur dock plays it through procs (recur_state,
+ * recur_save, recur_delete, recur_revert) and obs_source_update.
+ *
+ * Threads: update, tick and render run on the video thread (create runs update on the UI thread); procs
+ * run on the dock's (UI) thread. Settings are written on the UI thread only (rc_queue_settings). What the
+ * render reads (effect, ulist, base, uval, targets) changes inside the graphics context; the preset
+ * state and pending writes are guarded by state_mutex; morph state belongs to the video thread. */
 #include <obs-module.h>
 #include <graphics/graphics.h>
 #include <util/platform.h>
@@ -13,7 +21,9 @@
 #include "core/rc_annot.h"
 #include "core/rc_controls.h"
 #include "core/rc_patch.h"
+#include "core/rc_preset.h"
 #include "core/rc_str.h"
+#include "obs/recur_presets.h"
 
 #define T_(s) obs_module_text(s)
 #define RC_DEFAULT_PATCH "default.glsl"
@@ -23,10 +33,14 @@
 #define RC_ERROR_REFRESH_S 0.6 /* a changed error text refreshes the panel after the code rests this long */
 #define RC_MAX_SIZE 4096       /* custom resolution cap */
 #define RC_UI_WAIT_NS 30000000000ULL /* no UI task has ever run this long after one was queued: no handler */
+#define RC_DEFAULT_PRESET "factory/default"
+#define RC_VALUE_EPS 1e-5f /* edited: a value differs from its preset by more than this */
+#define RC_TIMERS 4        /* GPU timers in flight: a result is read back RC_TIMERS renders later */
 
 /* UI task health, shared by all Recur sources: a host without a UI task handler (libobs logs an error
  * and leaks each task) is detected once; settings writes are then skipped until a task does run. */
 static volatile long rc_ui_ran, rc_ui_missing;
+static volatile long rc_timer_logged; /* 1 once the timing method is logged, 2 once the CPU fallback is */
 
 /* Shared by a source and one queued settings task: set once the task has written its values. Each
  * holder drops its reference; the last frees it, so neither outliving the other matters. */
@@ -92,6 +106,42 @@ typedef struct recur_source {
 	gs_texrender_t *gen_tr, *in_tr, *fb[2];
 	int fb_read; /* fb[fb_read] holds the latest feedback result */
 	int tw, th;  /* size the texrenders were made for */
+
+	/* presets (state_mutex): the selected preset as loaded, for recur_state/edited/save */
+	char *preset_seen;       /* the `preset` value last acted on ("" = custom) */
+	char *ps_id, *ps_name;   /* selected id (NULL = custom); its name (NULL = file missing) */
+	char *ps_patch, *ps_code; /* its patch and code (embedded, else the patch file's text) */
+	rc_valueset ps_vals;     /* its complete values (defaults filled in) */
+	rc_uniform_list *ps_ul;  /* its code's uniforms */
+	char *patch_pending;     /* written with code_pending (code_tok) by a preset apply */
+	rc_valueset vals_pending; /* the values of that write */
+	char *preset_pending;    /* a `preset` value written by the source (preset_tok) */
+	struct rc_token *preset_tok;
+	uint64_t preset_pending_ns;
+	volatile long revert_req;
+	int creating; /* create's update: a saved preset is adopted, not applied */
+
+	/* morph (video thread): same-code preset changes glide from the live values */
+	double morph_s; /* setting `morph` */
+	rc_valueset morph_from, morph_to;
+	double morph_t0, morph_dur;
+	int morphing;
+	int fresh_start; /* the next good compile is a new patch: snapshot + clear the buffers */
+
+	/* crossfade (graphics): the last frame of the previous patch, fading out over fade_dur */
+	gs_texrender_t *snap_tr, *out_tr;
+	double fade_t0, fade_dur;
+	volatile long snapshots; /* snapshot textures alive (recur_state) */
+
+	/* render time (graphics), published as gpu_us: mean over the last second */
+	gs_timer_t *timer[RC_TIMERS];
+	gs_timer_range_t *trange[RC_TIMERS];
+	int timer_live[RC_TIMERS], timer_next, timer_mode; /* mode 0 untried, 1 GPU timers, 2 CPU clock */
+	int timer_zero, timer_nonzero;                     /* GPU readings of 0 / any reading above 0 */
+	double gpu_acc_ms;
+	int gpu_acc_n, gpu_published;
+	uint64_t gpu_win_ns;
+	volatile long gpu_us;
 } recur_source;
 
 /* ------------------------------------------------------------------------------------------- helpers */
@@ -235,13 +285,192 @@ static void rc_uniform_key(struct dstr *k, const rc_uniform *u)
 	dstr_cat(k, u->name);
 }
 
+/* ------------------------------------------------------------------------------------------- values */
+/* Value sets carry every control by its settings key: the core table's keys (macros included) and
+ * "u.<name>" for patch uniforms that no macro drives (a macro-bound uniform follows its macro). */
+
+static const rc_uniform *rc_ufind(const rc_uniform_list *ul, const char *key)
+{
+	if (!ul || strncmp(key, "u.", 2) != 0)
+		return NULL;
+	for (int i = 0; i < ul->count; i++)
+		if (!strcmp(ul->u[i].name, key + 2))
+			return &ul->u[i];
+	return NULL;
+}
+
+static int rc_core_index(const char *key)
+{
+	for (int i = 0; i < RC_C_COUNT; i++)
+		if (!strcmp(rc_control_def_get((rc_control_id)i)->key, key))
+			return i;
+	return -1;
+}
+
+static rc_lerp_kind rc_ukind(const rc_uniform *u)
+{
+	return u->type == RC_U_INT || u->type == RC_U_BOOL ? RC_LERP_STEP : RC_LERP_FLOAT;
+}
+
+static float rc_clampf(float v, float lo, float hi)
+{
+	return v < lo ? lo : v > hi ? hi : v;
+}
+
+/* a colour channel as the settings store it (8 bits) */
+static float rc_q8(float v)
+{
+	return (float)lroundf(rc_clampf(v, 0.0f, 1.0f) * 255.0f) / 255.0f;
+}
+
+static long long rc_color_int(const float *v)
+{
+	long long c = 0xFF000000LL;
+	for (int k = 0; k < 3; k++)
+		c |= (long long)lroundf(rc_clampf(v[k], 0.0f, 1.0f) * 255.0f) << (8 * k);
+	return c;
+}
+
+/* settings -> values (core controls + `ul`'s uniforms; unset uniforms take their annotation default) */
+static void rc_values_from_settings(obs_data_t *st, const rc_uniform_list *ul, rc_valueset *out)
+{
+	for (int i = 0; i < RC_C_COUNT; i++) {
+		const rc_control_def *d = rc_control_def_get((rc_control_id)i);
+		float v = (float)obs_data_get_double(st, d->key);
+		rc_valueset_set(out, d->key, 1, &v, RC_LERP_FLOAT);
+	}
+	struct dstr k = {0};
+	for (int i = 0; ul && i < ul->count; i++) {
+		const rc_uniform *u = &ul->u[i];
+		if (u->macro)
+			continue;
+		rc_uniform_key(&k, u);
+		int set = obs_data_has_user_value(st, k.array);
+		float v[3] = {0, 0, 0};
+		if (u->type == RC_U_COLOR) {
+			long long col = set ? obs_data_get_int(st, k.array) : rc_color_default(u);
+			for (int c = 0; c < 3; c++)
+				v[c] = (float)((col >> (8 * c)) & 0xFF) / 255.0f;
+			rc_valueset_set(out, k.array, 3, v, RC_LERP_FLOAT);
+			continue;
+		}
+		if (u->type == RC_U_BOOL)
+			v[0] = set ? (obs_data_get_bool(st, k.array) ? 1.0f : 0.0f) : (u->def[0] != 0.0f);
+		else
+			v[0] = set ? (float)obs_data_get_double(st, k.array) : u->def[0];
+		rc_valueset_set(out, k.array, 1, v, rc_ukind(u));
+	}
+	dstr_free(&k);
+}
+
+/* values -> settings user values (`ul` gives the uniforms' kinds) */
+static void rc_values_to_data(const rc_valueset *vs, const rc_uniform_list *ul, obs_data_t *d)
+{
+	for (size_t i = 0; i < vs->count; i++) {
+		const rc_value *v = &vs->items[i];
+		const rc_uniform *u = rc_ufind(ul, v->key);
+		if (u && u->type == RC_U_BOOL)
+			obs_data_set_bool(d, v->key, v->v[0] != 0.0f);
+		else if (u && u->type == RC_U_COLOR && v->n == 3)
+			obs_data_set_int(d, v->key, rc_color_int(v->v));
+		else if (u || rc_core_index(v->key) >= 0)
+			obs_data_set_double(d, v->key, v->v[0]);
+	}
+}
+
+/* A preset's complete values: every core control and every uniform of `ul` no macro drives, at its
+ * default unless `doc` sets it; clamped to its range, colours 8-bit, ints whole. Keys of `doc` that are
+ * no such control are ignored (logged). */
+static void rc_values_target(const rc_valueset *doc, const rc_uniform_list *ul, rc_valueset *out, const char *id)
+{
+	for (int i = 0; i < RC_C_COUNT; i++) {
+		const rc_control_def *d = rc_control_def_get((rc_control_id)i);
+		const rc_value *pv = rc_valueset_get(doc, d->key);
+		float v = rc_clampf(pv && pv->n == 1 ? pv->v[0] : d->def, d->min, d->max);
+		rc_valueset_set(out, d->key, 1, &v, RC_LERP_FLOAT);
+	}
+	struct dstr k = {0};
+	for (int i = 0; ul && i < ul->count; i++) {
+		const rc_uniform *u = &ul->u[i];
+		if (u->macro)
+			continue;
+		rc_uniform_key(&k, u);
+		const rc_value *pv = rc_valueset_get(doc, k.array);
+		float v[3];
+		if (u->type == RC_U_COLOR) {
+			for (int c = 0; c < 3; c++)
+				v[c] = rc_q8(pv && pv->n == 3 ? pv->v[c] : u->def[c]);
+			rc_valueset_set(out, k.array, 3, v, RC_LERP_FLOAT);
+			continue;
+		}
+		v[0] = pv && pv->n == 1 ? pv->v[0] : u->def[0];
+		if (u->type == RC_U_BOOL)
+			v[0] = v[0] != 0.0f ? 1.0f : 0.0f;
+		else if (u->max > u->min)
+			v[0] = rc_clampf(v[0], u->min, u->max);
+		if (u->type == RC_U_INT)
+			v[0] = (float)lroundf(v[0]);
+		rc_valueset_set(out, k.array, 1, v, rc_ukind(u));
+	}
+	dstr_free(&k);
+	for (size_t i = 0; doc && i < doc->count; i++)
+		if (!rc_valueset_get(out, doc->items[i].key))
+			blog(LOG_INFO, "[recur] preset %s: '%s' is not a control of its patch; ignored", id,
+			     doc->items[i].key);
+}
+
+/* the values the render uses now (graphics context held) */
+static void rc_values_live(recur_source *f, rc_valueset *out)
+{
+	for (int i = 0; i < RC_C_COUNT; i++)
+		rc_valueset_set(out, rc_control_def_get((rc_control_id)i)->key, 1, &f->base[i], RC_LERP_FLOAT);
+	struct dstr k = {0};
+	for (int i = 0; f->ulist && i < f->ulist->count; i++) {
+		const rc_uniform *u = &f->ulist->u[i];
+		if (u->macro)
+			continue;
+		rc_uniform_key(&k, u);
+		rc_valueset_set(out, k.array, u->type == RC_U_COLOR ? 3 : 1, f->uval[i], rc_ukind(u));
+	}
+	dstr_free(&k);
+}
+
+/* sets what the render uses from `vs` (keys it has; graphics context held) */
+static void rc_values_apply(recur_source *f, const rc_valueset *vs)
+{
+	for (int i = 0; i < RC_C_COUNT; i++) {
+		const rc_value *v = rc_valueset_get(vs, rc_control_def_get((rc_control_id)i)->key);
+		if (v)
+			f->base[i] = v->v[0];
+	}
+	struct dstr k = {0};
+	for (int i = 0; f->ulist && i < f->ulist->count; i++) {
+		rc_uniform_key(&k, &f->ulist->u[i]);
+		const rc_value *v = rc_valueset_get(vs, k.array);
+		if (v)
+			for (int c = 0; c < v->n && c < 3; c++)
+				f->uval[i][c] = v->v[c];
+	}
+	dstr_free(&k);
+}
+
+static void rc_valueset_copy(const rc_valueset *from, rc_valueset *to)
+{
+	rc_valueset_free(to);
+	for (size_t i = 0; from && i < from->count; i++)
+		rc_valueset_set(to, from->items[i].key, from->items[i].n, from->items[i].v, from->items[i].kind);
+}
+
 /* a settings write for the UI thread; NULL fields are left as they are */
 typedef struct {
 	obs_weak_source_t *weak;
-	char *code, *err, *input;
+	char *code, *err, *input, *patch, *preset;
+	obs_data_t *vals;      /* control values (a preset's), applied over the settings */
 	rc_uniform_list *defs; /* the patch uniforms' annotation defaults, for the panel */
 	rc_token *tok;         /* marked done once written, or NULL */
 } rc_settings_task;
+
+static void rc_settings_task_free(rc_settings_task *t);
 
 static void rc_settings_task_run(void *param)
 {
@@ -266,14 +495,20 @@ static void rc_settings_task_run(void *param)
 		dstr_free(&k);
 		if (t->err)
 			obs_data_set_string(st, "last_error", t->err);
+		if (t->vals)
+			obs_data_apply(st, t->vals);
+		if (t->patch)
+			obs_data_set_string(st, "patch", t->patch);
 		if (t->code)
 			obs_data_set_string(st, "code", t->code);
 		if (t->input)
 			obs_data_set_string(st, "input_source", t->input);
+		if (t->preset)
+			obs_data_set_string(st, "preset", t->preset);
 		obs_data_release(st);
 		/* the panel shows the written text; defaults need no rebuild: a compile that adds controls
 		 * rebuilds the panel after this task, which was queued first */
-		if (t->code || t->input)
+		if (t->code || t->input || t->preset)
 			obs_source_update_properties(s);
 		obs_source_release(s);
 	}
@@ -281,31 +516,45 @@ static void rc_settings_task_run(void *param)
 		os_atomic_set_long(&t->tok->done, 1);
 		rc_token_release(t->tok);
 	}
+	rc_settings_task_free(t);
+}
+
+static void rc_settings_task_free(rc_settings_task *t)
+{
 	obs_weak_source_release(t->weak);
 	bfree(t->code);
 	bfree(t->err);
 	bfree(t->input);
+	bfree(t->patch);
+	bfree(t->preset);
+	obs_data_release(t->vals);
 	bfree(t->defs);
 	bfree(t);
 }
 
 /* Queues a settings write for the UI thread. With `tok`, the task takes one reference (released here
  * when nothing is queued). */
+static void rc_queue_task(recur_source *f, rc_settings_task *t)
+{
+	if (os_atomic_load_long(&rc_ui_missing) && !os_atomic_load_long(&rc_ui_ran)) {
+		rc_token_release(t->tok);
+		rc_settings_task_free(t);
+		return;
+	}
+	t->weak = obs_source_get_weak_source(f->self);
+	obs_queue_task(OBS_TASK_UI, rc_settings_task_run, t, false);
+}
+
 static void rc_queue_settings(recur_source *f, const char *code, const char *err, const char *input,
 			      const rc_uniform_list *defs, rc_token *tok)
 {
-	if (os_atomic_load_long(&rc_ui_missing) && !os_atomic_load_long(&rc_ui_ran)) {
-		rc_token_release(tok);
-		return;
-	}
 	rc_settings_task *t = bzalloc(sizeof(*t));
 	t->tok = tok;
-	t->weak = obs_source_get_weak_source(f->self);
 	t->code = code ? bstrdup(code) : NULL;
 	t->err = err ? bstrdup(err) : NULL;
 	t->input = input ? bstrdup(input) : NULL;
 	t->defs = defs ? bmemdup(defs, sizeof(*defs)) : NULL;
-	obs_queue_task(OBS_TASK_UI, rc_settings_task_run, t, false);
+	rc_queue_task(f, t);
 }
 
 /* drops a pending value once its task has written it (lock held by the caller) */
@@ -317,6 +566,26 @@ static void rc_settle_pending(char **pending, rc_token **tok)
 		rc_token_release(*tok);
 		*tok = NULL;
 	}
+}
+
+/* drops what a preset apply (or a patch load) has queued for the settings (state_mutex held) */
+static void rc_drop_code_pending(recur_source *f)
+{
+	bfree(f->code_pending);
+	f->code_pending = NULL;
+	bfree(f->patch_pending);
+	f->patch_pending = NULL;
+	rc_valueset_free(&f->vals_pending);
+	rc_token_release(f->code_tok);
+	f->code_tok = NULL;
+}
+
+/* settles the pending writes whose tasks have run (state_mutex held) */
+static void rc_settle_all(recur_source *f)
+{
+	if (f->code_tok && os_atomic_load_long(&f->code_tok->done))
+		rc_drop_code_pending(f);
+	rc_settle_pending(&f->preset_pending, &f->preset_tok);
 }
 
 static void rc_set_error(recur_source *f, const char *err)
@@ -352,13 +621,20 @@ static void rc_fallback(recur_source *f, const char *code)
 	}
 }
 
+static void rc_fresh_start(recur_source *f);
+static void rc_timers_destroy(recur_source *f);
+
 /* Compiles `code`; on success swaps in the new effect + uniforms, on failure keeps the old ones. */
 static void rc_compile(recur_source *f, const char *code)
 {
 	rc_uniform_list *ul = NULL;
 	char *err = NULL;
 	gs_effect_t *e = rc_build(f, code, &ul, &err);
+	int fresh = f->fresh_start;
+	f->fresh_start = 0;
 	if (e) {
+		if (fresh)
+			rc_fresh_start(f); /* while the previous patch is still installed */
 		rc_install(f, e, ul);
 		rc_set_error(f, "");
 		rc_queue_settings(f, NULL, NULL, NULL, ul, NULL);
@@ -485,24 +761,237 @@ static void rc_read_values(recur_source *f, obs_data_t *st)
 	obs_leave_graphics();
 }
 
+/* ------------------------------------------------------------------------------------------- presets */
+
+/* replaces the selected-preset state (state_mutex held); NULL name = its file is missing */
+static void rc_preset_state_set(recur_source *f, const char *id, const char *name, const char *patch,
+				const char *code, const rc_valueset *vals, const rc_uniform_list *ul)
+{
+	bfree(f->ps_id);
+	bfree(f->ps_name);
+	bfree(f->ps_patch);
+	bfree(f->ps_code);
+	bfree(f->ps_ul);
+	f->ps_id = id ? bstrdup(id) : NULL;
+	f->ps_name = name ? bstrdup(name) : NULL;
+	f->ps_patch = patch ? bstrdup(patch) : NULL;
+	f->ps_code = code ? bstrdup(code) : NULL;
+	f->ps_ul = ul ? bmemdup(ul, sizeof(*ul)) : NULL;
+	rc_valueset_copy(vals, &f->ps_vals);
+}
+
+/* The source sets its own `preset` setting (a new source's default, a plan-1 scene's "" = custom, a
+ * save, a delete): pending until the UI task has written it, and not acted on as a change. */
+static void rc_note_preset(recur_source *f, const char *id)
+{
+	rc_settings_task *t = bzalloc(sizeof(*t));
+	t->preset = bstrdup(id);
+	t->tok = rc_token_new();
+	pthread_mutex_lock(&f->state_mutex);
+	bfree(f->preset_seen);
+	f->preset_seen = bstrdup(id);
+	bfree(f->preset_pending);
+	rc_token_release(f->preset_tok);
+	f->preset_pending = bstrdup(id);
+	f->preset_tok = t->tok;
+	f->preset_pending_ns = os_gettime_ns();
+	pthread_mutex_unlock(&f->state_mutex);
+	rc_queue_task(f, t);
+}
+
+static void rc_morph_stop(recur_source *f)
+{
+	f->morphing = 0;
+	rc_valueset_free(&f->morph_from);
+	rc_valueset_free(&f->morph_to);
+}
+
+/* glides from the live values (mid-morph: the blend shown now) to `target` over `morph` seconds */
+static void rc_morph_start(recur_source *f, const rc_valueset *target)
+{
+	rc_valueset_free(&f->morph_from);
+	obs_enter_graphics();
+	rc_values_live(f, &f->morph_from);
+	obs_leave_graphics();
+	rc_valueset_copy(target, &f->morph_to);
+	f->morph_t0 = f->time;
+	f->morph_dur = f->morph_s;
+	f->morphing = 1;
+}
+
+/* A knob turned mid-morph (settings + pending differ from the morph target) takes its value at once. */
+static void rc_morph_follow(recur_source *f, obs_data_t *st, const rc_valueset *pending)
+{
+	rc_valueset cur = {0};
+	rc_values_from_settings(st, f->ulist, &cur);
+	for (size_t i = 0; i < pending->count; i++)
+		rc_valueset_set(&cur, pending->items[i].key, pending->items[i].n, pending->items[i].v,
+				pending->items[i].kind);
+	for (size_t i = 0; i < f->morph_to.count; i++) {
+		rc_value *to = &f->morph_to.items[i];
+		const rc_value *c = rc_valueset_get(&cur, to->key);
+		if (!c || c->n != to->n)
+			continue;
+		int moved = 0;
+		for (int k = 0; k < c->n; k++)
+			moved |= fabsf(c->v[k] - to->v[k]) > RC_VALUE_EPS;
+		if (moved) {
+			memcpy(to->v, c->v, sizeof(to->v));
+			rc_valueset_set(&f->morph_from, to->key, c->n, c->v, c->kind);
+		}
+	}
+	rc_valueset_free(&cur);
+}
+
+/* Loads preset `id` as the selected one. Unless `adopt` (a saved scene keeps its own patch, code and
+ * values), writes its patch, code and values to the settings and plays them: other code compiles now as
+ * a new patch (snapshot crossfade, cleared buffers); the same code morphs the values over `morph` s, or
+ * at once when `instant`. A missing or invalid file keeps everything and reads "(missing)".
+ * 0 ok, -1 missing. Video thread (or create). */
+static int rc_preset_apply(recur_source *f, const char *id, int adopt, int instant)
+{
+	rc_valueset doc = {0};
+	char *patch = NULL, *code = NULL, *name = NULL;
+	int ok = recur_preset_load(id, &doc, &patch, &code, &name) == 0;
+	if (ok && !code) {
+		if (rc_patch_name_ok(patch)) {
+			struct dstr rel = {0};
+			dstr_printf(&rel, "patches/%s", patch);
+			char *text = rc_module_read(rel.array);
+			dstr_free(&rel);
+			code = text ? bstrdup(text) : NULL;
+			free(text);
+		}
+		if (!code) {
+			blog(LOG_WARNING, "[recur] preset %s: its patch '%s' is missing", id, patch);
+			ok = 0;
+		}
+	}
+	if (!ok) {
+		pthread_mutex_lock(&f->state_mutex);
+		rc_preset_state_set(f, id, NULL, NULL, NULL, NULL, NULL);
+		pthread_mutex_unlock(&f->state_mutex);
+		rc_valueset_free(&doc);
+		bfree(patch);
+		bfree(code);
+		bfree(name);
+		return -1;
+	}
+	rc_uniform_list *ul = bzalloc(sizeof(*ul));
+	if (rc_annot_parse(code, ul) != 0)
+		ul->count = 0;
+	rc_valueset target = {0};
+	rc_values_target(&doc, ul, &target, id);
+	rc_valueset_free(&doc);
+	rc_settings_task *t = NULL;
+	if (!adopt) {
+		t = bzalloc(sizeof(*t));
+		t->patch = bstrdup(patch);
+		t->code = bstrdup(code);
+		t->vals = obs_data_create();
+		rc_values_to_data(&target, ul, t->vals);
+		t->tok = rc_token_new();
+	}
+	pthread_mutex_lock(&f->state_mutex);
+	rc_preset_state_set(f, id, name, patch, code, &target, ul);
+	if (t) {
+		rc_drop_code_pending(f);
+		f->code_pending = bstrdup(code);
+		f->patch_pending = bstrdup(patch);
+		rc_valueset_copy(&target, &f->vals_pending);
+		f->code_tok = t->tok;
+		f->code_pending_ns = os_gettime_ns();
+	}
+	pthread_mutex_unlock(&f->state_mutex);
+	if (t) {
+		rc_queue_task(f, t);
+		int same = f->code_want && !strcmp(f->code_want, code);
+		bfree(f->patch_name);
+		f->patch_name = bstrdup(patch);
+		if (!same) {
+			bfree(f->code_want);
+			f->code_want = bstrdup(code);
+			f->code_time = f->time;
+			rc_morph_stop(f);
+			f->fresh_start = f->effect != NULL;
+			rc_compile_wanted(f);
+			f->fresh_start = 0;
+		}
+		if (!same || instant || f->morph_s <= 0.0 || !f->effect) {
+			rc_morph_stop(f);
+			obs_enter_graphics();
+			rc_values_apply(f, &target);
+			obs_leave_graphics();
+		} else {
+			rc_morph_start(f, &target);
+		}
+		blog(LOG_INFO, "[recur] preset %s", id);
+	}
+	rc_valueset_free(&target);
+	bfree(ul);
+	bfree(patch);
+	bfree(code);
+	bfree(name);
+	return 0;
+}
+
 /* Runs on the video thread (OBS defers video sources' updates to the tick) and once from create. It
  * only reads settings; every write goes through rc_queue_settings. */
 static void rc_update(void *data, obs_data_t *st)
 {
 	recur_source *f = data;
+	f->morph_s = obs_data_get_double(st, "morph");
+
+	/* presets: a changed `preset` is applied; revert re-applies the selected one at once */
+	pthread_mutex_lock(&f->state_mutex);
+	rc_settle_all(f);
+	const char *sp = f->preset_pending					   ? f->preset_pending
+			 : obs_data_has_user_value(st, "preset") ? obs_data_get_string(st, "preset")
+								   : NULL;
+	char *want = sp && (!f->preset_seen || strcmp(sp, f->preset_seen) != 0) ? bstrdup(sp) : NULL;
+	if (want) {
+		bfree(f->preset_seen);
+		f->preset_seen = bstrdup(want);
+	}
+	char *revert = os_atomic_set_long(&f->revert_req, 0) && f->ps_id && f->ps_name ? bstrdup(f->ps_id) : NULL;
+	pthread_mutex_unlock(&f->state_mutex);
+	int has_code = obs_data_has_user_value(st, "code") && *obs_data_get_string(st, "code");
+	int applied = 0;
+	if (f->creating && !sp) {
+		/* no preset: a new source (nothing set) starts on the default preset; a plan-1 scene, or a
+		 * source made with its own patch, code or values, keeps them as "(custom)" */
+		int fresh = !has_code && !obs_data_has_user_value(st, "patch");
+		for (int i = 0; fresh && i < RC_C_COUNT; i++)
+			fresh = !obs_data_has_user_value(st, rc_control_def_get((rc_control_id)i)->key);
+		rc_note_preset(f, fresh ? RC_DEFAULT_PRESET : "");
+		applied = fresh && rc_preset_apply(f, RC_DEFAULT_PRESET, 0, 1) == 0;
+	} else if (want && *want) {
+		/* a saved scene adopts its preset and keeps its own code and values */
+		int adopt = f->creating && has_code;
+		applied = rc_preset_apply(f, want, adopt, f->creating) == 0 && !adopt;
+	} else if (want) {
+		pthread_mutex_lock(&f->state_mutex);
+		rc_preset_state_set(f, NULL, NULL, NULL, NULL, NULL, NULL);
+		pthread_mutex_unlock(&f->state_mutex);
+	} else if (revert) {
+		applied = rc_preset_apply(f, revert, 0, 1) == 0;
+	}
+	bfree(want);
+	bfree(revert);
 
 	/* a newly chosen shipped patch replaces the code; empty code loads the chosen patch */
-	const char *patch = obs_data_get_string(st, "patch");
-	if (!rc_patch_name_ok(patch))
-		patch = RC_DEFAULT_PATCH;
-	int patch_changed = f->patch_name && strcmp(f->patch_name, patch) != 0;
 	pthread_mutex_lock(&f->state_mutex);
-	rc_settle_pending(&f->code_pending, &f->code_tok);
+	char *patch = bstrdup(f->patch_pending ? f->patch_pending : obs_data_get_string(st, "patch"));
 	char *code = f->code_pending ? bstrdup(f->code_pending) : NULL; /* not in settings yet */
 	pthread_mutex_unlock(&f->state_mutex);
+	if (!rc_patch_name_ok(patch)) {
+		bfree(patch);
+		patch = bstrdup(RC_DEFAULT_PATCH);
+	}
+	int patch_changed = f->patch_name && strcmp(f->patch_name, patch) != 0;
 	int load = patch_changed || (!code && !*obs_data_get_string(st, "code"));
 	bfree(f->patch_name);
-	f->patch_name = bstrdup(patch);
+	f->patch_name = patch;
 	if (load) {
 		struct dstr rel = {0};
 		dstr_printf(&rel, "patches/%s", patch);
@@ -512,13 +1001,13 @@ static void rc_update(void *data, obs_data_t *st)
 			code = bstrdup(text);
 			rc_token *tok = rc_token_new();
 			pthread_mutex_lock(&f->state_mutex);
-			bfree(f->code_pending);
-			rc_token_release(f->code_tok);
+			rc_drop_code_pending(f);
 			f->code_pending = bstrdup(text);
 			f->code_tok = tok;
 			f->code_pending_ns = os_gettime_ns();
 			pthread_mutex_unlock(&f->state_mutex);
 			rc_queue_settings(f, text, NULL, NULL, NULL, tok);
+			f->fresh_start = patch_changed && f->effect; /* a new patch starts from empty buffers */
 		} else {
 			blog(LOG_WARNING, "[recur] could not read %s", rel.array);
 		}
@@ -537,8 +1026,22 @@ static void rc_update(void *data, obs_data_t *st)
 	/* the first load and a patch load compile now; an edit compiles once it rests (rc_tick) */
 	if (load || !f->code_seen)
 		rc_compile_wanted(f);
+	f->fresh_start = 0;
 
 	rc_read_values(f, st);
+	/* values a preset has queued for the settings rule until written */
+	pthread_mutex_lock(&f->state_mutex);
+	rc_valueset pend = {0};
+	rc_valueset_copy(&f->vals_pending, &pend);
+	pthread_mutex_unlock(&f->state_mutex);
+	if (pend.count) {
+		obs_enter_graphics();
+		rc_values_apply(f, &pend);
+		obs_leave_graphics();
+	}
+	if (f->morphing && !applied)
+		rc_morph_follow(f, st, &pend);
+	rc_valueset_free(&pend);
 
 	pthread_mutex_lock(&f->input_mutex);
 	rc_settle_pending(&f->input_pending, &f->input_tok);
@@ -555,6 +1058,8 @@ static void rc_update(void *data, obs_data_t *st)
 
 static void rc_defaults(obs_data_t *st)
 {
+	obs_data_set_default_string(st, "preset", RC_DEFAULT_PRESET);
+	obs_data_set_default_double(st, "morph", 2.0);
 	obs_data_set_default_string(st, "patch", RC_DEFAULT_PATCH);
 	obs_data_set_default_string(st, "code", "");
 	obs_data_set_default_int(st, "res", 720);
@@ -582,26 +1087,20 @@ static bool rc_res_changed(obs_properties_t *props, obs_property_t *p, obs_data_
 	return true;
 }
 
-static void rc_add_patches(obs_property_t *list)
+static void rc_add_presets(obs_property_t *list)
 {
-	char *dir = obs_module_file("patches");
-	if (!dir)
-		return;
-	struct dstr pat = {0};
-	dstr_printf(&pat, "%s/*.glsl", dir);
-	os_glob_t *g = NULL;
-	if (os_glob(pat.array, 0, &g) == 0) {
-		for (size_t i = 0; i < g->gl_pathc; i++) {
-			if (g->gl_pathv[i].directory)
-				continue;
-			const char *slash = strrchr(g->gl_pathv[i].path, '/');
-			const char *name = slash ? slash + 1 : g->gl_pathv[i].path;
-			obs_property_list_add_string(list, name, name);
-		}
-		os_globfree(g);
+	obs_property_list_add_string(list, T_("Preset.Custom"), "");
+	recur_preset_list l;
+	recur_presets_list(&l);
+	struct dstr label = {0};
+	for (size_t i = 0; i < l.count; i++) {
+		dstr_copy(&label, l.items[i].name);
+		if (l.items[i].user)
+			dstr_cat(&label, T_("Preset.UserSuffix"));
+		obs_property_list_add_string(list, label.array, l.items[i].id);
 	}
-	dstr_free(&pat);
-	bfree(dir);
+	dstr_free(&label);
+	recur_presets_list_free(&l);
 }
 
 static bool rc_alpha_changed(obs_properties_t *props, obs_property_t *p, obs_data_t *st)
@@ -629,50 +1128,24 @@ static bool rc_add_input(void *list, obs_source_t *s)
 	return true;
 }
 
-/* one group per patch @group, in declaration order */
-static void rc_add_patch_controls(obs_properties_t *props, const rc_uniform_list *ul)
-{
-	struct dstr k = {0}, label = {0};
-	for (int i = 0; i < ul->count; i++) {
-		const rc_uniform *u = &ul->u[i];
-		dstr_printf(&k, "pgrp_%s", u->group);
-		obs_property_t *gp = obs_properties_get(props, k.array);
-		obs_properties_t *grp = gp ? obs_property_group_content(gp) : NULL;
-		if (!grp) {
-			grp = obs_properties_create();
-			obs_properties_add_group(props, k.array, u->group, OBS_GROUP_NORMAL, grp);
-		}
-		rc_uniform_key(&k, u);
-		dstr_copy(&label, u->label[0] ? u->label : u->name);
-		if (u->macro)
-			dstr_catf(&label, " (Macro %d)", u->macro);
-		obs_property_t *p;
-		switch (u->type) {
-		case RC_U_BOOL: p = obs_properties_add_bool(grp, k.array, label.array); break;
-		case RC_U_COLOR: p = obs_properties_add_color(grp, k.array, label.array); break;
-		case RC_U_INT:
-			p = obs_properties_add_int_slider(grp, k.array, label.array, (int)lroundf(u->min),
-							  (int)lroundf(u->max), u->step >= 1 ? (int)lroundf(u->step) : 1);
-			break;
-		default:
-			p = obs_properties_add_float_slider(grp, k.array, label.array, u->min, u->max, u->step);
-			break;
-		}
-		if (u->macro)
-			obs_property_set_enabled(p, false); /* driven by its macro */
-	}
-	dstr_free(&k);
-	dstr_free(&label);
-}
-
+/* The properties list sets up the source; the knobs (core, macros, patch controls) live in the dock. */
 static obs_properties_t *rc_properties(void *data)
 {
 	recur_source *f = data;
 	obs_properties_t *props = obs_properties_create();
 	obs_property_t *p;
 
-	p = obs_properties_add_list(props, "patch", T_("Patch"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-	rc_add_patches(p);
+	p = obs_properties_add_text(props, "dock_info", T_("DockInfo"), OBS_TEXT_INFO);
+
+	p = obs_properties_add_list(props, "preset", T_("Preset"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+	rc_add_presets(p);
+	obs_properties_add_float_slider(props, "morph", T_("Morph"), 0.0, 10.0, 0.1);
+
+	p = obs_properties_add_list(props, "input_source", T_("InputSource"), OBS_COMBO_TYPE_LIST,
+				    OBS_COMBO_FORMAT_STRING);
+	obs_property_list_add_string(p, T_("InputSource.None"), "");
+	obs_enum_sources(rc_add_input, p);
+	obs_enum_scenes(rc_add_input, p); /* a scene holding this Recur is refused when bound (rc_bind_input) */
 
 	p = obs_properties_add_list(props, "res", T_("Resolution"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
 	obs_property_list_add_int(p, T_("Resolution.540"), 540);
@@ -683,43 +1156,6 @@ static obs_properties_t *rc_properties(void *data)
 	obs_property_set_modified_callback(p, rc_res_changed);
 	obs_properties_add_int(props, "res_w", T_("Resolution.Width"), 16, RC_MAX_SIZE, 1);
 	obs_properties_add_int(props, "res_h", T_("Resolution.Height"), 16, RC_MAX_SIZE, 1);
-
-	p = obs_properties_add_list(props, "input_source", T_("InputSource"), OBS_COMBO_TYPE_LIST,
-				    OBS_COMBO_FORMAT_STRING);
-	obs_property_list_add_string(p, T_("InputSource.None"), "");
-	obs_enum_sources(rc_add_input, p);
-	obs_enum_scenes(rc_add_input, p); /* a scene holding this Recur is refused when bound (rc_bind_input) */
-
-	/* core controls, one group per table group, in table order */
-	obs_properties_t *grp = NULL;
-	const char *grp_name = NULL;
-	struct dstr k = {0};
-	for (int i = 0; i < RC_C_COUNT; i++) {
-		const rc_control_def *d = rc_control_def_get((rc_control_id)i);
-		if (!grp_name || strcmp(grp_name, d->group) != 0) {
-			grp = obs_properties_create();
-			grp_name = d->group;
-			dstr_printf(&k, "grp_%s", d->group);
-			struct dstr lk = {0};
-			dstr_printf(&lk, "Group.%s", d->group);
-			obs_properties_add_group(props, k.array, T_(lk.array), OBS_GROUP_NORMAL, grp);
-			dstr_free(&lk);
-		}
-		dstr_printf(&k, "Control.%s", d->key);
-		obs_properties_add_float_slider(grp, d->key, T_(k.array), d->min, d->max, (d->max - d->min) / 200.0);
-	}
-	dstr_free(&k);
-
-	/* the running effect's uniforms (swapped inside the graphics context) */
-	if (f) {
-		rc_uniform_list *ul = bzalloc(sizeof(*ul));
-		obs_enter_graphics();
-		if (f->ulist)
-			*ul = *f->ulist;
-		obs_leave_graphics();
-		rc_add_patch_controls(props, ul);
-		bfree(ul);
-	}
 
 	obs_properties_t *tg = obs_properties_create();
 	p = obs_properties_add_bool(tg, "alpha", T_("Alpha"));
@@ -782,6 +1218,314 @@ static void rc_on_rename(void *data, calldata_t *cd)
 		rc_queue_settings(f, NULL, NULL, nn, NULL, tok);
 }
 
+/* ------------------------------------------------------------------------------------------- procs */
+/* The dock's API (any thread; the dock calls from the UI thread, where reading settings is safe). */
+
+static void rc_json_str(struct dstr *j, const char *s)
+{
+	dstr_cat(j, "\"");
+	char tmp[8];
+	for (const unsigned char *p = (const unsigned char *)(s ? s : ""); *p; p++) {
+		if (*p == '"' || *p == '\\') {
+			tmp[0] = '\\';
+			tmp[1] = (char)*p;
+			tmp[2] = 0;
+		} else if (*p < 0x20) {
+			snprintf(tmp, sizeof(tmp), "\\u%04x", *p);
+		} else {
+			tmp[0] = (char)*p;
+			tmp[1] = 0;
+		}
+		dstr_cat(j, tmp);
+	}
+	dstr_cat(j, "\"");
+}
+
+/* a number, '.' whatever the locale */
+static void rc_json_num(struct dstr *j, double v)
+{
+	char t[48];
+	snprintf(t, sizeof(t), "%.9g", isfinite(v) ? v : 0.0);
+	for (char *c = t; *c; c++)
+		if (*c == ',')
+			*c = '.';
+	dstr_cat(j, t);
+}
+
+static void rc_json_key(struct dstr *j, const char *k)
+{
+	rc_json_str(j, k);
+	dstr_cat(j, ":");
+}
+
+static const char *rc_utype_name(rc_utype t)
+{
+	switch (t) {
+	case RC_U_INT: return "int";
+	case RC_U_BOOL: return "bool";
+	case RC_U_COLOR: return "color";
+	default: return "float";
+	}
+}
+
+/* what the source plays now, from the settings plus what it has queued for them (bmem strings) */
+typedef struct {
+	char *patch, *code;
+	rc_valueset vals;     /* current values (settings + pending) over `ul` */
+	rc_uniform_list *ul;  /* the running effect's uniforms */
+	rc_valueset live;     /* the values rendered now (mid-morph: the blend) */
+} rc_now;
+
+static void rc_now_get(recur_source *f, rc_now *n)
+{
+	memset(n, 0, sizeof(*n));
+	n->ul = bzalloc(sizeof(*n->ul));
+	obs_enter_graphics();
+	if (f->ulist)
+		*n->ul = *f->ulist;
+	rc_values_live(f, &n->live);
+	obs_leave_graphics();
+	obs_data_t *st = obs_source_get_settings(f->self);
+	rc_values_from_settings(st, n->ul, &n->vals);
+	pthread_mutex_lock(&f->state_mutex);
+	n->patch = bstrdup(f->patch_pending ? f->patch_pending : obs_data_get_string(st, "patch"));
+	n->code = bstrdup(f->code_pending ? f->code_pending : obs_data_get_string(st, "code"));
+	for (size_t i = 0; i < f->vals_pending.count; i++) {
+		const rc_value *v = &f->vals_pending.items[i];
+		rc_valueset_set(&n->vals, v->key, v->n, v->v, v->kind);
+	}
+	pthread_mutex_unlock(&f->state_mutex);
+	obs_data_release(st);
+}
+
+static void rc_now_free(rc_now *n)
+{
+	bfree(n->patch);
+	bfree(n->code);
+	bfree(n->ul);
+	rc_valueset_free(&n->vals);
+	rc_valueset_free(&n->live);
+}
+
+/* recur_state(out string json): see the plan's proc table; plus `values` (live) and `snapshots` */
+static void rc_proc_state(void *data, calldata_t *cd)
+{
+	recur_source *f = data;
+	rc_now now;
+	rc_now_get(f, &now);
+	pthread_mutex_lock(&f->state_mutex);
+	char *id = f->ps_id ? bstrdup(f->ps_id) : NULL;
+	char *name = f->ps_name ? bstrdup(f->ps_name) : NULL;
+	int edited = id && name &&
+		     (rc_valueset_differs(&f->ps_vals, &now.vals, RC_VALUE_EPS) || !f->ps_code || strcmp(f->ps_code, now.code) != 0);
+	pthread_mutex_unlock(&f->state_mutex);
+	unsigned usage = rc_core_usage(now.code);
+
+	struct dstr j = {0};
+	dstr_cat(&j, "{");
+	rc_json_key(&j, "preset");
+	rc_json_str(&j, id ? id : "");
+	dstr_cat(&j, ",");
+	rc_json_key(&j, "preset_name");
+	rc_json_str(&j, !id ? "(custom)" : name ? name : "(missing)");
+	dstr_cat(&j, ",");
+	rc_json_key(&j, "edited");
+	dstr_cat(&j, edited ? "true," : "false,");
+	rc_json_key(&j, "patch");
+	rc_json_str(&j, now.patch);
+	dstr_cat(&j, ",");
+	rc_json_key(&j, "gpu_ms");
+	rc_json_num(&j, (double)os_atomic_load_long(&f->gpu_us) / 1000.0);
+	dstr_cat(&j, ",");
+	rc_json_key(&j, "snapshots");
+	rc_json_num(&j, (double)os_atomic_load_long(&f->snapshots));
+
+	dstr_cat(&j, ",\"core\":[");
+	for (int i = 0; i < RC_C_MACRO1; i++) {
+		const rc_control_def *d = rc_control_def_get((rc_control_id)i);
+		dstr_cat(&j, i ? ",{" : "{");
+		rc_json_key(&j, "key");
+		rc_json_str(&j, d->key);
+		dstr_cat(&j, ",");
+		rc_json_key(&j, "label");
+		rc_json_str(&j, d->label);
+		dstr_cat(&j, ",\"min\":");
+		rc_json_num(&j, d->min);
+		dstr_cat(&j, ",\"max\":");
+		rc_json_num(&j, d->max);
+		dstr_cat(&j, ",\"def\":");
+		rc_json_num(&j, d->def);
+		dstr_cat(&j, (usage >> i) & 1u ? ",\"used\":true}" : ",\"used\":false}");
+	}
+	dstr_cat(&j, "],\"macros\":[");
+	struct dstr label = {0};
+	for (int m = 1; m <= 8; m++) {
+		dstr_free(&label);
+		for (int i = 0; i < now.ul->count; i++) {
+			const rc_uniform *u = &now.ul->u[i];
+			if (u->macro != m)
+				continue;
+			if (label.len)
+				dstr_cat(&label, " / ");
+			dstr_cat(&label, u->label[0] ? u->label : u->name);
+		}
+		int used = label.len || ((usage >> (RC_C_MACRO1 + m - 1)) & 1u);
+		if (!label.len)
+			dstr_printf(&label, "Macro %d", m);
+		dstr_catf(&j, "%s{\"n\":%d,", m > 1 ? "," : "", m);
+		rc_json_key(&j, "label");
+		rc_json_str(&j, label.array);
+		dstr_cat(&j, used ? ",\"used\":true}" : ",\"used\":false}");
+	}
+	dstr_free(&label);
+	dstr_cat(&j, "],\"uniforms\":[");
+	struct dstr k = {0};
+	int first = 1;
+	for (int i = 0; i < now.ul->count; i++) {
+		const rc_uniform *u = &now.ul->u[i];
+		if (u->macro)
+			continue;
+		rc_uniform_key(&k, u);
+		dstr_cat(&j, first ? "{" : ",{");
+		first = 0;
+		rc_json_key(&j, "key");
+		rc_json_str(&j, k.array);
+		dstr_cat(&j, ",");
+		rc_json_key(&j, "label");
+		rc_json_str(&j, u->label[0] ? u->label : u->name);
+		dstr_cat(&j, ",");
+		rc_json_key(&j, "group");
+		rc_json_str(&j, u->group);
+		dstr_cat(&j, ",");
+		rc_json_key(&j, "type");
+		rc_json_str(&j, rc_utype_name(u->type));
+		float mn = u->type == RC_U_BOOL || u->type == RC_U_COLOR ? 0.0f : u->min;
+		float mx = u->type == RC_U_BOOL || u->type == RC_U_COLOR ? 1.0f : u->max;
+		dstr_cat(&j, ",\"min\":");
+		rc_json_num(&j, mn);
+		dstr_cat(&j, ",\"max\":");
+		rc_json_num(&j, mx);
+		dstr_cat(&j, ",\"step\":");
+		rc_json_num(&j, u->step);
+		dstr_cat(&j, ",\"def\":");
+		if (u->type == RC_U_COLOR) {
+			dstr_cat(&j, "[");
+			for (int c = 0; c < 3; c++) {
+				if (c)
+					dstr_cat(&j, ",");
+				rc_json_num(&j, u->def[c]);
+			}
+			dstr_cat(&j, "]}");
+		} else {
+			rc_json_num(&j, u->def[0]);
+			dstr_cat(&j, "}");
+		}
+	}
+	dstr_free(&k);
+	dstr_cat(&j, "],\"values\":{");
+	for (size_t i = 0; i < now.live.count; i++) {
+		const rc_value *v = &now.live.items[i];
+		if (i)
+			dstr_cat(&j, ",");
+		rc_json_key(&j, v->key);
+		if (v->n == 3) {
+			dstr_cat(&j, "[");
+			for (int c = 0; c < 3; c++) {
+				if (c)
+					dstr_cat(&j, ",");
+				rc_json_num(&j, v->v[c]);
+			}
+			dstr_cat(&j, "]");
+		} else {
+			rc_json_num(&j, v->v[0]);
+		}
+	}
+	dstr_cat(&j, "},\"presets\":[");
+	recur_preset_list l;
+	recur_presets_list(&l);
+	for (size_t i = 0; i < l.count; i++) {
+		dstr_cat(&j, i ? ",{" : "{");
+		rc_json_key(&j, "id");
+		rc_json_str(&j, l.items[i].id);
+		dstr_cat(&j, ",");
+		rc_json_key(&j, "name");
+		rc_json_str(&j, l.items[i].name);
+		dstr_cat(&j, l.items[i].user ? ",\"user\":true}" : ",\"user\":false}");
+	}
+	recur_presets_list_free(&l);
+	dstr_cat(&j, "]}");
+	calldata_set_string(cd, "json", j.array);
+	dstr_free(&j);
+	bfree(id);
+	bfree(name);
+	rc_now_free(&now);
+}
+
+/* recur_save(in string name, in bool overwrite, out string id, out string error): a user preset from
+ * what plays now; the code is embedded only when it differs from the patch file. It becomes the
+ * selected preset. A factory preset is never written (user presets live in the config folder). */
+static void rc_proc_save(void *data, calldata_t *cd)
+{
+	recur_source *f = data;
+	const char *name = calldata_string(cd, "name");
+	bool overwrite = calldata_bool(cd, "overwrite");
+	rc_now now;
+	rc_now_get(f, &now);
+	if (!rc_patch_name_ok(now.patch)) {
+		bfree(now.patch);
+		now.patch = bstrdup(RC_DEFAULT_PATCH);
+	}
+	struct dstr rel = {0};
+	dstr_printf(&rel, "patches/%s", now.patch);
+	char *file_code = rc_module_read(rel.array);
+	dstr_free(&rel);
+	const char *embed = !file_code || strcmp(file_code, now.code) != 0 ? now.code : NULL;
+	char id[128], err[512];
+	int r = recur_preset_save(name, now.patch, &now.vals, embed, overwrite, id, sizeof(id), err, sizeof(err));
+	free(file_code);
+	if (r == 0) {
+		char *clean = bstrdup(name);
+		char *p = clean;
+		while (*p == ' ' || *p == '\t')
+			p++;
+		pthread_mutex_lock(&f->state_mutex);
+		rc_preset_state_set(f, id, p, now.patch, now.code, &now.vals, now.ul);
+		pthread_mutex_unlock(&f->state_mutex);
+		bfree(clean);
+		rc_note_preset(f, id);
+	}
+	calldata_set_string(cd, "id", r == 0 ? id : "");
+	calldata_set_string(cd, "error", r == 0 ? "" : err);
+	rc_now_free(&now);
+}
+
+/* recur_delete(in string id, out bool ok): user presets only; the selected one becomes "(custom)" */
+static void rc_proc_delete(void *data, calldata_t *cd)
+{
+	recur_source *f = data;
+	const char *id = calldata_string(cd, "id");
+	int ok = recur_preset_delete(id);
+	if (ok) {
+		pthread_mutex_lock(&f->state_mutex);
+		int selected = f->ps_id && !strcmp(f->ps_id, id);
+		if (selected)
+			rc_preset_state_set(f, NULL, NULL, NULL, NULL, NULL, NULL);
+		pthread_mutex_unlock(&f->state_mutex);
+		if (selected)
+			rc_note_preset(f, "");
+	}
+	calldata_set_bool(cd, "ok", ok);
+}
+
+/* recur_revert(): the selected preset's patch, code and values again, at once (applied in update) */
+static void rc_proc_revert(void *data, calldata_t *cd)
+{
+	(void)cd;
+	recur_source *f = data;
+	os_atomic_set_long(&f->revert_req, 1);
+	obs_source_update(f->self, NULL);
+}
+
 static void *rc_create(obs_data_t *settings, obs_source_t *source)
 {
 	recur_source *f = bzalloc(sizeof(*f));
@@ -798,9 +1542,25 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 		blog(LOG_WARNING, "[recur] missing data/patch/*.effect files");
 	f->res = 720;
 	rc_compute_size(f);
+	f->creating = 1;
 	rc_update(f, settings);
+	f->creating = 0;
 	signal_handler_connect(obs_get_signal_handler(), "source_rename", rc_on_rename, f);
+	proc_handler_t *ph = obs_source_get_proc_handler(source);
+	proc_handler_add(ph, "void recur_state(out string json)", rc_proc_state, f);
+	proc_handler_add(ph, "void recur_save(in string name, in bool overwrite, out string id, out string error)",
+			 rc_proc_save, f);
+	proc_handler_add(ph, "void recur_delete(in string id, out bool ok)", rc_proc_delete, f);
+	proc_handler_add(ph, "void recur_revert()", rc_proc_revert, f);
 	return f;
+}
+
+static void rc_drop_snapshot(recur_source *f)
+{
+	gs_texrender_destroy(f->snap_tr);
+	gs_texrender_destroy(f->out_tr);
+	f->snap_tr = f->out_tr = NULL;
+	os_atomic_set_long(&f->snapshots, 0);
 }
 
 static void rc_destroy_targets(recur_source *f)
@@ -811,6 +1571,7 @@ static void rc_destroy_targets(recur_source *f)
 	gs_texrender_destroy(f->fb[1]);
 	f->gen_tr = f->in_tr = f->fb[0] = f->fb[1] = NULL;
 	f->tw = f->th = 0;
+	rc_drop_snapshot(f);
 }
 
 static void rc_destroy(void *data)
@@ -819,6 +1580,7 @@ static void rc_destroy(void *data)
 	signal_handler_disconnect(obs_get_signal_handler(), "source_rename", rc_on_rename, f);
 	obs_enter_graphics();
 	rc_destroy_targets(f);
+	rc_timers_destroy(f);
 	gs_effect_destroy(f->effect);
 	obs_leave_graphics();
 	obs_weak_source_release(f->input_weak);
@@ -832,6 +1594,14 @@ static void rc_destroy(void *data)
 	bfree(f->input_pending);
 	rc_token_release(f->code_tok);
 	rc_token_release(f->input_tok);
+	rc_token_release(f->preset_tok);
+	bfree(f->patch_pending);
+	bfree(f->preset_pending);
+	bfree(f->preset_seen);
+	rc_valueset_free(&f->vals_pending);
+	rc_preset_state_set(f, NULL, NULL, NULL, NULL, NULL, NULL);
+	rc_valueset_free(&f->ps_vals);
+	rc_morph_stop(f);
 	bfree(f->input_refused);
 	bfree(f->ulist);
 	bfree(f->code_seen);
@@ -934,11 +1704,14 @@ static void rc_check_ui(recur_source *f)
 	uint64_t now = os_gettime_ns();
 	pthread_mutex_lock(&f->state_mutex);
 	int stale = f->code_pending && now - f->code_pending_ns > RC_UI_WAIT_NS;
-	if (stale) {
-		bfree(f->code_pending);
-		f->code_pending = NULL;
-		rc_token_release(f->code_tok);
-		f->code_tok = NULL;
+	if (stale)
+		rc_drop_code_pending(f);
+	if (f->preset_pending && now - f->preset_pending_ns > RC_UI_WAIT_NS) {
+		stale = 1;
+		bfree(f->preset_pending);
+		f->preset_pending = NULL;
+		rc_token_release(f->preset_tok);
+		f->preset_tok = NULL;
 	}
 	pthread_mutex_unlock(&f->state_mutex);
 	pthread_mutex_lock(&f->input_mutex);
@@ -985,6 +1758,19 @@ static void rc_tick(void *data, float seconds)
 		obs_source_update_properties(f->self);
 	}
 	bfree(err);
+	/* last: the morph overrides the settings' values read above */
+	if (f->morphing) {
+		double t = f->morph_dur > 0.0 ? (f->time - f->morph_t0) / f->morph_dur : 1.0;
+		rc_valueset cur = {0};
+		if (t < 1.0)
+			rc_valueset_lerp(&f->morph_from, &f->morph_to, (float)t, &cur);
+		obs_enter_graphics();
+		rc_values_apply(f, t < 1.0 ? &cur : &f->morph_to);
+		obs_leave_graphics();
+		rc_valueset_free(&cur);
+		if (t >= 1.0)
+			rc_morph_stop(f);
+	}
 }
 
 static uint32_t rc_width(void *data)
@@ -1133,6 +1919,174 @@ static void rc_render_input(recur_source *f, int w, int h)
 	obs_source_release(in);
 }
 
+/* ------------------------------------------------------------------------------------------- render time */
+
+static void rc_gpu_add(recur_source *f, double ms)
+{
+	uint64_t now = os_gettime_ns();
+	f->gpu_acc_ms += ms;
+	f->gpu_acc_n++;
+	if (!f->gpu_win_ns)
+		f->gpu_win_ns = now;
+	/* the mean of the last whole second; the running mean until the first second is done */
+	int window_done = now - f->gpu_win_ns >= 1000000000ULL;
+	if (window_done || !f->gpu_published)
+		os_atomic_set_long(&f->gpu_us, (long)(f->gpu_acc_ms / f->gpu_acc_n * 1000.0 + 0.5));
+	if (window_done) {
+		f->gpu_published = 1;
+		f->gpu_acc_ms = 0.0;
+		f->gpu_acc_n = 0;
+		f->gpu_win_ns = now;
+	}
+}
+
+/* reads back a GPU timer issued RC_TIMERS renders ago (finished by now, so no stall) */
+static void rc_timer_collect(recur_source *f, int s)
+{
+	uint64_t ticks = 0;
+	f->timer_live[s] = 0;
+	if (!gs_timer_get_data(f->timer[s], &ticks))
+		return;
+	if (!ticks) {
+		/* macOS OpenGL answers timestamp queries with 0: time the CPU side instead */
+		if (++f->timer_zero >= 2 * RC_TIMERS && !f->timer_nonzero) {
+			rc_timers_destroy(f);
+			f->timer_mode = 2;
+			if (os_atomic_set_long(&rc_timer_logged, 2) != 2)
+				blog(LOG_INFO, "[recur] render time: GPU timer queries read 0; using the CPU clock");
+		}
+		return;
+	}
+	f->timer_nonzero = 1;
+	double ms;
+	if (f->trange[s]) { /* Direct3D: ticks of the range's frequency */
+		bool disjoint = false;
+		uint64_t freq = 0;
+		if (!gs_timer_range_get_data(f->trange[s], &disjoint, &freq) || disjoint || !freq)
+			return;
+		ms = (double)ticks * 1000.0 / (double)freq;
+	} else { /* OpenGL: nanoseconds */
+		ms = (double)ticks / 1e6;
+	}
+	rc_gpu_add(f, ms);
+}
+
+/* starts timing a render: a GPU timer slot (>= 0), or -1 to use the CPU clock from *t0 */
+static int rc_timer_begin(recur_source *f, uint64_t *t0)
+{
+	*t0 = os_gettime_ns();
+	if (f->timer_mode == 0) {
+		f->timer_mode = 1;
+		for (int i = 0; i < RC_TIMERS; i++) {
+			f->timer[i] = gs_timer_create();
+			f->trange[i] = gs_timer_range_create();
+			if (!f->timer[i])
+				f->timer_mode = 2;
+		}
+		if (!os_atomic_set_long(&rc_timer_logged, 1))
+			blog(LOG_INFO, "[recur] render time: %s", f->timer_mode == 1 ? "GPU timer queries" : "CPU clock");
+	}
+	if (f->timer_mode != 1)
+		return -1;
+	int s = f->timer_next;
+	f->timer_next = (s + 1) % RC_TIMERS;
+	if (f->timer_live[s])
+		rc_timer_collect(f, s);
+	if (f->timer_mode != 1)
+		return -1;
+	if (f->trange[s])
+		gs_timer_range_begin(f->trange[s]);
+	gs_timer_begin(f->timer[s]);
+	return s;
+}
+
+static void rc_timer_end(recur_source *f, int s, uint64_t t0)
+{
+	if (s < 0) {
+		rc_gpu_add(f, (double)(os_gettime_ns() - t0) / 1e6);
+		return;
+	}
+	gs_timer_end(f->timer[s]);
+	if (f->trange[s])
+		gs_timer_range_end(f->trange[s]);
+	f->timer_live[s] = 1;
+}
+
+static void rc_timers_destroy(recur_source *f)
+{
+	for (int i = 0; i < RC_TIMERS; i++) {
+		gs_timer_destroy(f->timer[i]);
+		gs_timer_range_destroy(f->trange[i]);
+		f->timer[i] = NULL;
+		f->trange[i] = NULL;
+		f->timer_live[i] = 0;
+	}
+}
+
+/* ------------------------------------------------------------------------------------------- crossfade */
+
+/* how far the snapshot has faded out, eased (0 = all snapshot) */
+static float rc_fade_level(recur_source *f)
+{
+	double t = f->fade_dur > 0.0 ? (f->time - f->fade_t0) / f->fade_dur : 1.0;
+	t = t < 0.0 ? 0.0 : t > 1.0 ? 1.0 : t;
+	return (float)(t * t * (3.0 - 2.0 * t));
+}
+
+/* draws the crossfade of `snap` (fading out) and `out` with the current effect */
+static void rc_crossfade(gs_effect_t *e, gs_texrender_t *target, gs_texture_t *snap, gs_texture_t *out, float a,
+			 int w, int h)
+{
+	set_tex(e, "rcSnapTex", snap);
+	set_tex(e, "rcOutTex", out);
+	set_f(e, "rcFade", a);
+	if (target)
+		rc_pass(target, e, "Crossfade", w, h);
+	else
+		rc_draw(e, "Crossfade", w, h);
+}
+
+/* A new patch is about to be installed: snapshot what the previous one shows (with morph > 0) and
+ * clear the buffers, so the new patch starts empty under a crossfade. A snapshot still fading (presets
+ * stepped quickly) is folded into the new one: one snapshot texture at most. Video thread. */
+static void rc_fresh_start(recur_source *f)
+{
+	obs_enter_graphics();
+	gs_effect_t *e = f->effect;
+	int w = f->tw, h = f->th;
+	if (e && w > 0 && h > 0 && f->fb[0] && f->morph_s > 0.0 && gs_effect_get_technique(e, "Crossfade")) {
+		gs_texrender_t *cap = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+		gs_blend_state_push();
+		gs_enable_blending(false);
+		rc_set_uniforms(f, e, w, h, gs_texrender_get_texture(f->fb[f->fb_read]), gs_texrender_get_texture(f->gen_tr),
+				gs_texrender_get_texture(f->in_tr));
+		rc_pass(cap, e, "Output", w, h);
+		if (f->snap_tr) {
+			gs_texrender_t *mix = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+			rc_crossfade(e, mix, gs_texrender_get_texture(f->snap_tr), gs_texrender_get_texture(cap),
+				     rc_fade_level(f), w, h);
+			gs_texrender_destroy(cap);
+			cap = mix;
+		}
+		gs_blend_state_pop();
+		rc_drop_snapshot(f);
+		f->snap_tr = cap;
+		f->fade_t0 = f->time;
+		f->fade_dur = f->morph_s;
+		os_atomic_set_long(&f->snapshots, 1);
+	} else {
+		rc_drop_snapshot(f);
+	}
+	if (f->fb[0]) {
+		rc_clear_tr(f->gen_tr, w, h, 1.0f);
+		rc_clear_tr(f->fb[0], w, h, 1.0f);
+		rc_clear_tr(f->fb[1], w, h, 1.0f);
+		f->fb_read = 0;
+	}
+	f->frame_no = 0.0;
+	obs_leave_graphics();
+}
+
 static void rc_render(void *data, gs_effect_t *unused)
 {
 	(void)unused;
@@ -1143,6 +2097,8 @@ static void rc_render(void *data, gs_effect_t *unused)
 		return;
 	if (w != f->tw || h != f->th)
 		rc_make_targets(f, w, h);
+	uint64_t t0;
+	int slot = rc_timer_begin(f, &t0);
 
 	/* one feedback step per OBS frame, however many times the source is drawn; a first draw before the
 	 * first tick steps too, so it does not show the empty buffer */
@@ -1167,9 +2123,24 @@ static void rc_render(void *data, gs_effect_t *unused)
 		f->frame_no += 1.0;
 	}
 
+	float a = f->snap_tr ? rc_fade_level(f) : 1.0f;
+	if (f->snap_tr && (a >= 1.0f || !gs_effect_get_technique(e, "Crossfade")))
+		rc_drop_snapshot(f);
 	rc_set_uniforms(f, e, w, h, gs_texrender_get_texture(f->fb[f->fb_read]), gs_texrender_get_texture(f->gen_tr),
 			gs_texrender_get_texture(f->in_tr));
-	rc_draw(e, "Output", w, h);
+	if (f->snap_tr) {
+		/* the new patch's output into out_tr, then the snapshot fading out over it */
+		if (!f->out_tr)
+			f->out_tr = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+		gs_blend_state_push();
+		gs_enable_blending(false);
+		rc_pass(f->out_tr, e, "Output", w, h);
+		gs_blend_state_pop();
+		rc_crossfade(e, NULL, gs_texrender_get_texture(f->snap_tr), gs_texrender_get_texture(f->out_tr), a, w, h);
+	} else {
+		rc_draw(e, "Output", w, h);
+	}
+	rc_timer_end(f, slot, t0);
 }
 
 struct obs_source_info recur_source_info = {

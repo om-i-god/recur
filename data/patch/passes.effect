@@ -41,3 +41,22 @@ technique Output
 		pixel_shader  = PSOutput(v_in);
 	}
 }
+
+// Crossfade: a snapshot of the previous patch's last frame fading out over this patch's output
+uniform texture2d rcSnapTex;
+uniform texture2d rcOutTex;
+uniform float rcFade;
+
+float4 PSCrossfade(VertData v_in) : TARGET
+{
+	return lerp(rcSnapTex.Sample(rcSampler, v_in.uv), rcOutTex.Sample(rcSampler, v_in.uv), rcFade);
+}
+
+technique Crossfade
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSCrossfade(v_in);
+	}
+}

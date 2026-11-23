@@ -1,0 +1,6 @@
+{
+  "name": "Default",
+  "patch": "default.glsl",
+  "values": {},
+  "tags": ["basic"]
+}

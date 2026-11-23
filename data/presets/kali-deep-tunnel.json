@@ -1,0 +1,19 @@
+{
+  "name": "Kali — Deep Tunnel",
+  "patch": "kali.glsl",
+  "values": {
+    "zoom": 1.012,
+    "decay": 0.96,
+    "hueShift": 0.012,
+    "saturation": 1.6,
+    "macro1": 0.85,
+    "macro2": 0.2,
+    "macro3": 1.0,
+    "macro4": 0.0,
+    "u.tunnel": 1.025,
+    "u.swirl": 0.02,
+    "u.trailHue": 0.02,
+    "u.trailKeep": 0.98
+  },
+  "tags": ["fractal"]
+}

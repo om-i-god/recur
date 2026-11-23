@@ -1,0 +1,12 @@
+{
+  "name": "Default — Spiral Bloom",
+  "patch": "default.glsl",
+  "values": {
+    "zoom": 1.025,
+    "rotate": 0.012,
+    "decay": 0.985,
+    "hueShift": 0.008,
+    "saturation": 1.5
+  },
+  "tags": ["basic"]
+}

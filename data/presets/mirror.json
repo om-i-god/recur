@@ -1,0 +1,11 @@
+{
+  "name": "Mirror",
+  "patch": "mirror.glsl",
+  "values": {
+    "macro1": 0.5,
+    "macro2": 0.5,
+    "macro3": 0.5,
+    "macro4": 0.5
+  },
+  "tags": ["input", "kaleidoscope"]
+}

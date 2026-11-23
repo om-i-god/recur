@@ -3,12 +3,14 @@
  *
  *   recur_host_test <recur.plugin | recur.dll> <out_dir> [case]
  * Cases (all, in order, when none is given): default_runs broken_code broken_from_start resize input_late
- * uniforms_exposed uniform_kinds input_used input_removed input_renamed alpha_mode input_cycle all_patches.
+ * uniforms_exposed uniform_kinds input_used input_removed input_renamed alpha_mode input_cycle all_patches dark_input
+ * presets_apply preset_edited morph_same_patch morph_retarget preset_save legacy_scene.
  * Each prints
  * "PASS <case>" or "FAIL <case>: why"; exits non-zero on any FAIL. Snapped frames go to <out_dir> as .ppm files.
  * macOS uses /Applications/OBS.app. Windows: run from OBS's bin/64bit with OBS_ROOT=<obs dir> and
  * RECUR_DATA=<staged data dir>. RECUR_VERBOSE=1 prints every log line; RECUR_FRAME_MS=1 prints all_patches'
- * per-frame times.
+ * per-frame times; RECUR_PRESET_FRAMES=n renders n frames (default 15) after each preset in presets_apply
+ * before its snap (preset_<stem>.ppm); RECUR_PRESET_ONLY=text limits it to the ids containing text.
  */
 #include <obs.h>
 #include <obs-module.h>
@@ -19,6 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include <math.h>
 
 #define OBS_APP "/Applications/OBS.app/Contents"
 #define CANVAS_W 1280
@@ -591,7 +594,26 @@ static void reload_default(void)
 	frame_free(&f);
 }
 
-/* a patch-declared uniform becomes a control (macro-driven: disabled, labelled with its macro) */
+static obs_data_t *rstate(obs_source_t *s);
+
+/* the item of recur_state array `arr` whose `field` is `val` (addref'd), or NULL */
+static obs_data_t *st_find(obs_data_t *st, const char *arr, const char *field, const char *val)
+{
+	obs_data_array_t *a = st ? obs_data_get_array(st, arr) : NULL;
+	obs_data_t *hit = NULL;
+	for (size_t i = 0; a && i < obs_data_array_count(a) && !hit; i++) {
+		obs_data_t *it = obs_data_array_item(a, i);
+		if (!strcmp(obs_data_get_string(it, field), val))
+			hit = it;
+		else
+			obs_data_release(it);
+	}
+	obs_data_array_release(a);
+	return hit;
+}
+
+/* a patch-declared uniform becomes a control: macro-driven ones label their macro in recur_state and get
+ * no control of their own; the properties list carries no sliders (the dock plays them) */
 static void case_uniforms_exposed(void)
 {
 	const char *c = "uniforms_exposed";
@@ -600,7 +622,9 @@ static void case_uniforms_exposed(void)
 	reload_default();
 	obs_data_t *cur = obs_source_get_settings(src);
 	const char *code = obs_data_get_string(cur, "code");
-	static const char *extra = "\nuniform float warp = 0.3; // @range 0 2 @macro 1 @label \"Warp\"\n";
+	static const char *extra = "\nuniform float warp = 0.3; // @range 0 2 @macro 1 @label \"Warp\"\n"
+				   "// @group Look\n"
+				   "uniform float glow = 0.5; // @range 0 1 @label \"Glow\"\n";
 	char *patched = malloc(strlen(code) + strlen(extra) + 1);
 	strcpy(patched, code);
 	strcat(patched, extra);
@@ -612,25 +636,42 @@ static void case_uniforms_exposed(void)
 	frame_free(&f);
 	if (compile_failed)
 		FAILF(c, "patch with `warp` did not compile: %s", last_fail);
+	obs_data_t *st = rstate(src);
+	if (!st)
+		FAILF(c, "no recur_state");
+	obs_data_t *m1 = st_find(st, "macros", "label", "Warp");
+	int m1_used = m1 && obs_data_get_bool(m1, "used") && obs_data_get_int(m1, "n") == 1;
+	obs_data_t *uw = st_find(st, "uniforms", "key", "u.warp"), *ug = st_find(st, "uniforms", "key", "u.glow");
+	int glow_ok = ug && !strcmp(obs_data_get_string(ug, "label"), "Glow") &&
+		      !strcmp(obs_data_get_string(ug, "group"), "Look") && obs_data_get_double(ug, "max") == 1.0;
+	obs_data_release(m1);
+	obs_data_release(uw);
+	obs_data_release(ug);
+	obs_data_release(st);
 	obs_properties_t *props = obs_source_properties(src);
 	if (!props)
 		FAILF(c, "obs_source_properties returned NULL");
-	obs_property_t *p = obs_properties_get(props, "u.warp");
-	int found = p != NULL, enabled = p && obs_property_enabled(p);
-	char label[128] = "";
-	if (p)
-		snprintf(label, sizeof(label), "%s", obs_property_description(p));
+	int sliders = obs_properties_get(props, "u.glow") || obs_properties_get(props, "zoom") ||
+		      obs_properties_get(props, "macro1");
 	int has_err = obs_properties_get(props, "last_error") != NULL &&
 		      obs_property_visible(obs_properties_get(props, "last_error"));
+	int kept = obs_properties_get(props, "preset") && obs_properties_get(props, "morph") &&
+		   obs_properties_get(props, "code") && obs_properties_get(props, "input_source") &&
+		   obs_properties_get(props, "res");
 	obs_properties_destroy(props);
-	if (!found)
-		FAILF(c, "properties have no u.warp");
-	if (enabled || !strstr(label, "Warp") || !strstr(label, "(Macro 1)"))
-		FAILF(c, "u.warp should be disabled and labelled 'Warp (Macro 1)' (enabled %d, label '%s')", enabled,
-		      label);
+	if (!m1_used)
+		FAILF(c, "recur_state macro 1 is not labelled 'Warp' and used");
+	if (uw)
+		FAILF(c, "recur_state lists macro-bound u.warp as its own control");
+	if (!glow_ok)
+		FAILF(c, "recur_state has no u.glow labelled 'Glow' in group 'Look' with max 1");
+	if (sliders)
+		FAILF(c, "the properties list still has control sliders");
+	if (!kept)
+		FAILF(c, "the properties list lacks preset/morph/code/input/resolution");
 	if (has_err)
 		FAILF(c, "the shader error line is visible with no error");
-	printf("PASS %s (label '%s')\n", c, label);
+	printf("PASS %s\n", c);
 }
 
 /* toggle-float, bool and colour uniforms reach the shader: each colours its half of the frame */
@@ -706,19 +747,22 @@ static void case_uniform_kinds(void)
 		}
 		frame_free(&f);
 	}
-	obs_properties_t *props = obs_source_properties(ks);
-	obs_property_t *pf = obs_properties_get(props, "u.flag"), *pl = obs_properties_get(props, "u.lit"),
-		       *pt = obs_properties_get(props, "u.tint");
-	int kinds_ok = pf && pl && pt && obs_property_get_type(pf) == OBS_PROPERTY_BOOL &&
-		       obs_property_get_type(pl) == OBS_PROPERTY_BOOL && obs_property_get_type(pt) == OBS_PROPERTY_COLOR;
-	obs_properties_destroy(props);
+	obs_data_t *st = rstate(ks);
+	obs_data_t *pf = st_find(st, "uniforms", "key", "u.flag"), *pl = st_find(st, "uniforms", "key", "u.lit"),
+		   *pt = st_find(st, "uniforms", "key", "u.tint");
+	int kinds_ok = pf && pl && pt && !strcmp(obs_data_get_string(pf, "type"), "bool") &&
+		       !strcmp(obs_data_get_string(pl, "type"), "bool") && !strcmp(obs_data_get_string(pt, "type"), "color");
+	obs_data_release(pf);
+	obs_data_release(pl);
+	obs_data_release(pt);
+	obs_data_release(st);
 	obs_source_release(ks);
 	if (compile_failed)
 		FAILF(c, "kinds patch did not compile: %s", last_fail);
 	if (*why)
 		FAILF(c, "%s", why);
 	if (!kinds_ok)
-		FAILF(c, "u.flag/u.lit should be checkboxes and u.tint a colour picker");
+		FAILF(c, "recur_state should list u.flag/u.lit as bool and u.tint as color");
 	printf("PASS %s\n", c);
 }
 
@@ -1245,6 +1289,635 @@ static void case_dark_input(void)
 	printf("PASS %s\n", c);
 }
 
+/* ------------------------------------------------------------------------------------- presets + procs */
+
+/* the source's recur_state JSON, parsed; NULL when the proc is missing */
+static obs_data_t *rstate(obs_source_t *s)
+{
+	calldata_t cd = {0};
+	obs_data_t *d = NULL;
+	if (proc_handler_call(obs_source_get_proc_handler(s), "recur_state", &cd)) {
+		const char *j = calldata_string(&cd, "json");
+		d = j ? obs_data_create_from_json(j) : NULL;
+	}
+	calldata_free(&cd);
+	return d;
+}
+
+static const char *st_str(obs_data_t *st, const char *k)
+{
+	return st ? obs_data_get_string(st, k) : "";
+}
+
+static int st_edited(obs_source_t *s)
+{
+	obs_data_t *st = rstate(s);
+	int e = st ? obs_data_get_bool(st, "edited") : -1;
+	obs_data_release(st);
+	return e;
+}
+
+/* recur_save(name, overwrite) -> id, error */
+static void rsave(obs_source_t *s, const char *name, bool overwrite, char *id, size_t idn, char *err, size_t errn)
+{
+	calldata_t cd = {0};
+	calldata_set_string(&cd, "name", name);
+	calldata_set_bool(&cd, "overwrite", overwrite);
+	id[0] = err[0] = 0;
+	if (!proc_handler_call(obs_source_get_proc_handler(s), "recur_save", &cd)) {
+		snprintf(err, errn, "(no recur_save proc)");
+	} else {
+		const char *i = calldata_string(&cd, "id"), *e = calldata_string(&cd, "error");
+		snprintf(id, idn, "%s", i ? i : "");
+		snprintf(err, errn, "%s", e ? e : "");
+	}
+	calldata_free(&cd);
+}
+
+static int rdelete(obs_source_t *s, const char *id)
+{
+	calldata_t cd = {0};
+	calldata_set_string(&cd, "id", id);
+	int ok = proc_handler_call(obs_source_get_proc_handler(s), "recur_delete", &cd) && calldata_bool(&cd, "ok");
+	calldata_free(&cd);
+	return ok;
+}
+
+static int rrevert(obs_source_t *s)
+{
+	calldata_t cd = {0};
+	int ok = proc_handler_call(obs_source_get_proc_handler(s), "recur_revert", &cd);
+	calldata_free(&cd);
+	return ok;
+}
+
+static void set_preset(obs_source_t *s, const char *id)
+{
+	obs_data_t *d = obs_data_create();
+	obs_data_set_string(d, "preset", id);
+	obs_source_update(s, d);
+	obs_data_release(d);
+}
+
+static obs_source_t *preset_source(const char *name, const char *id, double morph)
+{
+	obs_data_t *s = obs_data_create();
+	obs_data_set_string(s, "preset", id);
+	obs_data_set_double(s, "morph", morph);
+	obs_data_set_int(s, "res", 720);
+	obs_source_t *ps = obs_source_create("recur_source", name, s, NULL);
+	obs_data_release(s);
+	return ps;
+}
+
+/* min/max of a control key from recur_state (core, macros, uniforms); 0 when unknown */
+static int st_range(obs_data_t *st, const char *key, double *mn, double *mx, char *type, size_t tn)
+{
+	if (!strncmp(key, "macro", 5) && key[5] >= '1' && key[5] <= '8' && !key[6]) {
+		*mn = 0.0;
+		*mx = 1.0;
+		snprintf(type, tn, "float");
+		return 1;
+	}
+	static const char *const arrs[] = {"core", "uniforms"};
+	for (int a = 0; a < 2; a++) {
+		obs_data_array_t *arr = obs_data_get_array(st, arrs[a]);
+		for (size_t i = 0; arr && i < obs_data_array_count(arr); i++) {
+			obs_data_t *it = obs_data_array_item(arr, i);
+			int hit = !strcmp(obs_data_get_string(it, "key"), key);
+			if (hit) {
+				*mn = obs_data_get_double(it, "min");
+				*mx = obs_data_get_double(it, "max");
+				snprintf(type, tn, "%s", a ? obs_data_get_string(it, "type") : "float");
+			}
+			obs_data_release(it);
+			if (hit) {
+				obs_data_array_release(arr);
+				return 1;
+			}
+		}
+		obs_data_array_release(arr);
+	}
+	return 0;
+}
+
+/* every key of the preset file is a live control within its range, and every control's settings value is
+ * within range; *why set on failure */
+static int check_ranges(obs_source_t *ps, obs_data_t *st, obs_data_t *file, char *why, size_t wn)
+{
+	const double eps = 1e-6;
+	obs_data_t *vals = obs_data_get_obj(file, "values");
+	int bad = 0;
+	for (obs_data_item_t *it = vals ? obs_data_first(vals) : NULL; it && !bad; obs_data_item_next(&it)) {
+		const char *k = obs_data_item_get_name(it);
+		double mn, mx, v[3];
+		char type[16];
+		int n = 1;
+		if (!st_range(st, k, &mn, &mx, type, sizeof(type))) {
+			snprintf(why, wn, "file key '%s' is not a control of the patch (or is macro-bound)", k);
+			bad = 1;
+			break;
+		}
+		if (obs_data_item_gettype(it) == OBS_DATA_ARRAY) {
+			obs_data_array_t *a = obs_data_item_get_array(it);
+			n = (int)obs_data_array_count(a);
+			for (int c = 0; c < n && c < 3; c++) {
+				obs_data_t *e = obs_data_array_item(a, (size_t)c);
+				v[c] = obs_data_get_double(e, "");
+				obs_data_release(e);
+			}
+			obs_data_array_release(a);
+			mn = 0.0, mx = 1.0;
+		} else if (obs_data_item_gettype(it) == OBS_DATA_BOOLEAN) {
+			v[0] = obs_data_item_get_bool(it);
+		} else {
+			v[0] = obs_data_item_get_double(it);
+		}
+		for (int c = 0; c < n && c < 3; c++)
+			if (v[c] < mn - eps || v[c] > mx + eps) {
+				snprintf(why, wn, "file %s = %g is outside [%g, %g]", k, v[c], mn, mx);
+				bad = 1;
+			}
+	}
+	obs_data_release(vals);
+	if (bad)
+		return 0;
+	/* settings: core controls + macros + every listed patch uniform */
+	obs_data_t *set = obs_source_get_settings(ps);
+	static const char *const arrs[] = {"core", "uniforms"};
+	for (int a = 0; a < 2 && !bad; a++) {
+		obs_data_array_t *arr = obs_data_get_array(st, arrs[a]);
+		for (size_t i = 0; arr && i < obs_data_array_count(arr) && !bad; i++) {
+			obs_data_t *it = obs_data_array_item(arr, i);
+			const char *k = obs_data_get_string(it, "key"), *t = obs_data_get_string(it, "type");
+			double mn = obs_data_get_double(it, "min"), mx = obs_data_get_double(it, "max"), v;
+			if (!strcmp(t, "color") || !strcmp(t, "bool")) {
+				v = mn; /* ints / bools are in range by construction */
+			} else {
+				v = obs_data_get_double(set, k);
+			}
+			if (v < mn - eps || v > mx + eps) {
+				snprintf(why, wn, "settings %s = %g is outside [%g, %g]", k, v, mn, mx);
+				bad = 1;
+			}
+			obs_data_release(it);
+		}
+		obs_data_array_release(arr);
+	}
+	for (int m = 1; m <= 8 && !bad; m++) {
+		char k[16];
+		snprintf(k, sizeof(k), "macro%d", m);
+		double v = obs_data_get_double(set, k);
+		if (v < -eps || v > 1 + eps) {
+			snprintf(why, wn, "settings %s = %g is outside [0, 1]", k, v);
+			bad = 1;
+		}
+	}
+	obs_data_release(set);
+	return !bad;
+}
+
+/* every shipped preset applies: compiles, renders, values in range, not edited */
+static void case_presets_apply(void)
+{
+	const char *c = "presets_apply";
+	char pat[1200];
+	snprintf(pat, sizeof(pat), "%s/presets/*.json", data_dir);
+	os_glob_t *g = NULL;
+	if (os_glob(pat, 0, &g) != 0 || !g->gl_pathc) {
+		if (g)
+			os_globfree(g);
+		FAILF(c, "no %s", pat);
+	}
+	obs_source_t *ps = preset_source("preset_apply_test", "factory/default", 0.0);
+	if (!ps) {
+		os_globfree(g);
+		FAILF(c, "obs_source_create returned NULL");
+	}
+	frame f = run_frames(ps, 3);
+	frame_free(&f);
+	int bad = 0, n = 0;
+	for (size_t i = 0; i < g->gl_pathc; i++) {
+		const char *path = g->gl_pathv[i].path;
+		const char *base = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
+		char id[256], why[512] = "";
+		snprintf(id, sizeof(id), "factory/%.*s", (int)(strlen(base) - 5), base);
+		if (getenv("RECUR_PRESET_ONLY") && !strstr(id, getenv("RECUR_PRESET_ONLY")))
+			continue;
+		obs_data_t *file = obs_data_create_from_json_file(path);
+		n++;
+		if (!file) {
+			printf("  %s: FAIL not valid JSON\n", id);
+			bad++;
+			continue;
+		}
+		compile_failed = 0;
+		set_preset(ps, id);
+		/* morph 0: a new patch starts from cleared buffers with no crossfade, so its first frames may
+		 * be empty; from the sixth on it must show something */
+		f = run_frames(ps, 5);
+		frame_free(&f);
+		int blank = 0, more = getenv("RECUR_PRESET_FRAMES") ? atoi(getenv("RECUR_PRESET_FRAMES")) : 15;
+		f = run_frames_counted(ps, more > 0 ? more : 15, &blank);
+		ui_drain();
+		obs_data_t *st = rstate(ps);
+		obs_data_t *set = obs_source_get_settings(ps);
+		if (!st)
+			snprintf(why, sizeof(why), "no recur_state");
+		else if (compile_failed)
+			snprintf(why, sizeof(why), "compile failed: %s", last_fail);
+		else if (blank || !f.rgb || f.sum <= 0)
+			snprintf(why, sizeof(why), "%d of frames 6-20 blank", blank);
+		else if (strcmp(st_str(st, "preset"), id) != 0)
+			snprintf(why, sizeof(why), "state preset '%s'", st_str(st, "preset"));
+		else if (strcmp(st_str(st, "preset_name"), obs_data_get_string(file, "name")) != 0)
+			snprintf(why, sizeof(why), "state preset_name '%s', file name '%s'", st_str(st, "preset_name"),
+				 obs_data_get_string(file, "name"));
+		else if (strcmp(obs_data_get_string(set, "patch"), obs_data_get_string(file, "patch")) != 0)
+			snprintf(why, sizeof(why), "settings patch '%s', file patch '%s'", obs_data_get_string(set, "patch"),
+				 obs_data_get_string(file, "patch"));
+		else if (obs_data_get_bool(st, "edited"))
+			snprintf(why, sizeof(why), "edited right after applying");
+		else
+			check_ranges(ps, st, file, why, sizeof(why));
+		if (*why) {
+			printf("  %s: FAIL %s\n", id, why);
+			bad++;
+		} else {
+			char snap[300];
+			snprintf(snap, sizeof(snap), "preset_%.*s", (int)(strlen(base) - 5), base);
+			write_ppm(&f, snap);
+		}
+		frame_free(&f);
+		obs_data_release(set);
+		obs_data_release(st);
+		obs_data_release(file);
+	}
+	os_globfree(g);
+	obs_source_release(ps);
+	if (bad)
+		FAILF(c, "%d of %d presets fail", bad, n);
+	printf("PASS %s (%d presets)\n", c, n);
+}
+
+/* a knob turned away from the preset marks it edited; revert clears it */
+static void case_preset_edited(void)
+{
+	const char *c = "preset_edited";
+	obs_source_t *ps = preset_source("edited_test", "factory/kali", 0.0);
+	if (!ps)
+		FAILF(c, "obs_source_create returned NULL");
+	frame f = run_frames(ps, 30);
+	frame_free(&f);
+	int e0 = st_edited(ps);
+	obs_data_t *st = rstate(ps);
+	double gpu = st ? obs_data_get_double(st, "gpu_ms") : -1;
+	obs_data_array_t *core = st ? obs_data_get_array(st, "core") : NULL;
+	obs_data_array_t *macros = st ? obs_data_get_array(st, "macros") : NULL;
+	size_t ncore = core ? obs_data_array_count(core) : 0, nmac = macros ? obs_data_array_count(macros) : 0;
+	obs_data_array_release(core);
+	obs_data_array_release(macros);
+	obs_data_release(st);
+	obs_data_t *d = obs_data_create();
+	obs_data_set_double(d, "zoom", 1.03);
+	obs_source_update(ps, d);
+	obs_data_release(d);
+	f = run_frames(ps, 5);
+	frame_free(&f);
+	int e1 = st_edited(ps);
+	int rv = rrevert(ps);
+	f = run_frames(ps, 5);
+	frame_free(&f);
+	ui_drain();
+	int e2 = st_edited(ps);
+	obs_data_t *set = obs_source_get_settings(ps);
+	double zoom = obs_data_get_double(set, "zoom");
+	obs_data_release(set);
+	obs_source_release(ps);
+	if (e0 != 0)
+		FAILF(c, "edited %d right after selecting factory/kali, want 0", e0);
+	if (ncore != 7 || nmac != 8)
+		FAILF(c, "state lists %zu core controls and %zu macros, want 7 and 8", ncore, nmac);
+	if (!(gpu > 0.0))
+		FAILF(c, "gpu_ms %g, want > 0 after 30 frames", gpu);
+	if (e1 != 1)
+		FAILF(c, "edited %d after zoom changed, want 1", e1);
+	if (!rv)
+		FAILF(c, "no recur_revert proc");
+	if (e2 != 0 || zoom > 1.029)
+		FAILF(c, "after revert edited %d zoom %g, want 0 and the preset's zoom", e2, zoom);
+	printf("PASS %s (gpu %.2f ms)\n", c, gpu);
+}
+
+/* a numeric value of the state's `values` */
+static int st_value(obs_data_t *st, const char *key, double *v)
+{
+	obs_data_t *vals = obs_data_get_obj(st, "values");
+	int has = vals && obs_data_has_user_value(vals, key);
+	if (has)
+		*v = obs_data_get_double(vals, key);
+	obs_data_release(vals);
+	return has;
+}
+
+/* same patch: values glide over the morph time */
+static void case_morph_same_patch(void)
+{
+	const char *c = "morph_same_patch";
+	char p1[1200], p2[1200];
+	snprintf(p1, sizeof(p1), "%s/presets/kali.json", data_dir);
+	snprintf(p2, sizeof(p2), "%s/presets/kali-deep-tunnel.json", data_dir);
+	obs_data_t *a = obs_data_create_from_json_file(p1), *b = obs_data_create_from_json_file(p2);
+	obs_data_t *av = a ? obs_data_get_obj(a, "values") : NULL, *bv = b ? obs_data_get_obj(b, "values") : NULL;
+	char key[64] = "";
+	double va = 0, vb = 0;
+	for (obs_data_item_t *it = bv ? obs_data_first(bv) : NULL; it; obs_data_item_next(&it)) {
+		const char *k = obs_data_item_get_name(it);
+		if (*key || obs_data_item_gettype(it) != OBS_DATA_NUMBER || !obs_data_has_user_value(av, k))
+			continue;
+		double x = obs_data_get_double(av, k), y = obs_data_item_get_double(it);
+		if (fabs(x - y) > 0.05 * (fabs(x) + fabs(y) + 1e-3)) {
+			snprintf(key, sizeof(key), "%s", k);
+			va = x;
+			vb = y;
+		}
+	}
+	obs_data_release(av);
+	obs_data_release(bv);
+	obs_data_release(a);
+	obs_data_release(b);
+	if (!*key)
+		FAILF(c, "kali.json and kali-deep-tunnel.json share no clearly different numeric key");
+	obs_source_t *ps = preset_source("morph_test", "factory/kali", 2.0);
+	if (!ps)
+		FAILF(c, "obs_source_create returned NULL");
+	frame f = run_frames(ps, 20);
+	frame_free(&f);
+	set_preset(ps, "factory/kali-deep-tunnel");
+	f = run_frames(ps, 60);
+	frame_free(&f);
+	obs_data_t *st = rstate(ps);
+	double mid = 0;
+	int has = st && st_value(st, key, &mid);
+	int edited = st ? obs_data_get_bool(st, "edited") : -1;
+	obs_data_release(st);
+	f = run_frames(ps, 75);
+	frame_free(&f);
+	st = rstate(ps);
+	double end = 0;
+	st_value(st, key, &end);
+	obs_data_release(st);
+	obs_source_release(ps);
+	if (!has)
+		FAILF(c, "state values have no '%s'", key);
+	double lo = va < vb ? va : vb, hi = va < vb ? vb : va;
+	if (!(mid > lo + 1e-6 && mid < hi - 1e-6))
+		FAILF(c, "%s after 1 s of a 2 s morph is %g, want strictly between %g and %g", key, mid, va, vb);
+	if (fabs(end - vb) > 1e-4)
+		FAILF(c, "%s after the morph is %g, want %g", key, end, vb);
+	if (edited != 0)
+		FAILF(c, "edited %d mid-morph, want 0", edited);
+	printf("PASS %s (%s %g -> %g, %g at 1 s)\n", c, key, va, vb, mid);
+}
+
+/* patch changes in quick succession: no black frame, one snapshot at most, none once settled */
+static void case_morph_retarget(void)
+{
+	const char *c = "morph_retarget";
+	obs_source_t *ps = preset_source("retarget_test", "factory/kali", 2.0);
+	if (!ps)
+		FAILF(c, "obs_source_create returned NULL");
+	frame f = run_frames(ps, 60);
+	long prev = f.sum;
+	frame_free(&f);
+	static const char *const ids[] = {"factory/warp", "factory/mirror", "factory/kali-deep-tunnel"};
+	int max_snaps = 0, blank = 0;
+	double worst = 1e9;
+	for (int k = 0; k < 3; k++) {
+		set_preset(ps, ids[k]);
+		for (int i = 0; i < 9; i++) {
+			pace();
+			f = render(ps, 1);
+			if (!f.rgb || f.sum <= 0)
+				blank++;
+			else if (prev > 0 && (double)f.sum / (double)prev < worst)
+				worst = (double)f.sum / (double)prev;
+			prev = f.sum;
+			if (k == 2 && i == 8)
+				write_ppm(&f, "morph_retarget");
+			frame_free(&f);
+			obs_data_t *st = rstate(ps);
+			int sn = st ? (int)obs_data_get_int(st, "snapshots") : 99;
+			obs_data_release(st);
+			if (sn > max_snaps)
+				max_snaps = sn;
+		}
+	}
+	f = run_frames(ps, 150);
+	frame_free(&f);
+	obs_data_t *st = rstate(ps);
+	int settled = st ? (int)obs_data_get_int(st, "snapshots") : 99;
+	int has_key = st && obs_data_has_user_value(st, "snapshots");
+	char cur[256];
+	snprintf(cur, sizeof(cur), "%s", st_str(st, "preset"));
+	obs_data_release(st);
+	obs_source_release(ps);
+	if (!has_key)
+		FAILF(c, "recur_state has no 'snapshots'");
+	if (blank)
+		FAILF(c, "%d blank frames while stepping presets", blank);
+	if (worst < 0.35)
+		FAILF(c, "a frame dropped to %.0f%% of the previous one's brightness (a jump to black)", worst * 100.0);
+	if (max_snaps > 1 || settled != 0)
+		FAILF(c, "snapshots alive: max %d while stepping (want <= 1), %d once settled (want 0)", max_snaps, settled);
+	if (strcmp(cur, ids[2]) != 0)
+		FAILF(c, "preset '%s', want %s", cur, ids[2]);
+	printf("PASS %s (darkest step %.0f%% of the frame before)\n", c, worst * 100.0);
+}
+
+/* path of a user preset file in the throwaway config */
+static void user_preset_path(char *out, size_t n, const char *stem)
+{
+	snprintf(out, n, "%s/obs-config/recur/presets/%s.json", out_dir, stem);
+}
+
+static void case_preset_save(void)
+{
+	const char *c = "preset_save";
+	char dir[1200], path[1200], id[256], err[512];
+	snprintf(dir, sizeof(dir), "%s/obs-config/recur/presets", out_dir);
+	static const char *const stale[] = {"my-look", "kali", "evil", "con-preset", "other"};
+	for (size_t i = 0; i < sizeof(stale) / sizeof(stale[0]); i++) {
+		user_preset_path(path, sizeof(path), stale[i]);
+		os_unlink(path);
+	}
+	char factory[1200];
+	snprintf(factory, sizeof(factory), "%s/presets/kali.json", data_dir);
+	char *factory_before = os_quick_read_utf8_file(factory);
+	obs_source_t *ps = preset_source("save_test", "factory/kali", 0.0);
+	if (!ps) {
+		bfree(factory_before);
+		FAILF(c, "obs_source_create returned NULL");
+	}
+	frame f = run_frames(ps, 10);
+	frame_free(&f);
+	char why[600] = "";
+
+	rsave(ps, "My Look", false, id, sizeof(id), err, sizeof(err));
+	user_preset_path(path, sizeof(path), "my-look");
+	obs_data_t *st = rstate(ps);
+	int listed = 0;
+	obs_data_array_t *arr = st ? obs_data_get_array(st, "presets") : NULL;
+	for (size_t i = 0; arr && i < obs_data_array_count(arr); i++) {
+		obs_data_t *it = obs_data_array_item(arr, i);
+		listed |= !strcmp(obs_data_get_string(it, "id"), "user/my-look") && obs_data_get_bool(it, "user") &&
+			  !strcmp(obs_data_get_string(it, "name"), "My Look");
+		obs_data_release(it);
+	}
+	obs_data_array_release(arr);
+	if (strcmp(id, "user/my-look") != 0 || *err)
+		snprintf(why, sizeof(why), "save 'My Look': id '%s' error '%s', want user/my-look and none", id, err);
+	else if (!os_file_exists(path))
+		snprintf(why, sizeof(why), "no %s", path);
+	else if (!listed)
+		snprintf(why, sizeof(why), "user/my-look not listed as a user preset named 'My Look'");
+	else if (strcmp(st_str(st, "preset"), "user/my-look") != 0 || obs_data_get_bool(st, "edited"))
+		snprintf(why, sizeof(why), "after save: preset '%s' edited %d, want user/my-look, 0", st_str(st, "preset"),
+			 (int)obs_data_get_bool(st, "edited"));
+	obs_data_release(st);
+
+	if (!*why) {
+		rsave(ps, "My Look", false, id, sizeof(id), err, sizeof(err));
+		if (!*err)
+			snprintf(why, sizeof(why), "saving 'My Look' again without overwrite gave no error (id '%s')", id);
+	}
+	if (!*why) {
+		rsave(ps, "my-look", false, id, sizeof(id), err, sizeof(err));
+		if (!*err)
+			snprintf(why, sizeof(why), "'my-look' (same file as 'My Look') without overwrite gave no error");
+	}
+	if (!*why) {
+		rsave(ps, "My Look", true, id, sizeof(id), err, sizeof(err));
+		if (*err || strcmp(id, "user/my-look") != 0)
+			snprintf(why, sizeof(why), "overwrite 'My Look': id '%s' error '%s'", id, err);
+	}
+	if (!*why) {
+		rsave(ps, "../../evil", false, id, sizeof(id), err, sizeof(err));
+		char esc1[1200], esc2[1200];
+		snprintf(esc1, sizeof(esc1), "%s/obs-config/evil.json", out_dir);
+		snprintf(esc2, sizeof(esc2), "%s/obs-config/recur/evil.json", out_dir);
+		user_preset_path(path, sizeof(path), "evil");
+		if (*err || strncmp(id, "user/", 5) != 0 || strchr(id + 5, '/') || strstr(id, ".."))
+			snprintf(why, sizeof(why), "'../../evil': id '%s' error '%s'", id, err);
+		else if (os_file_exists(esc1) || os_file_exists(esc2) || !os_file_exists(path))
+			snprintf(why, sizeof(why), "'../../evil' was not written as %s", path);
+	}
+	if (!*why) {
+		rsave(ps, "CON", false, id, sizeof(id), err, sizeof(err));
+		if (*err || strcmp(id, "user/con-preset") != 0)
+			snprintf(why, sizeof(why), "'CON': id '%s' error '%s', want user/con-preset", id, err);
+	}
+	if (!*why) {
+		set_preset(ps, "factory/kali");
+		f = run_frames(ps, 5);
+		frame_free(&f);
+		rsave(ps, "Kali", true, id, sizeof(id), err, sizeof(err));
+		char *factory_after = os_quick_read_utf8_file(factory);
+		user_preset_path(path, sizeof(path), "kali");
+		if (*err || strcmp(id, "user/kali") != 0 || !os_file_exists(path))
+			snprintf(why, sizeof(why), "save 'Kali' over factory/kali: id '%s' error '%s'", id, err);
+		else if (!factory_before || !factory_after || strcmp(factory_before, factory_after) != 0)
+			snprintf(why, sizeof(why), "the factory kali.json changed");
+		bfree(factory_after);
+	}
+	if (!*why) {
+		if (rdelete(ps, "factory/kali") || !os_file_exists(factory))
+			snprintf(why, sizeof(why), "recur_delete(factory/kali) was not refused");
+	}
+	if (!*why) {
+		user_preset_path(path, sizeof(path), "my-look");
+		if (!rdelete(ps, "user/my-look") || os_file_exists(path))
+			snprintf(why, sizeof(why), "recur_delete(user/my-look) did not delete %s", path);
+	}
+	if (!*why) {
+		if (rdelete(ps, "user/../../evil"))
+			snprintf(why, sizeof(why), "recur_delete(user/../../evil) was accepted");
+	}
+	bfree(factory_before);
+	obs_source_release(ps);
+	ui_drain();
+	if (*why)
+		FAILF(c, "%s", why);
+	printf("PASS %s\n", c);
+}
+
+/* a plan-1 scene (patch + edited code + values, no preset) loads untouched and reads "(custom)"; a fresh
+ * source starts on the default preset */
+static void case_legacy_scene(void)
+{
+	const char *c = "legacy_scene";
+	char *text = read_patch("warp.glsl");
+	if (!text)
+		FAILF(c, "could not read patches/warp.glsl");
+	char *edited = insert_line(text, 1, "// my edit");
+	bfree(text);
+	compile_failed = 0;
+	compiled_ok = 0;
+	obs_data_t *s = obs_data_create();
+	obs_data_set_string(s, "patch", "warp.glsl");
+	obs_data_set_string(s, "code", edited);
+	obs_data_set_double(s, "zoom", 1.02);
+	obs_source_t *ls = obs_source_create("recur_source", "legacy", s, NULL);
+	obs_data_release(s);
+	if (!ls) {
+		free(edited);
+		FAILF(c, "obs_source_create returned NULL");
+	}
+	int blank = 0;
+	frame f = run_frames_counted(ls, 30, &blank);
+	frame_free(&f);
+	ui_drain();
+	obs_data_t *st = rstate(ls);
+	obs_data_t *set = obs_source_get_settings(ls);
+	char why[600] = "";
+	if (!st)
+		snprintf(why, sizeof(why), "no recur_state");
+	else if (compile_failed || !compiled_ok)
+		snprintf(why, sizeof(why), "the edited code did not compile: %s", last_fail);
+	else if (blank)
+		snprintf(why, sizeof(why), "%d blank frames", blank);
+	else if (strcmp(obs_data_get_string(set, "code"), edited) != 0)
+		snprintf(why, sizeof(why), "the edited code was replaced");
+	else if (fabs(obs_data_get_double(set, "zoom") - 1.02) > 1e-9)
+		snprintf(why, sizeof(why), "zoom is %g, want 1.02", obs_data_get_double(set, "zoom"));
+	else if (strcmp(st_str(st, "preset_name"), "(custom)") != 0)
+		snprintf(why, sizeof(why), "preset_name '%s', want (custom)", st_str(st, "preset_name"));
+	else if (strcmp(st_str(st, "patch"), "warp.glsl") != 0)
+		snprintf(why, sizeof(why), "patch '%s', want warp.glsl", st_str(st, "patch"));
+	obs_data_release(set);
+	obs_data_release(st);
+	obs_source_release(ls);
+	free(edited);
+	if (!*why) {
+		obs_source_t *fresh = obs_source_create("recur_source", "fresh", NULL, NULL);
+		f = run_frames(fresh, 5);
+		frame_free(&f);
+		ui_drain();
+		st = fresh ? rstate(fresh) : NULL;
+		set = fresh ? obs_source_get_settings(fresh) : NULL;
+		if (!st || strcmp(st_str(st, "preset"), "factory/default") != 0 ||
+		    strcmp(obs_data_get_string(set, "preset"), "factory/default") != 0)
+			snprintf(why, sizeof(why), "a fresh source: state preset '%s', settings preset '%s', want factory/default",
+				 st_str(st, "preset"), set ? obs_data_get_string(set, "preset") : "");
+		obs_data_release(set);
+		obs_data_release(st);
+		obs_source_release(fresh);
+	}
+	if (*why)
+		FAILF(c, "%s", why);
+	printf("PASS %s\n", c);
+}
+
 static obs_module_t *load(const char *bin, const char *data)
 {
 	obs_module_t *mod = NULL;
@@ -1348,7 +2021,13 @@ int main(int argc, char **argv)
 		       {"alpha_mode", case_alpha_mode},
 		       {"input_cycle", case_input_cycle},
 		       {"all_patches", case_all_patches},
-		       {"dark_input", case_dark_input}};
+		       {"dark_input", case_dark_input},
+		       {"presets_apply", case_presets_apply},
+		       {"preset_edited", case_preset_edited},
+		       {"morph_same_patch", case_morph_same_patch},
+		       {"morph_retarget", case_morph_retarget},
+		       {"preset_save", case_preset_save},
+		       {"legacy_scene", case_legacy_scene}};
 	int ran = 0;
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		/* later cases build on default_runs' source */

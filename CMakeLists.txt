@@ -122,7 +122,7 @@ if(RECUR_BUILD_PLUGIN AND WIN32)
 endif()
 
 if(RC_OBS_OK)
-  rc_obs_module(recur data src/obs/recur_module.c src/obs/recur_source.c)
+  rc_obs_module(recur data src/obs/recur_module.c src/obs/recur_source.c src/obs/recur_presets.c)
   if(RECUR_BUILD_DOCK AND APPLE)
     set(QT_INC "${CMAKE_SOURCE_DIR}/deps/qt6/lib")
     if(EXISTS "${QT_INC}/QtWidgets.framework/Headers" AND EXISTS "${OBS_SRC}/frontend/api/obs-frontend-api.h")
