@@ -1,0 +1,18 @@
+{
+  "name": "Mandala — Lotus",
+  "patch": "mandala.glsl",
+  "values": {
+    "macro1": 0.167,
+    "macro2": 1.0,
+    "macro3": 1.0,
+    "macro4": 0.88,
+    "macro5": 0.2,
+    "macro6": 0.0,
+    "macro7": 0.5,
+    "u.hueStep": 0.07,
+    "u.jewels": 0.6
+  },
+  "tags": [
+    "geometric"
+  ]
+}

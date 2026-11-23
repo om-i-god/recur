@@ -1,0 +1,17 @@
+{
+  "name": "Ink — Tidepool",
+  "patch": "ink.glsl",
+  "values": {
+    "macro1": 0.6,
+    "macro2": 0.65,
+    "macro3": 0.75,
+    "macro4": 0.17,
+    "macro5": 1.0,
+    "macro6": 0.75,
+    "u.waterHue": 0.48,
+    "u.inkSpread": 0.55
+  },
+  "tags": [
+    "fluid"
+  ]
+}

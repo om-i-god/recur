@@ -1,0 +1,15 @@
+{
+  "name": "Chrome",
+  "patch": "chrome.glsl",
+  "values": {
+    "macro1": 0.5,
+    "macro2": 0.55,
+    "macro3": 0.3,
+    "macro4": 0.5,
+    "macro5": 0.0,
+    "macro6": 0.15
+  },
+  "tags": [
+    "liquid"
+  ]
+}

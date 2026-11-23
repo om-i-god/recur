@@ -1,0 +1,16 @@
+{
+  "name": "Mandala",
+  "patch": "mandala.glsl",
+  "values": {
+    "macro1": 0.333,
+    "macro2": 0.5,
+    "macro3": 0.4,
+    "macro4": 0.5,
+    "macro5": 0.4,
+    "macro6": 0.4,
+    "macro7": 0.7
+  },
+  "tags": [
+    "geometric"
+  ]
+}

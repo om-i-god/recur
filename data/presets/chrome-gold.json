@@ -1,0 +1,16 @@
+{
+  "name": "Chrome — Molten Gold",
+  "patch": "chrome.glsl",
+  "values": {
+    "macro1": 0.35,
+    "macro2": 0.8,
+    "macro3": 0.2,
+    "macro4": 0.85,
+    "macro5": 1.0,
+    "macro6": 0.3,
+    "u.envSpread": 0.15
+  },
+  "tags": [
+    "liquid"
+  ]
+}

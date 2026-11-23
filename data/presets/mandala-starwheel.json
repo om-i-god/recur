@@ -1,0 +1,19 @@
+{
+  "name": "Mandala — Star Wheel",
+  "patch": "mandala.glsl",
+  "values": {
+    "macro1": 1.0,
+    "macro2": 0.3,
+    "macro3": 0.0,
+    "macro4": 0.15,
+    "macro5": 1.0,
+    "macro6": 1.0,
+    "macro7": 1.0,
+    "u.outline": 1.0,
+    "u.hueStep": 0.33,
+    "zoom": 1.03
+  },
+  "tags": [
+    "geometric"
+  ]
+}

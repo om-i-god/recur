@@ -1,0 +1,17 @@
+{
+  "name": "Chrome — Mercury Beads",
+  "patch": "chrome.glsl",
+  "values": {
+    "macro1": 0.75,
+    "macro2": 1.0,
+    "macro3": 0.9,
+    "macro4": 0.3,
+    "macro5": 0.0,
+    "macro6": 0.0,
+    "u.bands": 1.0,
+    "u.glint": 1.6
+  },
+  "tags": [
+    "liquid"
+  ]
+}

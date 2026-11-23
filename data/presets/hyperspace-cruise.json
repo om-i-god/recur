@@ -1,0 +1,18 @@
+{
+  "name": "Hyperspace — Cruise",
+  "patch": "hyperspace.glsl",
+  "values": {
+    "macro1": 0.08,
+    "macro2": 1.0,
+    "macro3": 0.0,
+    "macro4": 0.82,
+    "macro5": 1.0,
+    "macro6": 1.0,
+    "u.rushOut": 1.0,
+    "u.starHueSpread": 1.0,
+    "decay": 0.9
+  },
+  "tags": [
+    "space"
+  ]
+}

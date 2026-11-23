@@ -1103,7 +1103,8 @@ static void case_all_patches(void)
 	static const char *const shipped[] = {"default.glsl",  "kali.glsl",     "warp.glsl",      "mirror.glsl",
 						      "reaction.glsl", "marble.glsl",   "truchet.glsl",   "cells.glsl",
 						      "plasma.glsl",   "tunnel.glsl",   "flame.glsl",     "julia.glsl",
-						      "datamosh.glsl", "slitscan.glsl", "pixelsort.glsl", "crt.glsl"};
+						      "datamosh.glsl", "slitscan.glsl", "pixelsort.glsl", "crt.glsl",
+						      "ink.glsl",      "hyperspace.glsl", "chrome.glsl",   "mandala.glsl"};
 	/* input-processing looks: also run with a test picture bound as their input */
 	static const char *const input_patches[] = {"mirror", "datamosh", "slitscan", "pixelsort", "crt"};
 	for (size_t k = 0; k < sizeof(shipped) / sizeof(shipped[0]); k++) {

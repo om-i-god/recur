@@ -1,0 +1,17 @@
+{
+  "name": "Hyperspace — Ion Storm",
+  "patch": "hyperspace.glsl",
+  "values": {
+    "macro1": 1.0,
+    "macro2": 0.3,
+    "macro3": 1.0,
+    "macro4": 0.3,
+    "macro5": 1.0,
+    "macro6": 0.7,
+    "u.starHueSpread": 0.6,
+    "u.starSize": 1.6
+  },
+  "tags": [
+    "space"
+  ]
+}
