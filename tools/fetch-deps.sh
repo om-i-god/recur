@@ -16,7 +16,19 @@ git -C deps/obs-studio sparse-checkout add frontend/api >/dev/null 2>&1 || true
 # the obs-deps qt6 build below is Qt 6.11.1. Only headers are used: the dock links OBS.app's own frameworks.
 QT_DEPS_TAG="${QT_DEPS_TAG:-2026-06-25}"
 if [ ! -d deps/qt6/lib/QtCore.framework ]; then
-  mkdir -p deps/qt6
-  curl -sL "https://github.com/obsproject/obs-deps/releases/download/$QT_DEPS_TAG/macos-deps-qt6-$QT_DEPS_TAG-arm64.tar.xz" | tar -xJ -C deps/qt6
+  QT_URL="https://github.com/obsproject/obs-deps/releases/download/$QT_DEPS_TAG/macos-deps-qt6-$QT_DEPS_TAG-arm64.tar.xz"
+  QT_TMP="$(mktemp -d)"
+  trap 'rm -rf "$QT_TMP"' EXIT
+  rm -rf deps/qt6
+  if ! curl -fSL --retry 2 -o "$QT_TMP/qt6.tar.xz" "$QT_URL"; then
+    echo "error: could not download Qt headers from $QT_URL (check QT_DEPS_TAG=$QT_DEPS_TAG)" >&2
+    exit 1
+  fi
+  mkdir -p "$QT_TMP/x"
+  if ! tar -xJf "$QT_TMP/qt6.tar.xz" -C "$QT_TMP/x" || [ ! -d "$QT_TMP/x/lib/QtCore.framework" ]; then
+    echo "error: downloaded Qt archive is invalid or lacks lib/QtCore.framework ($QT_URL)" >&2
+    exit 1
+  fi
+  mv "$QT_TMP/x" deps/qt6
 fi
 echo "deps ready (obs-studio $OBS_VERSION headers + frontend api + Qt 6.11.1 headers + simde)"
