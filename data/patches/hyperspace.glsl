@@ -12,11 +12,11 @@
 
 // @group Warp
 uniform float warpSpeed = 0.5; // @range 0 1 @macro 1 @label "Warp Speed"
-uniform float starDensity = 0.6; // @range 0 1 @macro 2 @label "Star Density"
+uniform float starDensity = 0.5; // @range 0 1 @macro 2 @label "Star Density"
 uniform float streak = 0.5; // @range 0 1 @macro 3 @label "Streak Length"
 uniform float hyperPalette = 0.5; // @range 0 1 @macro 4 @label "Palette"
-uniform float nebula = 0.6; // @range 0 1 @macro 5 @label "Nebula"
-uniform float wander = 0.4; // @range 0 1 @macro 6 @label "Vanishing Point Wander"
+uniform float nebula = 0.5; // @range 0 1 @macro 5 @label "Nebula"
+uniform float wander = 0.5; // @range 0 1 @macro 6 @label "Vanishing Point Wander"
 // @group Stars
 uniform float starSize = 1.0; // @range 0.4 2.5 @step 0.05 @label "Star Size"
 uniform float starHueSpread = 0.3; // @range 0 1 @step 0.01 @label "Star Hue Spread"

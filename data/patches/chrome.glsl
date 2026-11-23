@@ -1,24 +1,25 @@
-// Chrome: a pool of liquid metal, like mercury or the T-1000. Heavy blobs well up and slide
-// through the surface while ripples run across it, and every curve mirrors a vivid studio
-// around it: a hot coloured horizon, a saturated sky and floor, bright softbox bands that slide
-// over the bulges and white glints on the crests. The metal is always reflecting colour, never
-// grey. The feedback leaves a liquid ghost of the last frames behind the moving metal.
+// Chrome: a pool of liquid metal, like mercury or the T-1000. Heavy beads well up and slide
+// through the surface while ripples run across it, and every curve mirrors a vivid chrome
+// studio: a white-hot horizon snapping to a dark floor, a vivid checkerboard floor whose
+// squares bend and stretch over each swell, light bars in the sky that wrap the bulges in crisp
+// bright contour lines, bright fresnel rims and sharp specular stars. The metal is always
+// reflecting colour, never grey. The feedback leaves a faint liquid ghost behind the motion.
 // Core controls: Zoom / Rotate pull and turn the liquid ghost, Decay sets how long it lasts,
 // Hue Shift turns its colour, Input Mix shows the input over the metal.
 // Macros: 1 flow speed, 2 blobs (flat pool > heavy droplets), 3 ripples, 4 environment colour,
-// 5 metal tint (mercury > gold), 6 liquid smear.
+// 5 metal tint (cool steel > mercury > gold), 6 liquid smear.
 
 // @group Metal
 uniform float flow = 0.5; // @range 0 1 @macro 1 @label "Flow Speed"
-uniform float blobs = 0.55; // @range 0 1 @macro 2 @label "Blobs (Pool > Droplets)"
-uniform float ripple = 0.3; // @range 0 1 @macro 3 @label "Ripples"
+uniform float blobs = 0.5; // @range 0 1 @macro 2 @label "Blobs (Pool > Droplets)"
+uniform float ripple = 0.5; // @range 0 1 @macro 3 @label "Ripples"
 uniform float envHue = 0.5; // @range 0 1 @macro 4 @label "Environment Colour"
-uniform float metalTint = 0.0; // @range 0 1 @macro 5 @label "Metal Tint (Mercury > Gold)"
-uniform float smear = 0.15; // @range 0 1 @macro 6 @label "Liquid Smear"
+uniform float metalTint = 0.5; // @range 0 1 @macro 5 @label "Metal Tint (Cool > Mercury > Gold)"
+uniform float smear = 0.5; // @range 0 1 @macro 6 @label "Liquid Smear"
 // @group Environment
 uniform float bands = 0.6; // @range 0 1 @step 0.05 @label "Softbox Bands"
 uniform float glint = 0.8; // @range 0 2 @step 0.05 @label "Glints"
-uniform float relief = 1.0; // @range 0.3 2 @step 0.05 @label "Relief"
+uniform float relief = 1.6; // @range 0.3 2 @step 0.05 @label "Relief"
 uniform float envSpread = 0.35; // @range 0 0.6 @step 0.01 @label "Ground Hue Offset"
 
 // the surface's slope (dh/dx, dh/dy), worked out analytically so it costs one pass
@@ -69,28 +70,35 @@ vec3 cr_deep(float hue, float s, float v)
 
 vec3 cr_env(vec3 r, float h)
 {
-	// the classic chrome studio, in saturated colour: a hot ground that brightens toward a hard
-	// horizon, a dark ridge line just above it, then a sky running from pale hot colour at the
-	// horizon to deep colour overhead; the hues turn slowly around the room
+	// the classic chrome studio, in saturated colour. Above the horizon the sky runs from a
+	// white-hot glow at the horizon through vivid colour to deep colour overhead; at the horizon
+	// it snaps to a dark saturated ground that brightens again toward the floor below. That hard
+	// bright-over-dark split, bent by every curve, is what makes the metal read as a mirror.
 	float el = r.y;
 	float az = atan(r.x, r.z + 0.6);
-	float hz = h + 0.06 * sin(az * 2.0);
-	vec3 zenith = cr_deep(hz + 0.2, 0.95, 0.8);
-	vec3 skyMid = hsv2rgb(vec3(fract(hz + 0.08), 0.9, 1.0));
-	vec3 skyLow = hsv2rgb(vec3(fract(hz - 0.02), 0.55, 1.0));
-	vec3 groundFar = hsv2rgb(vec3(fract(hz + envSpread + 0.2), 0.85, 1.0));
-	vec3 groundNear = cr_deep(hz + envSpread + 0.05, 1.0, 0.32);
-	vec3 c = mix(skyLow, skyMid, smoothstep(0.02, 0.3, el));
-	c = mix(c, zenith, smoothstep(0.3, 0.9, el));
-	// dark ridge above the horizon
-	float ridge = smoothstep(0.0, 0.01, el) * smoothstep(0.04 + 0.02 * sin(az * 9.0), 0.028, el);
-	c = mix(c, cr_deep(hz + 0.14, 1.0, 0.4), ridge * 0.9);
-	vec3 g = mix(groundFar, groundNear, smoothstep(-0.02, -0.35, el));
-	c = mix(g, c, smoothstep(-0.006, 0.006, el));
-	c += vec3(1.0, 0.97, 0.9) * exp(-abs(el + 0.004) * 140.0) * 0.7;
-	// softbox bands sliding around the room
-	float sb = smoothstep(0.6, 0.92, sin(az * 5.0 + iTime * 0.3)) * smoothstep(0.35, 0.5, el);
-	c = mix(c, hsv2rgb(vec3(fract(hz + 0.04), 0.3, 1.0)), sb * bands * 0.9);
+	float hz = h + 0.05 * sin(az * 2.0);
+	vec3 glow = hsv2rgb(vec3(fract(hz - 0.03), 0.3, 1.0));
+	vec3 skyMid = hsv2rgb(vec3(fract(hz + 0.04), 0.95, 1.0));
+	vec3 zenith = cr_deep(hz + 0.16, 1.0, 0.55);
+	vec3 c = mix(glow, skyMid, smoothstep(0.0, 0.14, el));
+	c = mix(c, zenith, smoothstep(0.22, 0.8, el));
+	// the floor: a vivid checkerboard running off to the horizon, so its lines bend and
+	// stretch over every curve of the metal
+	vec3 gDark = cr_deep(hz + envSpread + 0.1, 1.0, 0.3);
+	vec3 gLit = hsv2rgb(vec3(fract(hz + envSpread), 0.95, 1.0));
+	float dn = max(-el, 0.03);
+	vec2 fl = vec2(r.x, r.z) / dn * 0.5 + vec2(0.0, iTime * 0.15);
+	vec2 cf = fract(fl) - 0.5;
+	float ck = clamp(cf.x * cf.y * 60.0, -1.0, 1.0);
+	float fade = smoothstep(0.03, 0.15, -el);
+	vec3 g = mix(gDark, gLit, 0.5 + 0.5 * ck * fade);
+	g = mix(gDark, g, smoothstep(0.0, 0.06, -el));
+	c = mix(g, c, smoothstep(-0.004, 0.004, el));
+	// light bars: crisp horizontal strips in the sky that wrap around every swell as sharp
+	// contour lines, and softboxes sliding around the room
+	float bar = smoothstep(0.035, 0.025, abs(el - 0.3)) + smoothstep(0.03, 0.02, abs(el - 0.55));
+	float sb = smoothstep(0.8, 0.95, sin(az * 5.0 + iTime * 0.3)) * smoothstep(0.15, 0.2, el) * smoothstep(0.7, 0.62, el);
+	c = mix(c, hsv2rgb(vec3(fract(hz - 0.03), 0.2, 1.0)), clamp(bar * bands + sb * bands, 0.0, 1.0));
 	return c;
 }
 
@@ -105,15 +113,18 @@ vec4 generate(vec2 uv)
 	vec3 v = normalize(vec3(0.0, 0.16, -1.0));
 	vec3 r = v - 2.0 * dot(v, n) * n;
 	vec3 c = cr_env(r, envHue + 0.1 * sin(iTime * 0.05));
-	// metal tint: mercury reflects as-is, gold warms everything
-	vec3 gold = vec3(1.0, 0.78, 0.32);
-	c = mix(c, c * gold * 1.25, metalTint);
-	// grazing slopes catch less light: the darker rims model each swell's shape
-	c *= 0.6 + 0.4 * n.z * n.z * n.z;
-	// crest glints
-	vec3 sun = normalize(vec3(-0.35, 0.55, 0.75));
-	float sp = pow(max(dot(r, sun), 0.0), 120.0) + pow(max(dot(r, normalize(vec3(0.5, 0.3, 0.8))), 0.0), 300.0);
-	c += vec3(1.0) * sp * glint * 1.5;
+	// metal tint: mercury (the middle) reflects as-is, steel cools and gold warms everything
+	float tint = metalTint * 2.0 - 1.0;
+	c = mix(c, c * vec3(1.0, 0.78, 0.32) * 1.25, max(tint, 0.0));
+	c = mix(c, c * vec3(0.6, 0.85, 1.0) * 1.15, max(-tint, 0.0));
+	// bright rims where the surface turns away (fresnel), tinted by the sky
+	float fr = pow(1.0 - n.z, 2.0);
+	c += hsv2rgb(vec3(fract(envHue - 0.03), 0.35, 1.0)) * fr * 1.6;
+	// crisp specular stars from three studio lights
+	float sp = pow(max(dot(r, normalize(vec3(-0.35, 0.55, 0.75))), 0.0), 400.0);
+	sp += pow(max(dot(r, normalize(vec3(0.5, 0.3, 0.8))), 0.0), 600.0);
+	sp += pow(max(dot(r, normalize(vec3(0.1, 0.75, 0.65))), 0.0), 900.0);
+	c += vec3(1.0) * min(sp * 3.0, 1.5) * glint;
 	return vec4(c, 1.0);
 }
 
@@ -124,7 +135,7 @@ vec4 feedback(vec2 uv)
 	vec3 c = prev(sp).rgb * decay;
 	c = hue_rotate(c, hueShift);
 	vec3 g = gen(uv).rgb;
-	c = mix(g, c, smear * 0.75);
+	c = mix(g, c, smear * 0.3);
 	vec4 inp = input(uv);
 	c = mix(c, inp.rgb, inputMix * inp.a);
 	return vec4(c, 1.0);

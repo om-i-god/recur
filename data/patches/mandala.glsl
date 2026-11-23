@@ -10,13 +10,13 @@
 // (round > pointed), 7 halo length.
 
 // @group Mandala
-uniform float petals = 8.0; // @range 4 16 @macro 1 @label "Petals"
+uniform float petals = 10.0; // @range 4 16 @macro 1 @label "Petals"
 uniform float breathing = 0.5; // @range 0 1 @macro 2 @label "Breathing"
-uniform float rings = 5.0; // @range 3 8 @macro 3 @label "Rings"
+uniform float rings = 5.5; // @range 3 8 @macro 3 @label "Rings"
 uniform float mandalaPalette = 0.5; // @range 0 1 @macro 4 @label "Palette"
-uniform float spin = 0.4; // @range 0 1 @macro 5 @label "Counter-Spin"
-uniform float petalShape = 0.4; // @range 0 1 @macro 6 @label "Petal Shape (Round > Pointed)"
-uniform float haloKeep = 0.94; // @range 0.8 1 @macro 7 @label "Halo Length"
+uniform float spin = 0.5; // @range 0 1 @macro 5 @label "Counter-Spin"
+uniform float petalShape = 0.5; // @range 0 1 @macro 6 @label "Petal Shape (Round > Pointed)"
+uniform float haloKeep = 0.9; // @range 0.8 1 @macro 7 @label "Halo Length"
 // @group Ornament
 uniform float size = 1.0; // @range 0.5 1.6 @step 0.05 @label "Size"
 uniform float outline = 0.5; // @range 0 1 @step 0.05 @label "Outline Weight"

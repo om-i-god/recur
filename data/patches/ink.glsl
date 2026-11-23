@@ -1,24 +1,26 @@
-// Ink: drops of ink falling into clear water. Each drop lands, blooms outward in a billowing
-// cauliflower cloud with a dense dark rim, and keeps spreading and curling in the current while
-// new drops land elsewhere. The inks are real dyes: where two clouds overlap their colours mix
-// the way ink does (magenta into cyan makes violet), and over time the water clears again.
-// The feedback buffer holds how much of each dye sits in the water; the output lights it
-// against a pale, tinted water ground.
+// Ink: vivid dyes blooming in coloured water. The tank opens already full of ink (eight mature
+// blooms are poured in the moment the buffer starts empty), then new drops keep landing: each
+// blooms outward in a billowing cauliflower cloud with a dense rim and spreads and curls in the
+// current. The inks are real dyes: where two clouds overlap their colours mix the way ink does
+// (magenta into cyan makes violet), and over time the water clears again.
+// The feedback buffer holds how much of each dye sits in the water (its corner texel keeps the
+// tank's clock); the output lays the ink over the water, which runs from pale clear water to
+// deep saturated colour (vivid blue-violet by default).
 // Core controls: Zoom slowly spreads the ink outward from the centre and Rotate swirls it (both
 // softened by Spread so the clouds stay legible), Decay (softened by Clearing) sets how fast the
 // water clears, Hue Shift turns the dyes' colour, Input Mix pours the input's darker colours in
 // as ink.
-// Macros: 1 drop rate, 2 bloom size, 3 current, 4 palette, 5 water tint, 6 ink strength.
+// Macros: 1 drop rate, 2 bloom size, 3 current, 4 palette, 5 water (clear > deep), 6 ink strength.
 
 // @group Ink
 uniform float dropRate = 0.5; // @range 0 1 @macro 1 @label "Drop Rate"
 uniform float bloomSize = 0.5; // @range 0 1 @macro 2 @label "Bloom Size"
-uniform float current = 0.45; // @range 0 1 @macro 3 @label "Current"
+uniform float current = 0.5; // @range 0 1 @macro 3 @label "Current"
 uniform float inkPalette = 0.5; // @range 0 1 @macro 4 @label "Palette"
-uniform float waterTint = 0.35; // @range 0 1 @macro 5 @label "Water Tint"
-uniform float inkStrength = 0.6; // @range 0 1 @macro 6 @label "Ink Strength"
+uniform float waterTint = 0.5; // @range 0 1 @macro 5 @label "Water Tint (Clear > Deep)"
+uniform float inkStrength = 0.5; // @range 0 1 @macro 6 @label "Ink Strength"
 // @group Water
-uniform float waterHue = 0.12; // @range 0 1 @step 0.01 @label "Water Hue"
+uniform float waterHue = 0.68; // @range 0 1 @step 0.01 @label "Water Hue"
 uniform float clearing = 0.06; // @range 0 1 @step 0.01 @label "Clearing (Decay Strength)"
 uniform float spread = 0.3; // @range 0 1 @step 0.05 @label "Spread (Zoom / Rotate Strength)"
 uniform float diffuse = 0.5; // @range 0 1 @step 0.05 @label "Diffusion"
@@ -38,7 +40,7 @@ vec4 generate(vec2 uv)
 {
 	float asp = iResolution.x / iResolution.y;
 	vec2 p = uv * vec2(asp, 1.0);
-	float period = mix(6.0, 1.4, dropRate);
+	float period = mix(5.0, 1.2, dropRate);
 	vec3 add = vec3(0.0);
 	for (int i = 0; i < 6; i++) {
 		float fi = float(i);
@@ -70,10 +72,46 @@ vec4 generate(vec2 uv)
 	return vec4(min(add, vec3(1.0)), 1.0);
 }
 
+// a tank already full of ink: eight mature blooms on a jittered grid, poured in the first
+// frames after the buffer starts empty (a new patch, a new size), so the patch never opens on
+// bare water
+vec3 ink_prepour(vec2 uv, float seed)
+{
+	float asp = iResolution.x / iResolution.y;
+	vec2 p = uv * vec2(asp, 1.0);
+	vec3 a = vec3(0.0);
+	for (int i = 0; i < 8; i++) {
+		float fi = float(i);
+		vec2 s = vec2(fi * 3.7 + seed * 91.0, seed * 57.0 + fi * 1.3);
+		vec2 cell = vec2(mod(fi, 4.0), floor(fi / 4.0));
+		vec2 c = (cell + 0.25 + 0.5 * vec2(rc_hash(s), rc_hash(s + 2.3))) / vec2(4.0, 2.0) * vec2(asp, 1.0);
+		vec2 q = p - c;
+		float d = length(q);
+		float rmax = mix(0.1, 0.27, bloomSize) * (0.75 + 0.5 * rc_hash(s + 5.1));
+		if (d > rmax * 1.5)
+			continue;
+		vec2 dir = q / (d + 0.0001);
+		float lobes = noise(dir * 2.2 + s * 3.0) * 0.7 + noise(dir * 6.0 + s * 5.0) * 0.3;
+		float rad = rmax * (0.5 + 0.8 * lobes);
+		float inside = smoothstep(rad, rad * 0.7, d);
+		float rim = smoothstep(rad * 0.35, rad * 0.9, d);
+		float body = 0.4 + 0.9 * noise(q * 18.0 + s * 11.0);
+		float k = floor(rc_hash(s + 9.3) * 3.0);
+		a += (vec3(1.0) - ink_dye(k)) * inside * (0.5 + 1.0 * rim) * body * 1.6;
+	}
+	return a;
+}
+
 vec4 feedback(vec2 uv)
 {
 	float f60 = iDelta * 60.0;
 	vec2 px = 1.0 / iResolution;
+	// the corner texel is the tank's clock: seconds since the buffer was empty, and a seed
+	vec3 clk = prev(px * 0.5).rgb;
+	float age = clk.r;
+	float seed = clk.g > 0.0 ? clk.g : fract(iTime * 0.37) + 0.05;
+	if (uv.x < px.x && uv.y < px.y)
+		return vec4(min(age + iDelta, 2.0), seed, 0.0, 1.0);
 	vec2 d = uv - 0.5;
 	// core Zoom / Rotate, softened: the whole tank turns and spreads slowly
 	vec2 p = rot(d, rotate * spread) / mix(1.0, zoom, spread) + 0.5;
@@ -101,6 +139,8 @@ vec4 feedback(vec2 uv)
 	a += gen(uv).rgb * 0.13 * f60;
 	vec4 inp = input(uv);
 	a += (vec3(1.0) - inp.rgb) * inp.a * inputMix * 0.06 * f60;
+	if (age < 0.12)
+		a = max(a, ink_prepour(uv, seed));
 	a = min(a, vec3(5.0));
 	return vec4(a, 1.0);
 }
@@ -108,20 +148,28 @@ vec4 feedback(vec2 uv)
 vec4 output(vec2 uv)
 {
 	vec2 px = 1.5 / iResolution;
-	vec3 a = prev(uv).rgb;
-	// cloud edges hold the densest dye: darken where the density changes fast
-	vec3 gx = prev(uv + vec2(px.x, 0.0)).rgb - a;
-	vec3 gy = prev(uv + vec2(0.0, px.y)).rgb - a;
+	// the clock texel shows its neighbour's ink
+	vec2 su = max(uv, 2.0 / iResolution);
+	vec3 a = prev(su).rgb;
+	// cloud edges hold the densest dye: thicken the ink where the density changes fast
+	vec3 gx = prev(su + vec2(px.x, 0.0)).rgb - a;
+	vec3 gy = prev(su + vec2(0.0, px.y)).rgb - a;
 	vec3 edge = sqrt(gx * gx + gy * gy);
 	a += edge * rimDark * 5.0;
-	vec3 water = hsv2rgb(vec3(waterHue, 0.08 + 0.45 * waterTint, 1.0));
-	vec3 c = water * exp(-a * (0.8 + 2.4 * inkStrength));
-	// keep deep ink saturated, never sludge: lift the value of heavily inked water
-	vec3 hv = rgb2hsv(c);
-	float dens = 1.0 - exp(-dot(a, vec3(0.333)));
-	hv.y = min(1.0, hv.y * (1.0 + 0.6 * dens));
-	hv.z = max(hv.z, 0.3 + 0.3 * dens * hv.y);
-	c = hsv2rgb(hv);
+	float k = 0.8 + 2.4 * inkStrength;
+	// the ink's own colour (the dyes mixed as on white paper) and how thickly it covers
+	vec3 pig = exp(-a * k);
+	float cover = smoothstep(0.25, 0.9, 1.0 - exp(-max(a.r, max(a.g, a.b)) * k * 1.3));
+	vec3 hv = rgb2hsv(pig);
+	hv.y = min(1.0, hv.y * 1.2);
+	hv.z = max(hv.z, 0.4);
+	pig = hsv2rgb(hv);
+	// the water: Water Tint runs from pale clear water (0) through vivid colour (the middle) to
+	// deep colour (1), with a slow
+	// shimmer of light through it
+	float sh = noise(uv * vec2(5.0, 3.0) + vec2(iTime * 0.05, iTime * 0.03));
+	vec3 water = hsv2rgb(vec3(fract(waterHue + 0.04 * (sh - 0.5)), min(1.0, 0.1 + 1.8 * waterTint), mix(1.0, 0.3, waterTint) * (0.9 + 0.2 * sh)));
+	vec3 c = mix(water, pig, cover);
 	float l = luma(c);
 	c = mix(vec3(l), c, saturation) * brightness;
 	return vec4(c, 1.0);
