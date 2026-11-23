@@ -5,9 +5,9 @@ source that generates its own imagery, folds it back through itself once per fra
 the result with sliders, eight macros and editable patch code. It can also pull any other OBS source
 into the loop.
 
-![Recur patches: default, kali, warp, mirror, mirror with an input source](docs/contact.png)
+![Recur's 20 patches at their defaults, plus the five input-processing patches fed a test picture](docs/contact.png)
 
-*Top row: default, kali, warp. Bottom row: mirror (generated), mirror (with an input source).*
+*Every patch at its default preset; the bottom row runs the input-processing patches on a test picture.*
 
 ## Install (macOS)
 
@@ -16,7 +16,8 @@ sh tools/install.sh
 ```
 
 The script fetches the OBS headers on first run, builds the plugin and copies `recur.plugin` to
-`~/Library/Application Support/obs-studio/plugins`. Restart OBS, then **Sources > + > Recur**.
+`~/Library/Application Support/obs-studio/plugins`. Restart OBS, then **Sources > + > Recur**, and
+open the dock from **Docks > Recur**.
 
 ## How it works
 
@@ -33,38 +34,110 @@ properties. Edits compile once the code has rested for a moment, so typing stays
 that does not compile when OBS starts keeps its text and error, and the chosen bundled patch renders
 until it is fixed.
 
-## Controls
+## The Recur dock
 
-**Patch** picks one of the bundled patches: `default`, `kali`, `warp`, `mirror`. Picking a patch loads
-its code into the **Code** box.
+The dock is where Recur is played. It follows the Recur source selected in the current scene, and
+its **Source** picker lists every Recur source.
 
-**Core controls** are the same in every patch:
+- **Knobs.** Drag up or down to turn a knob; hold **Shift** for fine control. The scroll wheel nudges
+  one step per notch, and **double-click** puts a knob back to the selected preset's value. The value
+  shows under the label while you turn. Toggles are switches, colours are swatches that open a colour
+  picker, and integer controls snap.
+- **Feedback** holds the core knobs (Zoom, Rotate, Decay, Hue Shift, Saturation, Input Mix,
+  Brightness). A core knob the current patch never reads is dimmed.
+- **Macros** shows the eight macro knobs labelled with what each drives in the current patch (for
+  example "Fold Scale"); macro slots the patch leaves free are dimmed.
+- **Preset bar.** ◀ and ▶ step through the presets, and the list shows shipped presets and your
+  own in separate sections. Turning any knob marks the preset as edited with a dot after its name;
+  **Revert** puts every knob back to the preset. **Save** writes the knobs into the selected user
+  preset (on a shipped preset it acts as **Save as…**), **Save as…** makes a new user preset under a
+  name you choose (asking before it replaces one with the same name), and **Delete** removes a user
+  preset.
+- **Patch** folds open the current patch's own controls, grouped by the patch's `@group`s, as rows of
+  knobs that wrap to the dock's width. **Code** links to the code box in the source's Properties.
+- **Input** picks the source or scene fed into the loop.
+- **Frame time.** The readout beside the Source picker is the source's own render time per frame,
+  averaged over the last second (CPU-side time on macOS, where GPU timers are not available; GPU
+  time, turning amber over 8 ms, where they are). An amber **OBS is dropping frames** pill appears
+  when OBS has missed render frames in the last few seconds: try a lighter preset, a lower
+  resolution or fewer sources.
 
-| Group    | Controls                             |
-|----------|--------------------------------------|
-| Feedback | Zoom, Rotate, Decay                  |
-| Colour   | Hue Shift, Saturation                |
-| Source   | Input Mix                            |
-| Output   | Brightness                           |
-| Macros   | Macro 1 to Macro 8 (0 to 1)          |
+Everything the dock sets is a setting of the source, so it saves with the scene collection.
 
-**Macros** are mapped by each patch onto its most expressive parameters. The kali, warp and mirror
-patches list their macros in the header comment, and a macro can drive several uniforms.
+## Presets
 
-**Patch controls** appear below the core controls, one group per `@group`, generated from the
-annotated uniforms in the patch code.
+A preset is a whole look: a patch plus every knob, macro and patch-control value. Recur ships 56 of
+them, at least two per patch, and every patch's defaults are its first preset.
+
+- **Shipped presets** come inside the plugin (`data/presets/` in this repository).
+- **Your presets** are saved as JSON files in OBS's plugin config folder, on macOS
+  `~/Library/Application Support/obs-studio/plugin_config/recur/presets`. They survive restarts and
+  plugin updates. A user preset made from edited patch code carries its code with it.
+
+**Morph.** Picking a preset glides to it over the **Morph time** (2 s by default, 0 for instant).
+Within one patch, knobs and colours glide and switches and integer controls flip halfway through. A
+preset on another patch crossfades from the last frame of the old patch into the new one, which
+starts from a fresh feedback buffer. Stepping through presets mid-glide carries on smoothly from
+wherever the glide has got to.
+
+## The patches
+
+| Patch | What it looks like |
+|-------|--------------------|
+| `default` | Three soft colour orbs circling through fading trails; the plainest feedback loop. |
+| `kali` | A kaleidoscopic IFS fractal: glowing filaments on black, pulled outward in a rainbow tunnel. |
+| `warp` | Domain-warped noise drawn as bright marbled bands, bleeding and flowing like ink in water. |
+| `mirror` | A kaleidoscope for the input: mirrored wedges spun and drawn in toward the centre; drifting colour orbs with no input. |
+| `reaction` | Gray-Scott reaction-diffusion growing coral, fingerprints, mazes or dividing spots in glossy hot colour. |
+| `marble` | Marbled paper: four bold inks combed and swirled, split by bright flowing veins. |
+| `truchet` | A hex Truchet tiling of glossy tubes linked into endless loops that keep unzipping and re-linking. |
+| `cells` | Stained-glass Voronoi panes that melt downward in drips, then re-form. |
+| `plasma` | Old-school plasma in hard saturated bands, laced with swimming moiré fringes. |
+| `tunnel` | A flight down a twisting tiled neon tunnel toward a hot coloured core. |
+| `flame` | A fractal flame: curling arms of glowing smoke built up from three drifting maps. |
+| `julia` | An escape-time Julia set melting between dragons, spirals and dust, with orbit-trapped glowing tendrils. |
+| `datamosh` | The broken-codec smear: blocks drag their old pixels along, tearing into rainbow fringes. Processes the input. |
+| `slitscan` | A slit-scan time smear: one line of the picture stamped over and over, stretching into stripes. Processes the input. |
+| `pixelsort` | Glitch-art pixel sorting, shimmering in streaks wherever brightness falls in a band. Processes the input. |
+| `crt` | An old tube television: scanlines, aperture grille, colour bleed, bloom and a slipping vertical hold. Processes the input. |
+| `ink` | Vivid dyes blooming in coloured water, the clouds mixing where they overlap. |
+| `hyperspace` | The jump to lightspeed: stars stretching into long coloured streaks out of a drifting vanishing point. |
+| `chrome` | A pool of liquid mercury mirroring a vivid chrome studio. |
+| `mandala` | A breathing radial ornament of petal rings on a sunburst ground. |
+
+Every patch looks complete without an input. **Input Mix** brings an input into any patch in that
+patch's own way, as its header comment describes (shown through the fringes in `plasma`, sowing growth
+in `reaction`, and so on); in `mirror` it mixes the kaleidoscoped input into the trails. `datamosh`,
+`slitscan`, `pixelsort` and `crt` process the input itself: their **Input Feed** control (1 by
+default) puts the picked input into the effect at once, and **Input Mix** lays the clean, unprocessed
+input back over the result.
+
+A few patches temper the core Zoom and Rotate so their structure holds together, and give you a
+control for how much: **Zoom Pull** in `marble`, `cells`, `flame` and `datamosh`, **Core Drift
+Amount** in `reaction`, and **Spread** in `ink`.
+
+## Properties
+
+The source's Properties set it up; the knobs live in the dock.
+
+**Preset** and **Morph time** choose the look and how fast it arrives.
 
 **Input source** pulls any OBS source or scene (camera, capture, media, a whole scene) into the loop.
-**Input Mix** sets how strongly it replaces the trails. A renamed input stays bound under its new
-name. If the input is removed, Recur keeps rendering without it and picks it up again when a source
-with that name appears. A scene that contains this Recur source is not used as its input.
+A renamed input stays bound under its new name. If the input is removed, Recur keeps rendering
+without it and picks it up again when a source with that name appears. A scene that contains this
+Recur source is not used as its input.
 
 **Resolution** sets the internal render size, independent of the source's size on the canvas: 540p,
-720p, 1080p, match canvas, or custom (up to 4096 on each side). 720p is the default. Use 1080p for lighter patches (the default
-patch is the lightest); heavier ones such as warp are happiest at 720p or 540p.
+720p, 1080p, match canvas, or custom (up to 4096 on each side). 720p is the default, and every patch
+is built to render within 8 ms per frame there. Use 1080p for lighter patches (the default patch is the
+lightest).
 
 **Transparency** is an optional output mode: tick *Transparent dark areas* and set *Threshold* and
-*Softness* to turn dark areas transparent, so the source can be keyed over other scenes. Output is opaque by default.
+*Softness* to turn dark areas transparent, so the source can be keyed over other scenes. Output is
+opaque by default.
+
+**Code** holds the current patch's code, live-editable. Compile errors show under it while the last
+good shader keeps rendering.
 
 ## Writing patches
 
@@ -73,7 +146,7 @@ the defaults.
 
 ```glsl
 // @group Feedback
-uniform float swirl = 0.01; // @range -0.05 0.05 @macro 1 @label "Swirl"
+uniform float swirl = 0.0; // @range -0.05 0.05 @macro 1 @label "Swirl"
 
 vec4 generate(vec2 uv) { ... }   // the patch's own imagery
 vec4 feedback(vec2 uv) {         // combine prev, gen and input
@@ -84,8 +157,12 @@ vec4 output(vec2 uv) { ... }     // grade, tonemap, vignette
 ```
 
 Use the core uniforms (`zoom`, `rotate`, `decay`, ...) in your own `feedback` and `output` so the
-core knobs mean the same thing in every patch. The four bundled patches in `data/patches/` are worked
-examples.
+core knobs mean the same thing in every patch. The 20 bundled patches in `data/patches/` are worked
+examples, each with a header comment describing its stages, core controls and macros.
+
+Declare at least four `@macro` uniforms so the dock's macro knobs have something to play. Set each
+macro-bound uniform's default to the midpoint of its `@range`: a macro knob starts at 0.5, which maps
+to the middle of the range, so the patch's look at its defaults is the look of its first preset.
 
 ### Built-ins
 
@@ -139,11 +216,11 @@ Patches are written in GLSL style and translated for OBS, so `vec2/3/4`, `mat2/3
 ```sh
 sh tools/fetch-deps.sh                      # OBS headers
 cmake -S . -B build && cmake --build build
-ctest --test-dir build                      # core unit tests
-build/recur_host_test build/recur.plugin out/host   # renders every patch headlessly to out/host/*.ppm
+ctest --test-dir build                      # core unit tests and the offscreen dock preview
+build/recur_host_test build/recur.plugin out/host   # renders every patch and preset headlessly to out/host/*.ppm
+sh tools/contact.sh out/host docs/contact.png        # the contact sheet above, from those snaps
 ```
 
 ## Roadmap
 
-Coming next: a dock with a live code editor, modulation (LFOs, audio reactivity, MIDI learn), and
-presets with morphing between them.
+Coming next: a code editor in the dock, and modulation (LFOs, audio reactivity, MIDI learn).
