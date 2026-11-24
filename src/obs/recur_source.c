@@ -180,6 +180,20 @@ static int rc_patch_name_ok(const char *name)
 	return name && *name && !strchr(name, '/') && !strchr(name, '\\') && !strstr(name, "..");
 }
 
+/* 1 when `code` is the shipped text of patch `name` (unedited) */
+static int rc_is_patch_text(const char *name, const char *code)
+{
+	if (!rc_patch_name_ok(name))
+		return 0;
+	struct dstr rel = {0};
+	dstr_printf(&rel, "patches/%s", name);
+	char *text = rc_module_read(rel.array);
+	dstr_free(&rel);
+	int same = text && !strcmp(text, code);
+	free(text);
+	return same;
+}
+
 static void rc_compute_size(recur_source *f)
 {
 	int w = 1280, h = 720;
@@ -910,6 +924,30 @@ static void rc_undo_push(recur_source *f, const char *seen, obs_data_t *st)
 	pthread_mutex_unlock(&f->state_mutex);
 }
 
+/* rc_undo_push for settings the dialog's Defaults has just cleared: what plays now is the render's own
+ * state (live values, the running patch and code) plus anything still pending */
+static void rc_undo_push_live(recur_source *f, const char *seen)
+{
+	rc_undo *u = &f->undo[f->undo_next];
+	f->undo_next = (f->undo_next + 1) % RC_UNDO;
+	rc_undo_free(u);
+	u->seen = bstrdup(seen ? seen : "");
+	u->ul = bzalloc(sizeof(*u->ul));
+	obs_enter_graphics();
+	if (f->ulist)
+		*u->ul = *f->ulist;
+	rc_values_live(f, &u->vals);
+	obs_leave_graphics();
+	pthread_mutex_lock(&f->state_mutex);
+	u->patch = bstrdup(f->patch_pending ? f->patch_pending : f->patch_name ? f->patch_name : RC_DEFAULT_PATCH);
+	u->code = bstrdup(f->code_pending ? f->code_pending : f->code_want ? f->code_want : "");
+	for (size_t i = 0; i < f->vals_pending.count; i++) {
+		const rc_value *v = &f->vals_pending.items[i];
+		rc_valueset_set(&u->vals, v->key, v->n, v->v, v->kind);
+	}
+	pthread_mutex_unlock(&f->state_mutex);
+}
+
 /* a remembered state that `want` + the settings bring back exactly (newest first), or NULL */
 static const rc_undo *rc_undo_match(recur_source *f, const char *want, obs_data_t *st)
 {
@@ -1063,10 +1101,14 @@ static void rc_update(void *data, obs_data_t *st)
 	/* presets: a changed `preset` is applied; revert re-applies the selected one at once */
 	pthread_mutex_lock(&f->state_mutex);
 	rc_settle_all(f);
+	/* no `preset` user value on a running source: the dialog's Defaults cleared the settings, which
+	 * selects (and plays) the default preset */
+	int cleared = !f->preset_pending && !f->creating && !obs_data_has_user_value(st, "preset");
 	const char *sp = f->preset_pending					   ? f->preset_pending
 			 : obs_data_has_user_value(st, "preset") ? obs_data_get_string(st, "preset")
-								   : NULL;
-	char *want = sp && (!f->preset_seen || strcmp(sp, f->preset_seen) != 0) ? bstrdup(sp) : NULL;
+			 : f->creating				   ? NULL
+								   : RC_DEFAULT_PRESET;
+	char *want = sp && (cleared || !f->preset_seen || strcmp(sp, f->preset_seen) != 0) ? bstrdup(sp) : NULL;
 	char *was = want && f->preset_seen ? bstrdup(f->preset_seen) : NULL;
 	if (want) {
 		bfree(f->preset_seen);
@@ -1084,15 +1126,19 @@ static void rc_update(void *data, obs_data_t *st)
 			fresh = !obs_data_has_user_value(st, rc_control_def_get((rc_control_id)i)->key);
 		rc_note_preset(f, fresh ? RC_DEFAULT_PRESET : "");
 		applied = fresh && rc_preset_apply(f, RC_DEFAULT_PRESET, 0, 1) == 0;
-	} else if (want && !f->creating && rc_undo_match(f, want, st)) {
+	} else if (want && !f->creating && !cleared && rc_undo_match(f, want, st)) {
 		rc_undo_restore(f, want, st); /* the properties dialog's Cancel */
 		applied = 1;
 	} else if (want && *want) {
 		/* a saved scene adopts its preset and keeps its own code and values */
 		int adopt = f->creating && has_code;
-		if (!f->creating)
+		if (cleared)
+			rc_undo_push_live(f, was);
+		else if (!f->creating)
 			rc_undo_push(f, was, st);
 		applied = rc_preset_apply(f, want, adopt, f->creating) == 0 && !adopt;
+		if (cleared)
+			rc_note_preset(f, want); /* written, so later updates read it as chosen */
 	} else if (want) {
 		if (!f->creating)
 			rc_undo_push(f, was, st);
@@ -1116,7 +1162,13 @@ static void rc_update(void *data, obs_data_t *st)
 		patch = bstrdup(RC_DEFAULT_PATCH);
 	}
 	int patch_changed = f->patch_name && strcmp(f->patch_name, patch) != 0;
-	int load = patch_changed || (!code && !*obs_data_get_string(st, "code"));
+	const char *set_code = obs_data_get_string(st, "code");
+	int load = !code && !*set_code;
+	int keep = 0; /* a new patch with code of its own (a Cancel replay, a scene): the code stays */
+	if (patch_changed && !load) {
+		load = code != NULL || rc_is_patch_text(f->patch_name, set_code);
+		keep = !load;
+	}
 	bfree(f->patch_name);
 	f->patch_name = patch;
 	if (load) {
@@ -1151,7 +1203,9 @@ static void rc_update(void *data, obs_data_t *st)
 	}
 	bfree(code);
 	/* the first load and a patch load compile now; an edit compiles once it rests (rc_tick) */
-	if (load || !f->code_seen)
+	if (keep)
+		f->fresh_start = f->effect != NULL;
+	if (load || keep || !f->code_seen)
 		rc_compile_wanted(f);
 	f->fresh_start = 0;
 

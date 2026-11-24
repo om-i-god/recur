@@ -2139,6 +2139,112 @@ static void case_preset_cancel(void)
 	printf("PASS %s\n", c);
 }
 
+/* the properties dialog's Defaults (clear + update) selects the default preset, not edited; Cancel then
+ * replays the settings from before (a user preset with its own code and an edited zoom): code, preset
+ * and edit all come back */
+static void case_defaults_cancel(void)
+{
+	const char *c = "defaults_cancel";
+	char path[1200], id[256], err[512], why[600] = "";
+	user_preset_path(path, sizeof(path), "my-code");
+	os_unlink(path);
+	obs_source_t *ps = preset_source("defaults_test", "factory/kali", 0.0);
+	if (!ps)
+		FAILF(c, "obs_source_create returned NULL");
+	frame f = run_frames(ps, 10);
+	frame_free(&f);
+	ui_drain();
+	obs_data_t *set = obs_source_get_settings(ps);
+	char *code = insert_line(obs_data_get_string(set, "code"), 1, "// my code");
+	obs_data_release(set);
+	obs_data_t *d = obs_data_create();
+	obs_data_set_string(d, "code", code);
+	obs_source_update(ps, d);
+	obs_data_release(d);
+	f = run_frames(ps, 40); /* the edit compiles once it rests */
+	frame_free(&f);
+	rsave(ps, "My Code", false, id, sizeof(id), err, sizeof(err));
+	f = run_frames(ps, 5);
+	frame_free(&f);
+	ui_drain();
+	d = obs_data_create();
+	obs_data_set_double(d, "zoom", 1.03);
+	obs_source_update(ps, d);
+	obs_data_release(d);
+	f = run_frames(ps, 5);
+	frame_free(&f);
+	ui_drain();
+	if (strcmp(id, "user/my-code") != 0 || *err)
+		snprintf(why, sizeof(why), "save 'My Code': id '%s' error '%s'", id, err);
+	/* the dialog opens: OBS keeps a copy of the settings */
+	obs_data_t *old = obs_data_create();
+	set = obs_source_get_settings(ps);
+	obs_data_apply(old, set);
+	/* Defaults */
+	obs_data_clear(set);
+	obs_data_release(set);
+	obs_source_update(ps, NULL);
+	f = run_frames(ps, 20);
+	frame_free(&f);
+	ui_drain();
+	obs_data_t *st = rstate(ps);
+	if (!*why && (!st || strcmp(st_str(st, "preset"), "factory/default") != 0 || obs_data_get_bool(st, "edited")))
+		snprintf(why, sizeof(why), "after Defaults state preset '%s' edited %d, want factory/default, not edited",
+			 st_str(st, "preset"), st ? (int)obs_data_get_bool(st, "edited") : -1);
+	obs_data_release(st);
+	/* Cancel */
+	obs_source_reset_settings(ps, old);
+	int blank = 0;
+	f = run_frames_counted(ps, 20, &blank);
+	frame_free(&f);
+	ui_drain();
+	set = obs_source_get_settings(ps);
+	st = rstate(ps);
+	if (*why) {
+		/* the first failure stands */
+	} else if (strcmp(obs_data_get_string(set, "code"), code) != 0)
+		snprintf(why, sizeof(why), "after Cancel the preset's own code was replaced (patch '%s')",
+			 obs_data_get_string(set, "patch"));
+	else if (strcmp(obs_data_get_string(set, "preset"), "user/my-code") != 0 ||
+		 fabs(obs_data_get_double(set, "zoom") - 1.03) > 1e-9)
+		snprintf(why, sizeof(why), "after Cancel preset '%s' zoom %g, want user/my-code and 1.03",
+			 obs_data_get_string(set, "preset"), obs_data_get_double(set, "zoom"));
+	else if (!st || strcmp(st_str(st, "preset_name"), "My Code") != 0 || !obs_data_get_bool(st, "edited") ||
+		 strcmp(st_str(st, "patch"), "kali.glsl") != 0)
+		snprintf(why, sizeof(why), "after Cancel state '%s' edited %d patch '%s', want My Code, edited, kali.glsl",
+			 st_str(st, "preset_name"), st ? (int)obs_data_get_bool(st, "edited") : -1, st_str(st, "patch"));
+	else if (blank)
+		snprintf(why, sizeof(why), "%d blank frames after Cancel", blank);
+	obs_data_release(st);
+	obs_data_release(set);
+	obs_data_release(old);
+	rdelete(ps, "user/my-code");
+	/* settings that change the patch and bring their own code (a replay the undo ring no longer holds)
+	 * keep that code; only a patch's unedited text is replaced by the new patch's */
+	if (!*why) {
+		d = obs_data_create();
+		obs_data_set_string(d, "preset", "");
+		obs_data_set_string(d, "patch", "warp.glsl");
+		obs_data_set_string(d, "code", code);
+		obs_source_update(ps, d);
+		obs_data_release(d);
+		f = run_frames(ps, 10);
+		frame_free(&f);
+		ui_drain();
+		set = obs_source_get_settings(ps);
+		if (strcmp(obs_data_get_string(set, "code"), code) != 0)
+			snprintf(why, sizeof(why), "a patch change with its own code: the code was replaced by %s",
+				 obs_data_get_string(set, "patch"));
+		obs_data_release(set);
+	}
+	free(code);
+	obs_source_release(ps);
+	ui_drain();
+	if (*why)
+		FAILF(c, "%s", why);
+	printf("PASS %s\n", c);
+}
+
 static obs_module_t *load(const char *bin, const char *data)
 {
 	obs_module_t *mod = NULL;
@@ -2250,7 +2356,8 @@ int main(int argc, char **argv)
 		       {"morph_retarget", case_morph_retarget},
 		       {"preset_save", case_preset_save},
 		       {"legacy_scene", case_legacy_scene},
-		       {"preset_cancel", case_preset_cancel}};
+		       {"preset_cancel", case_preset_cancel},
+		       {"defaults_cancel", case_defaults_cancel}};
 	int ran = 0;
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		/* later cases build on default_runs' source */
