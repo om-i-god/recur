@@ -660,7 +660,7 @@ static void case_uniforms_exposed(void)
 		      obs_properties_get(props, "macro1");
 	int has_err = obs_properties_get(props, "last_error") != NULL &&
 		      obs_property_visible(obs_properties_get(props, "last_error"));
-	int kept = obs_properties_get(props, "preset") && obs_properties_get(props, "morph") &&
+	int kept = obs_properties_get(props, "preset") &&
 		   obs_properties_get(props, "code") && obs_properties_get(props, "input_source") &&
 		   obs_properties_get(props, "res");
 	obs_properties_destroy(props);
@@ -673,7 +673,7 @@ static void case_uniforms_exposed(void)
 	if (sliders)
 		FAILF(c, "the properties list still has control sliders");
 	if (!kept)
-		FAILF(c, "the properties list lacks preset/morph/code/input/resolution");
+		FAILF(c, "the properties list lacks preset/code/input/resolution");
 	if (has_err)
 		FAILF(c, "the shader error line is visible with no error");
 	printf("PASS %s\n", c);
@@ -2338,6 +2338,47 @@ static obs_module_t *load(const char *bin, const char *data)
 	return mod;
 }
 
+/* the Properties list opens the dock (a button) and no longer carries the glide slider; the glide
+ * time rides in recur_state for the dock's GLIDE knob */
+static void case_properties_open_dock(void)
+{
+	const char *c = "properties_open_dock";
+	obs_source_t *ps = preset_source("open_dock_test", "factory/default", 3.5);
+	if (!ps)
+		FAILF(c, "obs_source_create returned NULL");
+	frame f0 = run_frames(ps, 2);
+	frame_free(&f0);
+	obs_data_t *st = rstate(ps);
+	int has = st && obs_data_has_user_value(st, "morph");
+	double m = st ? obs_data_get_double(st, "morph") : -1.0;
+	obs_data_release(st);
+	obs_properties_t *props = obs_source_properties(ps);
+	obs_property_t *b = props ? obs_properties_get(props, "open_dock") : NULL;
+	int is_btn = b && obs_property_get_type(b) == OBS_PROPERTY_BUTTON;
+	int has_morph = props && obs_properties_get(props, "morph") != NULL;
+	int first = 0;
+	if (props) {
+		obs_property_t *it = obs_properties_first(props);
+		first = it && !strcmp(obs_property_name(it), "open_dock");
+	}
+	/* pressing it with no dock loaded must be harmless */
+	if (b)
+		obs_property_button_clicked(b, ps);
+	obs_properties_destroy(props);
+	obs_source_release(ps);
+	if (!has)
+		FAILF(c, "recur_state has no 'morph'");
+	if (m < 3.49 || m > 3.51)
+		FAILF(c, "recur_state morph %.2f, want 3.5", m);
+	if (!is_btn)
+		FAILF(c, "the properties list has no 'open_dock' button");
+	if (!first)
+		FAILF(c, "'open_dock' is not the first property");
+	if (has_morph)
+		FAILF(c, "the properties list still has the 'morph' slider");
+	printf("PASS %s\n", c);
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 3) {
@@ -2440,7 +2481,8 @@ int main(int argc, char **argv)
 		       {"legacy_scene", case_legacy_scene},
 		       {"preset_cancel", case_preset_cancel},
 		       {"defaults_cancel", case_defaults_cancel},
-		       {"scene_reload", case_scene_reload}};
+		       {"scene_reload", case_scene_reload},
+		       {"properties_open_dock", case_properties_open_dock}};
 	int ran = 0;
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		/* later cases build on default_runs' source */

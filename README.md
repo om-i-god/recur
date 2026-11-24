@@ -17,7 +17,7 @@ sh tools/install.sh
 
 The script fetches the OBS headers on first run, builds the plugin and copies `recur.plugin` to
 `~/Library/Application Support/obs-studio/plugins`. Restart OBS, then **Sources > + > Recur**, and
-open the dock from **Docks > Recur**.
+the dock opens by itself the first time (afterwards from **Docks > Recur**).
 
 ## How it works
 
@@ -36,31 +36,43 @@ until it is fixed.
 
 ## The Recur dock
 
-The dock is where Recur is played. It follows the Recur source selected in the current scene, and
-its **Source** picker lists every Recur source.
+The dock is a pixel-art handheld, and it is where Recur is played. It follows the Recur source
+selected in the current scene. The first time a Recur source exists the dock opens by itself; after
+that, open it from **Docks > Recur**, or press **Open the Recur panel** at the top of the source's
+Properties.
 
-- **Knobs.** Drag up or down to turn a knob; hold **Shift** for fine control. The scroll wheel nudges
-  one step per notch, and **double-click** puts a knob back to the selected preset's value. The value
-  shows under the label while you turn. Toggles are switches, colours are swatches that open a colour
-  picker, and integer controls snap.
-- **Feedback** holds the core knobs (Zoom, Rotate, Decay, Hue Shift, Saturation, Input Mix,
-  Brightness). A core knob the current patch never reads is dimmed.
-- **Macros** shows the eight macro knobs labelled with what each drives in the current patch (for
-  example "Fold Scale"); macro slots the patch leaves free are dimmed.
-- **Preset bar.** ◀ and ▶ step through the presets, and the list shows shipped presets and your
-  own in separate sections. Turning any knob marks the preset as edited with a dot after its name;
-  **Revert** puts every knob back to the preset. **Save** writes the knobs into the selected user
-  preset (on a shipped preset it acts as **Save as…**), **Save as…** makes a new user preset under a
-  name you choose (asking before it replaces one with the same name), and **Delete** removes a user
-  preset.
-- **Patch** folds open the current patch's own controls, grouped by the patch's `@group`s, as rows of
-  knobs that wrap to the dock's width. **Code** links to the code box in the source's Properties.
-- **Input** picks the source or scene fed into the loop.
-- **Frame time.** The readout beside the Source picker is the source's own render time per frame,
-  averaged over the last second (CPU-side time on macOS, where GPU timers are not available; GPU
-  time, turning amber over 8 ms, where they are). An amber **OBS is dropping frames** pill appears
-  when OBS has missed render frames in the last few seconds: try a lighter preset, a lower
-  resolution or fewer sources.
+**Pages.** The screen has four pages, named in the tab strip: **FDBK** (the core knobs: Zoom,
+Rotate, Decay, Hue Shift, Saturation, Input Mix, Brightness), **MACRO** (the eight macro knobs,
+labelled with what each drives in the current patch), **PATCH** (the current patch's own controls,
+grouped by its `@group`s) and **SETUP** (source, input and glide). A knob the current patch never
+reads is dimmed.
+
+**Buttons.**
+
+| Button | Key | Does |
+| --- | --- | --- |
+| D-pad ◀ ▶ | Left / Right | previous / next preset |
+| D-pad ▲ ▼ | Up / Down | previous / next page |
+| A | X | save into the selected user preset (on a shipped preset: save as) |
+| B | Z | revert every knob to the preset |
+| START | Return | save as, under a name you choose (asks before replacing one) |
+| SELECT | Backspace | show the patch code |
+
+**Knobs.** Drag up or down to turn a knob; hold **Shift** for fine control. The scroll wheel nudges
+one step per notch, and **double-click** puts a knob back to the selected preset's value. The value
+shows under the label while you turn. Toggles are switches, colours are swatches that open a colour
+picker, and integer controls snap.
+
+**Presets.** The name bar shows the current preset, with a dot after it once a knob has moved it.
+Click the name bar for the preset menu, which lists shipped presets and your own in separate
+sections; with a user preset highlighted, **SELECT** or **Delete** removes it.
+
+**SETUP.** **Source** picks which Recur source the dock plays (the list holds every Recur source),
+**Input** picks the source or scene fed into the loop, and **GLIDE** sets the morph time in seconds.
+The frame-time readout is the source's own render time per frame, averaged over the last second
+(CPU-side time on macOS, where GPU timers are not available; GPU time, turning amber over 8 ms,
+where they are). An amber **OBS is dropping frames** pill appears when OBS has missed render frames
+in the last few seconds: try a lighter preset, a lower resolution or fewer sources.
 
 Everything the dock sets is a setting of the source, so it saves with the scene collection.
 
@@ -74,7 +86,7 @@ them, at least two per patch, and every patch's defaults are its first preset.
   `~/Library/Application Support/obs-studio/plugin_config/recur/presets`. They survive restarts and
   plugin updates. A user preset made from edited patch code carries its code with it.
 
-**Morph.** Picking a preset glides to it over the **Morph time** (2 s by default, 0 for instant).
+**Morph.** Picking a preset glides to it over the **GLIDE** time on the dock's SETUP page (2 s by default, 0 for instant).
 Within one patch, knobs and colours glide and switches and integer controls flip halfway through. A
 preset on another patch crossfades from the last frame of the old patch into the new one, which
 starts from a fresh feedback buffer. Stepping through presets mid-glide carries on smoothly from
@@ -118,9 +130,9 @@ Amount** in `reaction`, and **Spread** in `ink`.
 
 ## Properties
 
-The source's Properties set it up; the knobs live in the dock.
+The source's Properties set it up; the knobs and the glide time live in the dock. **Open the Recur panel** at the top shows the dock.
 
-**Preset** and **Morph time** choose the look and how fast it arrives.
+**Preset** chooses the look.
 
 **Input source** pulls any OBS source or scene (camera, capture, media, a whole scene) into the loop.
 A renamed input stays bound under its new name. If the input is removed, Recur keeps rendering

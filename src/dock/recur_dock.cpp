@@ -19,6 +19,7 @@
 #include <obs-module.h>
 #include <obs-frontend-api.h>
 #include <util/bmem.h>
+#include <util/platform.h>
 
 extern "C" {
 #include "obs/recur_presets.h"
@@ -30,6 +31,7 @@ extern "C" {
 #include <QtWidgets/QInputDialog>
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QMessageBox>
+#include <QtWidgets/QDockWidget>
 #include <QtWidgets/QVBoxLayout>
 #include <QtWidgets/QWidget>
 
@@ -131,6 +133,7 @@ public:
 		if (m_down)
 			return;
 		m_down = true;
+		rc_dock_show_hook = nullptr;
 		g_dock.store(nullptr);
 		signal_handler_t *sh = obs_get_signal_handler();
 		for (const char *sig : {"source_create", "source_destroy", "source_remove", "source_rename"})
@@ -142,6 +145,56 @@ public:
 		m_lists.stop();
 		m_pending.clear();
 		unbind(QString());
+	}
+
+	/* shows and raises the QDockWidget this widget lives in */
+	void showDock()
+	{
+		QWidget *w = parentWidget();
+		while (w && !qobject_cast<QDockWidget *>(w))
+			w = w->parentWidget();
+		if (!w)
+			return;
+		w->show();
+		w->raise();
+		if (auto *dw = qobject_cast<QDockWidget *>(w); dw && dw->isFloating())
+			dw->activateWindow();
+	}
+
+	/* the first time a Recur source exists, open the dock once so it is found (flag in dock.json) */
+	void autoShowOnce()
+	{
+		if (m_down || m_shownChecked)
+			return;
+		bool any = false;
+		obs_enum_sources(
+			[](void *p, obs_source_t *s) {
+				if (is_recur(s))
+					*static_cast<bool *>(p) = true;
+				return !*static_cast<bool *>(p);
+			},
+			&any);
+		if (!any)
+			return;
+		m_shownChecked = true;
+		char *path = obs_module_config_path("dock.json");
+		if (!path)
+			return;
+		obs_data_t *d = obs_data_create_from_json_file_safe(path, "bak");
+		if (!d)
+			d = obs_data_create();
+		if (!obs_data_get_bool(d, "dock_shown_once")) {
+			showDock();
+			obs_data_set_bool(d, "dock_shown_once", true);
+			char *dir = obs_module_config_path("");
+			if (dir) {
+				os_mkdirs(dir);
+				bfree(dir);
+			}
+			obs_data_save_json_safe(d, path, "tmp", "bak");
+		}
+		obs_data_release(d);
+		bfree(path);
 	}
 
 	/* scene changed / collection loaded: follow its selected (or first) Recur source */
@@ -191,8 +244,10 @@ private:
 					return;
 				if (!d->m_lists.isActive())
 					d->m_lists.start();
-				if (recur)
+				if (recur) {
 					d->m_recurChanged = true;
+					d->autoShowOnce();
+				}
 			},
 			Qt::QueuedConnection);
 	}
@@ -641,6 +696,7 @@ private:
 	qint64 m_glideUntil = 0;
 	unsigned m_polls = 0;
 	bool m_recurChanged = false;
+	bool m_shownChecked = false;
 	bool m_down = false;
 };
 
@@ -662,6 +718,11 @@ void on_frontend_event(enum obs_frontend_event ev, void *)
 		}
 		g_widget = dock;
 		dock->start();
+		rc_dock_show_hook = [] {
+			if (g_widget)
+				g_widget->showDock();
+		};
+		dock->autoShowOnce();
 		blog(LOG_INFO, "[recur] dock ready");
 		break;
 	}
@@ -689,6 +750,12 @@ void on_frontend_event(enum obs_frontend_event ev, void *)
 }
 
 } // namespace
+
+extern "C" void recur_dock_show(void)
+{
+	if (g_widget)
+		g_widget->showDock();
+}
 
 extern "C" void recur_dock_register(void)
 {

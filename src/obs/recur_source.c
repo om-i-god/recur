@@ -23,6 +23,7 @@
 #include "core/rc_patch.h"
 #include "core/rc_preset.h"
 #include "core/rc_str.h"
+#include "dock/rc_dock_api.h"
 #include "obs/recur_presets.h"
 
 #define T_(s) obs_module_text(s)
@@ -1326,6 +1327,19 @@ static bool rc_add_input(void *list, obs_source_t *s)
 	return true;
 }
 
+/* set by the dock code once it exists (stays NULL with no frontend, e.g. in the host test) */
+void (*rc_dock_show_hook)(void) = NULL;
+
+static bool rc_open_dock(obs_properties_t *props, obs_property_t *prop, void *data)
+{
+	UNUSED_PARAMETER(props);
+	UNUSED_PARAMETER(prop);
+	UNUSED_PARAMETER(data);
+	if (rc_dock_show_hook)
+		rc_dock_show_hook();
+	return false;
+}
+
 /* The properties list sets up the source; the knobs (core, macros, patch controls) live in the dock. */
 static obs_properties_t *rc_properties(void *data)
 {
@@ -1333,11 +1347,11 @@ static obs_properties_t *rc_properties(void *data)
 	obs_properties_t *props = obs_properties_create();
 	obs_property_t *p;
 
+	obs_properties_add_button(props, "open_dock", T_("OpenDock"), rc_open_dock);
 	p = obs_properties_add_text(props, "dock_info", T_("DockInfo"), OBS_TEXT_INFO);
 
 	p = obs_properties_add_list(props, "preset", T_("Preset"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
 	rc_add_presets(p);
-	obs_properties_add_float_slider(props, "morph", T_("Morph"), 0.0, 10.0, 0.1);
 
 	p = obs_properties_add_list(props, "input_source", T_("InputSource"), OBS_COMBO_TYPE_LIST,
 				    OBS_COMBO_FORMAT_STRING);
@@ -1551,6 +1565,11 @@ static void rc_proc_state(void *data, calldata_t *cd)
 	dstr_cat(&j, ",");
 	rc_json_key(&j, "snapshots");
 	rc_json_num(&j, (double)os_atomic_load_long(&f->snapshots));
+	dstr_cat(&j, ",");
+	rc_json_key(&j, "morph");
+	obs_data_t *mst = obs_source_get_settings(f->self);
+	rc_json_num(&j, obs_data_get_double(mst, "morph"));
+	obs_data_release(mst);
 
 	dstr_cat(&j, ",\"core\":[");
 	for (int i = 0; i < RC_C_MACRO1; i++) {
