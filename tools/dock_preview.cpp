@@ -8,6 +8,7 @@
  * paging_patch_320.png, menu_presets_320.png, menu_confirm_320.png and menu_sources_320.png; prints "PASS <check>" / "FAIL <check>: why" and
  * exits non-zero on any FAIL. Fixtures: tools/dock_fixtures (captured with the host test's
  * RECUR_STATE_DUMP=1, plus a hand-written one with colour, int and toggle controls).
+ * With RECUR_WRITE_DOC_PNG=1 it also writes the README's docs/dock.png (next to the fixtures' tools/ dir).
  */
 #include "dock/rc_panel.h"
 #include "dock/rc_pixel.h"
@@ -20,6 +21,7 @@
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtGui/QKeyEvent>
+#include <QtGui/QPainter>
 #include <QtGui/QMouseEvent>
 #include <QtGui/QPalette>
 #include <QtGui/QWindow>
@@ -944,6 +946,210 @@ void menus(const QByteArray &kali, const QByteArray &user)
 	}
 }
 
+/* Task 6: the look review — what the reviewer found stays fixed */
+void look(const QList<QByteArray> &all, const QByteArray &kali, const QByteArray &user)
+{
+	using P = RcPanel;
+	/* every label (and value text) in every fixture, page and patch page inks only columns 1..30 of its
+	 * 32 px cell: with cells 34 apart, neighbours stay at least 4 px clear */
+	{
+		QString why;
+		int seen = 0;
+		for (const QByteArray &json : all) {
+			RcPanel p;
+			p.resize(320, 520);
+			p.show();
+			p.applyState(json);
+			for (int t = P::TabFeedback; t <= P::TabSetup; t++) {
+				p.setTab(t);
+				for (int pg = 0; pg < p.patchPages(); pg++) {
+					while (p.patchPage() < pg)
+						p.press(P::BtnDown);
+					for (RcControl *c : visibleControls(p)) {
+						const QImage cell = c->cellImage();
+						int x0 = cell.width(), x1 = -1;
+						for (int y = rcpx::kFaceSize + 2; y < cell.height(); y++)
+							for (int x = 0; x < cell.width(); x++)
+								if (cell.pixel(x, y) != rcpx::shade(rcpx::Lightest)) {
+									x0 = std::min(x0, x);
+									x1 = std::max(x1, x);
+								}
+						seen++;
+						if (x1 >= 0 && (x0 < 1 || x1 > RcControl::kLabelW))
+							why += QString("%1(%2..%3) ").arg(c->labelLines().join(QLatin1Char('|'))).arg(x0).arg(x1);
+					}
+					if (t != P::TabPatch)
+						break;
+				}
+			}
+		}
+		check(why.isEmpty() && seen > 40, "labels_clear_of_neighbours", why + QString(" seen %1").arg(seen));
+	}
+	/* the value text while turning obeys the same width */
+	{
+		RcKnob k;
+		k.setRange(-1000.0, 1000.0, 0.001, false);
+		k.setValue(-999.999);
+		k.show();
+		mouse(&k, QEvent::MouseButtonPress, QPointF(10, 10));
+		const QImage cell = k.cellImage();
+		mouse(&k, QEvent::MouseButtonRelease, QPointF(10, 10));
+		int x0 = cell.width(), x1 = -1;
+		for (int y = rcpx::kFaceSize + 2; y < cell.height(); y++)
+			for (int x = 0; x < cell.width(); x++)
+				if (cell.pixel(x, y) != rcpx::shade(rcpx::Lightest)) {
+					x0 = std::min(x0, x);
+					x1 = std::max(x1, x);
+				}
+		check(x1 >= 0 && x0 >= 1 && x1 <= RcControl::kLabelW, "value_text_fits", QString("%1..%2").arg(x0).arg(x1));
+	}
+	/* SEL:DEL shows in the preset menu's footer only on the current user preset (elsewhere SELECT picks) */
+	{
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.applyState(user);
+		QApplication::processEvents();
+		/* the footer's right half, in logical screen coordinates x 80..133, y 112..117 */
+		auto footerInk = [&p] {
+			const QImage im = p.grab(p.screenRect()).toImage();
+			const int s = p.scale();
+			for (int y = 112 * s; y < 118 * s; y++)
+				for (int x = 80 * s; x < 134 * s; x++)
+					if ((im.pixel(x, y) | 0xff000000u) == rcpx::shade(rcpx::Darkest))
+						return true;
+			return false;
+		};
+		mouse(&p, QEvent::MouseButtonPress, p.nameBarRect().center());
+		mouse(&p, QEvent::MouseButtonRelease, p.nameBarRect().center());
+		QApplication::processEvents();
+		const bool onCurrent = p.menuItems().value(p.menuCursor()) == p.presetName() && footerInk();
+		p.press(P::BtnDown); /* the other user preset */
+		QApplication::processEvents();
+		const bool otherUser = !footerInk();
+		for (int i = 0; i < 3; i++)
+			p.press(P::BtnDown); /* into SHIPPED */
+		QApplication::processEvents();
+		const bool shipped = !footerInk();
+		check(onCurrent && otherUser && shipped, "sel_del_only_on_current_user",
+		      QString("current %1 other %2 shipped %3").arg(onCurrent).arg(otherUser).arg(shipped));
+	}
+	/* the LED's blink timer runs only while the dock is shown */
+	{
+		RcPanel p;
+		p.resize(320, 520);
+		p.applyState(kali);
+		p.setLagging(true);
+		const bool hiddenAtStart = !p.blinking();
+		p.show();
+		const bool shown = p.blinking();
+		p.hide();
+		const bool hidden = !p.blinking();
+		p.show();
+		const bool again = p.blinking();
+		p.setLagging(false);
+		check(hiddenAtStart && shown && hidden && again && !p.blinking(), "led_timer_stops_while_hidden",
+		      QString("%1 %2 %3 %4").arg(hiddenAtStart).arg(shown).arg(hidden).arg(again));
+	}
+	/* a readout-only change redraws the bezel strip, not the whole chrome, and only the strip repaints */
+	{
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.applyState(kali);
+		QApplication::processEvents();
+		const int base0 = p.chromeBaseBuilds(), all0 = p.chromeBuilds();
+		const QImage before = p.grab().toImage();
+		QJsonObject o = jsonObj(kali);
+		o[QLatin1String("gpu_ms")] = 3.25;
+		p.applyState(QJsonDocument(o).toJson());
+		QApplication::processEvents();
+		const QImage after = p.grab().toImage();
+		const bool readout = p.readoutText() == QLatin1String("3.2MS") || p.readoutText() == QLatin1String("3.3MS");
+		/* the pixels that changed lie inside the strip */
+		const QRect strip(p.screenRect().left() - 2 * p.scale(), p.screenRect().top() - 11 * p.scale(), 137 * p.scale(),
+				  10 * p.scale());
+		bool inside = true, any = false;
+		for (int y = 0; y < after.height(); y++)
+			for (int x = 0; x < after.width(); x++)
+				if (after.pixel(x, y) != before.pixel(x, y)) {
+					any = true;
+					inside = inside && strip.contains(x, y);
+				}
+		/* and the strip-only update leaves the image as a full rebuild would */
+		RcPanel fresh;
+		fresh.resize(320, 520);
+		fresh.show();
+		fresh.applyState(QJsonDocument(o).toJson());
+		QApplication::processEvents();
+		const bool same = fresh.grab().toImage() == after;
+		check(readout && p.chromeBaseBuilds() == base0 && p.chromeBuilds() == all0 + 1 && any && inside && same,
+		      "chrome_strip_only_on_readout",
+		      QString("%1 base %2 all %3 any %4 inside %5 same %6")
+			      .arg(p.readoutText()).arg(p.chromeBaseBuilds() - base0).arg(p.chromeBuilds() - all0)
+			      .arg(any).arg(inside).arg(same));
+	}
+	/* around the handheld the dock is a dark neutral (#2c2c34), so the shell's corners blend */
+	{
+		RcPanel p;
+		p.resize(400, 600);
+		p.show();
+		p.applyState(kali);
+		QApplication::processEvents();
+		const QImage im = p.grab().toImage();
+		const QRgb dark = 0xff2c2c34;
+		check((im.pixel(0, 0) | 0xff000000u) == dark && (im.pixel(im.width() - 1, im.height() - 1) | 0xff000000u) == dark,
+		      "letterbox_dark", QString::number(im.pixel(0, 0), 16));
+	}
+	/* the confirm reads A:YES B:NO, as the footers do */
+	{
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.applyState(user);
+		mouse(&p, QEvent::MouseButtonPress, p.nameBarRect().center());
+		mouse(&p, QEvent::MouseButtonRelease, p.nameBarRect().center());
+		p.press(P::BtnSelect);
+		check(p.menu() == P::MenuConfirmDelete && p.menuItems().value(2) == QLatin1String("A:YES B:NO"), "confirm_wording",
+		      p.menuItems().join(QLatin1Char('|')));
+	}
+}
+
+/* docs/dock.png: the four pages and the preset menu at the 480 px dock width, 3 + 2 on the dark neutral */
+void writeDocPng(const QByteArray &kali, const QByteArray &user, const QString &path)
+{
+	using P = RcPanel;
+	QList<QImage> tiles;
+	for (int t = P::TabFeedback; t <= P::TabSetup + 1; t++) {
+		RcPanel p;
+		p.setSources({{QStringLiteral("a"), QStringLiteral("Recur 1")}}, QStringLiteral("a"));
+		p.setInputs({QStringLiteral("Webcam")}, QStringLiteral("Webcam"));
+		p.resize(480, 780);
+		p.show();
+		p.applyState(t == P::TabPatch || t > P::TabSetup ? user : kali);
+		if (t <= P::TabSetup) {
+			p.setTab(t);
+		} else {
+			mouse(&p, QEvent::MouseButtonPress, p.nameBarRect().center());
+			mouse(&p, QEvent::MouseButtonRelease, p.nameBarRect().center());
+		}
+		QApplication::processEvents();
+		tiles << p.grab().toImage();
+	}
+	const int gap = 24, w = 480, h = 780;
+	QImage out(3 * w + 4 * gap, 2 * h + 3 * gap, QImage::Format_RGB32);
+	out.fill(QColor(0x2c, 0x2c, 0x34));
+	{
+		QPainter painter(&out);
+		for (int i = 0; i < tiles.size(); i++) {
+			const int row = i / 3, col = i % 3;
+			const int x = row == 0 ? gap + col * (w + gap) : gap + (w + gap) / 2 + col * (w + gap);
+			painter.drawImage(QPoint(x, gap + row * (h + gap)), tiles[i]);
+		}
+	}
+	check(out.save(path), "doc_png_written", path);
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -973,6 +1179,13 @@ int main(int argc, char **argv)
 		interact(kali, plasma, user);
 		handheld(kali, user);
 		menus(kali, user);
+		QList<QByteArray> all;
+		for (const QString &f : files)
+			all << readFile(fixtures + QLatin1Char('/') + f);
+		look(all, kali, user);
+		/* RECUR_WRITE_DOC_PNG=1: also write the README's screenshot to <repo>/docs/dock.png */
+		if (qEnvironmentVariableIntValue("RECUR_WRITE_DOC_PNG") == 1)
+			writeDocPng(kali, user, QFileInfo(fixtures).absoluteDir().absoluteFilePath(QStringLiteral("../docs/dock.png")));
 	}
 	std::printf(g_fail ? "DOCK PREVIEW FAILED (%d)\n" : "DOCK PREVIEW PASSED\n", g_fail);
 	return g_fail ? 1 : 0;

@@ -485,14 +485,35 @@ void RcPanel::refreshChrome()
 		c.menuCursor = m_menuCursor >= m_menuFirst && m_menuCursor < m_menuFirst + n ? m_menuCursor - m_menuFirst : -1;
 		c.moreAbove = m_menuFirst > 0;
 		c.moreBelow = m_menuFirst + n < m_menuRows.size();
-		c.canDelete = m_menu == MenuPresets && m_menuCursor >= 0 && m_menuRows.value(m_menuCursor).user;
+		/* SELECT deletes only the current user preset (on another user row it picks): say so only there */
+		c.canDelete = m_menu == MenuPresets && m_menuCursor >= 0 && m_menuRows.value(m_menuCursor).user &&
+			      m_menuRows.value(m_menuCursor).value == m_presetId;
 	}
 	const QString key = c.key();
 	if (key == m_chromeKey && !m_chrome.isNull())
 		return;
 	m_chromeKey = key;
+	const QString baseKey = c.baseKey();
+	if (baseKey == m_chromeBaseKey && !m_chrome.isNull()) {
+		/* only the bezel strip (readout, LED, source name) changed: redraw it, in the scaled copy too */
+		const bool scaledCurrent = m_scaledFor == m_chromeBuilds;
+		rchh::drawStrip(m_chrome, c);
+		m_chromeBuilds++;
+		const QRect strip = rchh::stripRect();
+		if (scaledCurrent) {
+			QPainter sp(&m_chromeScaled);
+			sp.setCompositionMode(QPainter::CompositionMode_Source);
+			sp.setRenderHint(QPainter::SmoothPixmapTransform, false);
+			sp.drawImage(QRect(strip.topLeft() * m_scale, strip.size() * m_scale), m_chrome, strip);
+			m_scaledFor = m_chromeBuilds;
+		}
+		update(QRect(origin() + strip.topLeft() * m_scale, strip.size() * m_scale));
+		return;
+	}
+	m_chromeBaseKey = baseKey;
 	const QImage img = rchh::build(c);
 	m_chromeBuilds++;
+	m_chromeBaseBuilds++;
 	/* repaint only the pixels that changed */
 	QRect changed;
 	if (m_chrome.size() != img.size()) {
@@ -521,7 +542,8 @@ void RcPanel::refreshChrome()
 void RcPanel::paintEvent(QPaintEvent *e)
 {
 	QPainter p(this);
-	p.fillRect(e->rect(), palette().color(QPalette::Window));
+	/* the dock around the handheld: a dark neutral the shell's rounded corners blend into */
+	p.fillRect(e->rect(), QColor::fromRgb(rcpx::kDpad));
 	if (m_chrome.isNull())
 		return;
 	if (m_scaledFor != m_chromeBuilds) {
@@ -545,9 +567,22 @@ QString RcPanel::readoutText() const
 	return QString::number(m_gpuMs, 'f', 1) + QStringLiteral("MS");
 }
 
+void RcPanel::showEvent(QShowEvent *e)
+{
+	QWidget::showEvent(e);
+	updateWarning();
+}
+
+void RcPanel::hideEvent(QHideEvent *e)
+{
+	QWidget::hideEvent(e);
+	updateWarning(); /* hidden: the LED timer stops */
+}
+
 void RcPanel::updateWarning()
 {
-	const bool warn = !m_empty && (m_lagging || m_gpuMs > kSlowMs);
+	/* the LED blinks only where it can be seen: a hidden dock runs no timer */
+	const bool warn = !m_empty && (m_lagging || m_gpuMs > kSlowMs) && isVisible();
 	if (warn && !m_blink.isActive()) {
 		m_blink.start();
 	} else if (!warn && m_blink.isActive()) {
@@ -900,7 +935,7 @@ QStringList RcPanel::menuItems() const
 {
 	QStringList out;
 	if (m_menu == MenuConfirmDelete) {
-		out << QStringLiteral("DELETE?") << m_presetNames.value(m_confirmId) << QStringLiteral("A=YES B=NO");
+		out << QStringLiteral("DELETE?") << m_presetNames.value(m_confirmId) << QStringLiteral("A:YES B:NO");
 		return out;
 	}
 	for (const MenuRow &r : m_menuRows)

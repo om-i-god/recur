@@ -20,16 +20,20 @@ constexpr QRgb kClear = 0x00000000;
 const QRect kShell(0, 0, rcpx::kHandheldW, rcpx::kHandheldH);
 const QRect kBezelRect(8, 8, 144, 150);
 const QRect kScreen(12, 22, 136, 120);
-const QRect kNameBar(14, 24, 132, 11);
+/* the screen's content runs x 13..146 (screen-relative 1..134): name bar, tabs, fields, menu rows */
+const QRect kNameBar(13, 24, 134, 11);
 constexpr int kTabsY = 37, kTabH = 9;
-constexpr int kGridX = 13, kGridY = 54, kCellStepX = 34, kCellStepY = 32;
+/* two rows of 32x40 cells: faces at screen y 27-46 / 67-86, labels 49-60 / 89-100 */
+constexpr int kGridX = 13, kGridY = 49, kCellStepX = 34, kCellStepY = 40;
 constexpr int kFooterY = 134;
 constexpr int kSourceLabelY = 50, kInputLabelY = 72;
-const QRect kSourceField(14, 57, 132, 11);
-const QRect kInputField(14, 79, 132, 11);
-const QPoint kGlide(13, 98);
+const QRect kSourceField(13, 57, 134, 11);
+const QRect kInputField(13, 79, 134, 11);
+const QPoint kGlide(13, 92); /* its cell ends at 131, above the footer */
 constexpr int kMenuTop = 24, kMenuRowH = 10, kMenuRows = 10;
-const QRect kMenuRow(13, kMenuTop, 127, kMenuRowH); /* row 0; a gutter right of it for ▲ ▼ */
+const QRect kMenuRow(13, kMenuTop, 134, kMenuRowH); /* row 0 */
+constexpr int kMenuRowWArrows = 127;                 /* a row's highlight with the ▲ ▼ column shown */
+const QRect kStrip(12, 11, 137, 10);                 /* the bezel's text strip: LED, wordmark, source, readout */
 
 const QPoint kDpadC(34, 196); /* the cross: arms 10 wide, 30 across */
 const QPoint kBCentre(103, 196), kACentre(122, 189);
@@ -112,13 +116,7 @@ void capsule(QImage &im, QPointF a, QPointF b, double r, QRgb col, const QImage 
 /* fold, then cut to `maxW` pixels with a trailing '.' */
 QString fit(Font f, const QString &s, int maxW)
 {
-	QString t = rcpx::fold(s);
-	const int maxChars = (maxW + 1) / rcpx::cellWidth(f);
-	if (t.size() > maxChars && maxChars > 0) {
-		t.truncate(maxChars - 1);
-		t += QLatin1Char('.');
-	}
-	return t;
+	return rcpx::fitWidth(f, s, maxW);
 }
 
 void textCentred(QImage &im, const QRect &r, int y, Font f, const QString &s, QRgb col)
@@ -163,19 +161,7 @@ void drawBezel(QImage &im, const Chrome &c)
 		for (int x = kBezelRect.left(); x <= kBezelRect.right(); x++)
 			if (inRound(kBezelRect, 4, 4, 4, 12, x, y))
 				im.setPixel(x, y, rcpx::kBezel);
-	/* power LED (5x5 round) */
-	static const char *led = ".###." "#####" "#####" "#####" ".###.";
-	const QRgb lc = c.ledOn ? rcpx::kLed : rcpx::kABShadow;
-	for (int i = 0; i < 25; i++)
-		if (led[i] == '#')
-			put(im, 13 + i % 5, 12 + i / 5, lc);
-	rcpx::drawText(im, 21, 12, Font::Small, QStringLiteral("RECUR"), rcpx::kBezelText);
-	const QString ro = rcpx::fold(c.readout);
-	const int roX = 148 - rcpx::textWidth(Font::Small, ro);
-	textRight(im, 147, 12, Font::Small, ro, rcpx::kBezelText);
-	const int srcX = 45;
-	if (roX - 4 > srcX)
-		rcpx::drawText(im, srcX, 12, Font::Small, fit(Font::Small, c.source, roX - 4 - srcX), rcpx::kShellShadow);
+	drawStrip(im, c);
 }
 
 void drawField(QImage &im, const QString &label, int labelY, const QRect &r, const QString &value)
@@ -195,12 +181,17 @@ void drawNameBar(QImage &im, const Chrome &c)
 	const int y = kNameBar.top() + 2;
 	rcpx::drawText(im, kNameBar.left() + 2, y, Font::Big, QStringLiteral("◀"), ink);
 	rcpx::drawText(im, kNameBar.right() - 6, y, Font::Big, QStringLiteral("▶"), ink);
-	/* "Kali — Deep Tunnel" -> "KALI-DEEP TUNNEL" */
+	/* "Kali — Deep Tunnel" -> "KALI-DEEP TUNNEL"; the edited dot (Big '•' inks columns 1..3) sits 3 px
+	 * after the name, and name + dot are centred together */
 	QString name = rcpx::fold(c.name).replace(QStringLiteral(" - "), QStringLiteral("-"));
-	const QString dot = c.edited ? QStringLiteral("•") : QString();
 	const QRect area(kNameBar.left() + 9, kNameBar.top(), kNameBar.width() - 18, kNameBar.height());
-	name = fit(Font::Big, name, area.width() - rcpx::textWidth(Font::Big, dot) - (dot.isEmpty() ? 0 : 1)) + dot;
-	textCentred(im, area, y, Font::Big, name, ink);
+	const int dotW = c.edited ? 3 + 3 : 0; /* gap + the dot's ink */
+	name = fit(Font::Big, name, area.width() - dotW);
+	const int nameW = rcpx::textWidth(Font::Big, name);
+	const int x = area.left() + (area.width() - nameW - dotW) / 2;
+	rcpx::drawText(im, x, y, Font::Big, name, ink);
+	if (c.edited)
+		rcpx::drawText(im, x + nameW + 3 - 1, y, Font::Big, QStringLiteral("•"), ink);
 }
 
 void drawTabs(QImage &im, int active)
@@ -225,15 +216,21 @@ void drawMenu(QImage &im, const Chrome &c)
 {
 	const QRgb ink = g(rcpx::Darkest);
 	if (c.menu == Chrome::Confirm) {
-		const QRect box(kScreen.left() + 6, kScreen.top() + 22, kScreen.width() - 12, 72);
+		/* centred on the screen: a title bar and an answer bar, each with 2 px round its line of text,
+		 * and the name centred between them */
+		constexpr int kBoxH = 74, kBar = 11;
+		const QRect box(kScreen.left() + 6, kScreen.top() + (kScreen.height() - kBoxH) / 2, kScreen.width() - 12, kBoxH);
 		frame(im, box, ink);
-		fill(im, QRect(box.left(), box.top(), box.width(), 11), ink);
+		fill(im, QRect(box.left(), box.top(), box.width(), kBar), ink);
 		textCentred(im, box, box.top() + 2, Font::Big, QStringLiteral("DELETE?"), g(rcpx::Lightest));
+		const int divider = box.bottom() - kBar - 1;
+		fill(im, QRect(box.left(), divider, box.width(), 1), ink);
+		textCentred(im, box, divider + 3, Font::Big, QStringLiteral("A:YES B:NO"), ink);
 		const QStringList lines = rcpx::wrap(Font::Big, shownName(c.confirmName), box.width() - 8, 3);
-		const int y0 = box.top() + 20 + (3 - (int)lines.size()) * 5;
+		const int top = box.top() + kBar, room = divider - top;
+		const int y0 = top + (room - ((int)lines.size() * 10 - 3)) / 2;
 		for (int i = 0; i < lines.size(); i++)
 			textCentred(im, box, y0 + i * 10, Font::Big, lines[i], ink);
-		textCentred(im, box, box.bottom() - 9, Font::Big, QStringLiteral("A=YES B=NO"), ink);
 		return;
 	}
 	if (c.menuRows.isEmpty())
@@ -247,13 +244,15 @@ void drawMenu(QImage &im, const Chrome &c)
 		const bool on = i == c.menuCursor;
 		const QRgb col = on ? g(rcpx::Lightest) : ink;
 		if (on) {
-			fill(im, r, ink);
+			/* the highlight runs to the screen's content edge, or stops short of the ▲ ▼ column */
+			fill(im, (c.moreAbove || c.moreBelow) ? QRect(r.left(), r.top(), kMenuRowWArrows, r.height()) : r, ink);
 			rcpx::drawText(im, r.left() + 1, r.top() + 2, Font::Big, QStringLiteral("▶"), col);
 		}
 		const int x = r.left() + 8;
-		rcpx::drawText(im, x, r.top() + 2, Font::Big, fit(Font::Big, shownName(c.menuRows[i]), r.right() - 1 - x), col);
+		const int right = r.left() + kMenuRowWArrows - 1;
+		rcpx::drawText(im, x, r.top() + 2, Font::Big, fit(Font::Big, shownName(c.menuRows[i]), right - 1 - x), col);
 	}
-	const int gx = kMenuRow.right() + 2;
+	const int gx = kMenuRow.left() + kMenuRowWArrows + 1;
 	if (c.moreAbove)
 		rcpx::drawText(im, gx, menuRow(0).top() + 1, Font::Big, QStringLiteral("▲"), ink);
 	if (c.moreBelow)
@@ -358,7 +357,9 @@ void drawPills(QImage &im, int pressed)
 		const QPointF off = down ? QPointF(0, 1) : QPointF(0, 0);
 		capsule(im, a + off, e + off, 2.0, down ? rcpx::kShellShadow : kPill);
 		const QString label = b == Select ? QStringLiteral("SELECT") : QStringLiteral("START");
+		const QString hint = b == Select ? QStringLiteral("CODE") : QStringLiteral("SAVE AS");
 		rcpx::drawText(im, c.x() - rcpx::textWidth(Font::Small, label) / 2, c.y() + 7, Font::Small, label, rcpx::kBezel);
+		rcpx::drawText(im, c.x() - rcpx::textWidth(Font::Small, hint) / 2, c.y() + 14, Font::Small, hint, rcpx::kBezel);
 	}
 }
 
@@ -374,9 +375,18 @@ void drawSpeaker(QImage &im, const QImage &shellOnly)
 
 QString Chrome::key() const
 {
+	return baseKey() + QLatin1Char('\x1d') + stripKey();
+}
+
+QString Chrome::stripKey() const
+{
+	return source + QLatin1Char('\x1f') + readout + QLatin1Char('\x1f') + QString::number(ledOn);
+}
+
+QString Chrome::baseKey() const
+{
 	const QStringList parts = {QString::number(tab),     QString::number(empty),      name,
-				   QString::number(edited),  source,                      readout,
-				   QString::number(ledOn),   QString::number(pressed),    QString::number(page),
+				   QString::number(edited),  QString::number(pressed),    QString::number(page),
 				   QString::number(pages),   QString::number(noControls), patchName,
 				   sourceField,              inputField,
 				   QString::number(menu),    menuRows.join(QLatin1Char('\x1e')),
@@ -402,6 +412,27 @@ QImage build(const Chrome &c)
 	return im;
 }
 
+void drawStrip(QImage &im, const Chrome &c)
+{
+	fill(im, kStrip, rcpx::kBezel);
+	/* power LED (5x5 round), the RECUR wordmark in the Big font, then the source and the readout in Small,
+	 * all on the wordmark's baseline */
+	static const char *led = ".###." "#####" "#####" "#####" ".###.";
+	const QRgb lc = c.ledOn ? rcpx::kLed : rcpx::kABShadow;
+	for (int i = 0; i < 25; i++)
+		if (led[i] == '#')
+			put(im, 13 + i % 5, 13 + i / 5, lc);
+	const QString mark = QStringLiteral("RECUR");
+	rcpx::drawText(im, 21, 12, Font::Big, mark, rcpx::kBezelText);
+	const int srcX = 21 + rcpx::textWidth(Font::Big, mark) + 5;
+	const QString ro = rcpx::fold(c.readout);
+	const int roX = 148 - rcpx::textWidth(Font::Small, ro);
+	textRight(im, 147, 14, Font::Small, ro, rcpx::kBezelText);
+	if (roX - 5 > srcX)
+		rcpx::drawText(im, srcX, 14, Font::Small, fit(Font::Small, c.source, roX - 5 - srcX), rcpx::kBezelText);
+}
+
+QRect stripRect() { return kStrip; }
 QRect screen() { return kScreen; }
 QRect nameBar() { return kNameBar; }
 QRect tabRect(int tab) { return QRect(kGridX + kCellStepX * tab, kTabsY, 32, kTabH); }

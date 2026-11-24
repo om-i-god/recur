@@ -100,9 +100,11 @@ public:
 	/* the screen, in widget coordinates */
 	QRect screenRect() const;
 	int scale() const { return m_scale; }
-	/* how many times the cached chrome image was rebuilt */
+	/* how many times the cached chrome image changed, and how many of those rebuilt it whole (the rest
+	 * redrew only the bezel strip: readout, LED, source name) */
 	int chromeBuilds() const { return m_chromeBuilds; }
-	/* the bezel readout ("0.7MS", "DROP", "--") and whether the LED is blinking */
+	int chromeBaseBuilds() const { return m_chromeBaseBuilds; }
+	/* the bezel readout ("0.7MS", "DROP", "--") and whether the LED is blinking (never while hidden) */
 	QString readoutText() const;
 	bool blinking() const { return m_blink.isActive(); }
 
@@ -112,6 +114,8 @@ public:
 protected:
 	void paintEvent(QPaintEvent *e) override;
 	void resizeEvent(QResizeEvent *e) override;
+	void showEvent(QShowEvent *e) override;
+	void hideEvent(QHideEvent *e) override;
 	void mousePressEvent(QMouseEvent *e) override;
 	void keyPressEvent(QKeyEvent *e) override;
 	void wheelEvent(QWheelEvent *e) override;
@@ -159,8 +163,8 @@ private:
 	QStringList m_patchKeys; /* in page order */
 
 	QImage m_chrome, m_chromeScaled;
-	QString m_chromeKey;
-	int m_chromeBuilds = 0;
+	QString m_chromeKey, m_chromeBaseKey;
+	int m_chromeBuilds = 0, m_chromeBaseBuilds = 0;
 	int m_scaledFor = -1; /* m_chromeBuilds the scaled copy was made from */
 	int m_pressed = -1;
 	QTimer m_pressTimer, m_blink;

@@ -36,12 +36,19 @@ struct Chrome {
 	QString menuKinds;
 	int menuCursor = -1; /* index in menuRows, or -1 */
 	bool moreAbove = false, moreBelow = false;
-	bool canDelete = false; /* footer adds SEL:DEL */
+	bool canDelete = false; /* footer adds SEL:DEL (the cursor is on the current user preset) */
 	QString confirmName;
 	QString key() const;
+	/* everything but the bezel strip (source, readout, LED): when only stripKey() changed, drawStrip()
+	 * over the last image is the whole update */
+	QString baseKey() const;
+	QString stripKey() const;
 };
 
 QImage build(const Chrome &c);
+/* repaints the bezel strip (stripRect()) of a built image */
+void drawStrip(QImage &im, const Chrome &c);
+QRect stripRect();
 
 /* logical geometry (in the 160x260 handheld) */
 QRect screen();
