@@ -124,7 +124,7 @@ endif()
 if(RC_OBS_OK)
   rc_obs_module(recur data src/obs/recur_module.c src/obs/recur_source.c src/obs/recur_presets.c)
   if(RECUR_BUILD_DOCK AND APPLE)
-    set(QT_INC "${CMAKE_SOURCE_DIR}/deps/qt6/lib")
+    set(QT_INC "${CMAKE_SOURCE_DIR}/deps/qt6/lib" CACHE PATH "Qt 6 framework headers (tools/fetch-deps.sh)")
     if(EXISTS "${QT_INC}/QtWidgets.framework/Headers" AND EXISTS "${OBS_SRC}/frontend/api/obs-frontend-api.h")
       file(GLOB RC_DOCK_SRC CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/dock/*.cpp")
       target_sources(recur PRIVATE ${RC_DOCK_SRC})
@@ -147,7 +147,10 @@ if(RC_OBS_OK)
       set_tests_properties(dock_preview PROPERTIES ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORM_PLUGIN_PATH=${OBS_APP}/Contents/PlugIns/platforms")
     else()
-      message(WARNING "RECUR_BUILD_DOCK: deps/qt6 or frontend/api missing — building without the dock. Run tools/fetch-deps.sh")
+      # the dock is the only place the knobs live: a plugin without it cannot be played
+      message(FATAL_ERROR "The Recur dock needs Qt 6 headers (${QT_INC}/QtWidgets.framework) and the "
+        "obs-frontend-api header (${OBS_SRC}/frontend/api). Run tools/fetch-deps.sh, or configure with "
+        "-DRECUR_BUILD_DOCK=OFF to build a plugin without the dock (no knobs).")
     endif()
   endif()
 endif()

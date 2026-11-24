@@ -214,12 +214,16 @@ Patches are written in GLSL style and translated for OBS, so `vec2/3/4`, `mat2/3
 ## Build and test
 
 ```sh
-sh tools/fetch-deps.sh                      # OBS headers
+sh tools/fetch-deps.sh                      # OBS, obs-frontend-api and Qt headers
 cmake -S . -B build && cmake --build build
 ctest --test-dir build                      # core unit tests and the offscreen dock preview
 build/recur_host_test build/recur.plugin out/host   # renders every patch and preset headlessly to out/host/*.ppm
 sh tools/contact.sh out/host docs/contact.png        # the contact sheet above, from those snaps
 ```
+
+On macOS the build stops with an error when the dock's Qt or obs-frontend-api headers are missing:
+the dock holds the knobs, so run `tools/fetch-deps.sh` first. `-DRECUR_BUILD_DOCK=OFF` builds the
+plugin without the dock.
 
 ## Roadmap
 
