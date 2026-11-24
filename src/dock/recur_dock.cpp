@@ -12,7 +12,12 @@
  *   disconnect waits for an emit in flight, so no handler runs after that.
  * - Knob turns write single keys through obs_source_update, coalesced and at most every 16 ms (60 Hz).
  * - recur_state is polled every 250 ms (50 ms while the values glide, e.g. a preset morph) and shortly
- *   after each write. */
+ *   after each write, only while something shows it: the dock on screen (shown and not tabbed behind
+ *   another dock) or the code editor window open.
+ * - The code editor (rc_code) is fed the source's "code" and "last_error" settings on that poll, only
+ *   while it is shown and only when they changed; its edits go out through the same write path. Opening
+ *   or feeding it never writes. */
+#include "dock/rc_code.h"
 #include "dock/rc_dock_api.h"
 #include "dock/rc_panel.h"
 
@@ -26,11 +31,13 @@ extern "C" {
 }
 
 #include <QtCore/QDateTime>
+#include <QtCore/QEvent>
 #include <QtCore/QPointer>
 #include <QtCore/QTimer>
 #include <QtWidgets/QInputDialog>
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QMessageBox>
+#include <QtWidgets/QPlainTextEdit>
 #include <QtWidgets/QDockWidget>
 #include <QtWidgets/QVBoxLayout>
 #include <QtWidgets/QWidget>
@@ -91,12 +98,7 @@ public:
 		m_panel->onSaveAs = [this] { saveAs(); };
 		m_panel->onRevert = [this] { revert(); };
 		m_panel->onDelete = [this] { deletePreset(); };
-		m_panel->onEditCode = [this] {
-			if (obs_source_t *s = source()) {
-				obs_frontend_open_source_properties(s);
-				obs_source_release(s);
-			}
-		};
+		m_panel->onEditCode = [this] { openEditor(); };
 
 		m_poll.setInterval(kPollMs);
 		QObject::connect(&m_poll, &QTimer::timeout, this, [this] { poll(); });
@@ -123,9 +125,10 @@ public:
 			signal_handler_connect(sh, sig, on_global_source, nullptr);
 		g_dock.store(this);
 		m_started = true;
-		/* the poll runs only while the dock is on screen (showEvent starts it, hideEvent stops it) */
-		if (isVisible())
-			m_poll.start();
+		watchDockWidget();
+		/* the poll runs only while the dock is on screen or the editor is open (setOnScreen/updatePolling) */
+		m_onScreen = isVisible();
+		updatePolling();
 		followScene();
 		refreshSources();
 	}
@@ -148,6 +151,14 @@ public:
 		m_lists.stop();
 		m_pending.clear();
 		unbind(QString());
+		if (m_editor) {
+			m_editor->removeEventFilter(this);
+			m_editor->onCodeEdited = nullptr;
+			m_editor->onRevert = m_editor->onSave = m_editor->onSaveAs = nullptr;
+			m_editor->close();
+			delete m_editor.data();
+		}
+		m_editorShown = false;
 	}
 
 	/* shows and raises the QDockWidget this widget lives in; false when there is none to show */
@@ -231,28 +242,170 @@ public:
 	}
 
 protected:
-	/* closed, hidden or tabbed away: nothing on screen to keep current, so stop polling recur_state */
+	/* closed, hidden or tabbed away: nothing on screen to keep current */
 	void hideEvent(QHideEvent *e) override
 	{
 		QWidget::hideEvent(e);
-		m_poll.stop();
-		m_glideUntil = 0;
-		m_poll.setInterval(kPollMs);
+		setOnScreen(false);
 	}
 
-	/* back on screen: catch up at once, then poll again; the lag window starts afresh (the counter
-	 * moved while we were away, which says nothing about now) */
 	void showEvent(QShowEvent *e) override
 	{
 		QWidget::showEvent(e);
-		if (!m_started || m_down || m_poll.isActive())
-			return;
-		m_lagSamples.clear();
-		poll();
-		m_poll.start();
+		watchDockWidget(); /* the QDockWidget exists once the frontend registered us */
+		setOnScreen(true);
+	}
+
+	/* the editor window's own show/hide (including minimise) keeps the poll going while it is open */
+	bool eventFilter(QObject *o, QEvent *e) override
+	{
+		if (m_editor && o == m_editor.data() && (e->type() == QEvent::Show || e->type() == QEvent::Hide)) {
+			m_editorShown = e->type() == QEvent::Show;
+			updatePolling();
+		}
+		return QWidget::eventFilter(o, e);
 	}
 
 private:
+	/* ------------------------------------------------------------------------------ polling */
+
+	void setOnScreen(bool on)
+	{
+		m_onScreen = on;
+		updatePolling();
+	}
+
+	/* poll while the dock is on screen or the editor is open; stop otherwise. Starting catches up at once;
+	 * the lag window starts afresh (the counter moved while nothing watched, which says nothing about now) */
+	void updatePolling()
+	{
+		const bool want = m_started && !m_down && (m_onScreen || m_editorShown);
+		if (want && !m_poll.isActive()) {
+			m_lagSamples.clear();
+			m_poll.start();
+			poll();
+		} else if (!want && m_poll.isActive()) {
+			m_poll.stop();
+			m_glideUntil = 0;
+			m_poll.setInterval(kPollMs);
+		}
+	}
+
+	/* a dock tabbed behind another one may stay "visible" to Qt; follow the QDockWidget's own visibility */
+	void watchDockWidget()
+	{
+		if (m_dockWidget || m_down)
+			return;
+		QWidget *w = parentWidget();
+		while (w && !qobject_cast<QDockWidget *>(w))
+			w = w->parentWidget();
+		auto *dw = qobject_cast<QDockWidget *>(w);
+		if (!dw)
+			return;
+		m_dockWidget = dw;
+		QObject::connect(dw, &QDockWidget::visibilityChanged, this, [this](bool visible) {
+			if (!m_down)
+				setOnScreen(visible && isVisible());
+		});
+	}
+
+	/* ------------------------------------------------------------------------------ code editor */
+
+	/* SELECT / Backspace: open (or raise) the code editor and fill it from the source; never writes */
+	void openEditor()
+	{
+		if (m_down)
+			return;
+		if (!m_editor) {
+			auto *main = static_cast<QWidget *>(obs_frontend_get_main_window());
+			m_editor = new RcCodeEditor(main); /* a Qt::Window of its own */
+			m_editor->onCodeEdited = [this](const QString &text) {
+				if (!m_weak)
+					return;
+				/* whatever the source says next is fed again (an ignored echo included) */
+				m_fedCodeValid = false;
+				queueWrite(QStringLiteral("code"), text);
+			};
+			m_editor->onRevert = [this] { revert(); };
+			m_editor->onSave = [this] {
+				sendTypedCode();
+				save();
+			};
+			m_editor->onSaveAs = [this] {
+				sendTypedCode();
+				saveAs();
+			};
+			m_editor->installEventFilter(this);
+			clearFed();
+		}
+		m_editor->setBound(m_weak != nullptr);
+		m_editor->show();
+		m_editor->raise();
+		m_editor->activateWindow();
+		feedEditor();
+	}
+
+	/* Save right after typing: the editor's 250 ms debounce may still hold the last keystrokes; queue them
+	 * so the save's flush carries them. Writes only when the shown text differs from the source's. */
+	void sendTypedCode()
+	{
+		if (!m_editor || !m_weak || m_editor->textEdit()->isReadOnly())
+			return;
+		obs_source_t *s = source();
+		if (!s)
+			return;
+		obs_data_t *st = obs_source_get_settings(s);
+		const char *c = obs_data_get_string(st, "code");
+		const bool same = m_editor->code() == QString::fromUtf8(c ? c : "");
+		obs_data_release(st);
+		obs_source_release(s);
+		if (!same) {
+			m_fedCodeValid = false;
+			queueWrite(QStringLiteral("code"), m_editor->code());
+		}
+	}
+
+	void clearFed()
+	{
+		m_fedCodeValid = m_fedErrorValid = m_fedTitleValid = false;
+		m_fedCode.clear();
+		m_fedError.clear();
+		m_fedTitle.clear();
+	}
+
+	/* read "code" and "last_error" (UI thread) and pass on only what changed since the last feed */
+	void feedEditor()
+	{
+		if (m_down || !m_editor || !m_editorShown)
+			return;
+		const QString title = m_panel->presetName();
+		if (!m_fedTitleValid || title != m_fedTitle) {
+			m_editor->setTitle(title);
+			m_fedTitle = title;
+			m_fedTitleValid = true;
+		}
+		obs_source_t *s = source();
+		if (!s)
+			return;
+		obs_data_t *st = obs_source_get_settings(s);
+		const char *c = obs_data_get_string(st, "code");
+		const char *e = obs_data_get_string(st, "last_error");
+		const QString code = QString::fromUtf8(c ? c : "");
+		const QString err = QString::fromUtf8(e ? e : "");
+		obs_data_release(st);
+		obs_source_release(s);
+		/* the cache moves only when the editor took the text, so an ignored echo is retried next poll */
+		if ((!m_fedCodeValid || code != m_fedCode) && m_editor->setCode(code)) {
+			m_fedCode = code;
+			m_fedCodeValid = true;
+		}
+		if (!m_fedErrorValid || err != m_fedError) {
+			m_editor->setError(err);
+			m_fedError = err;
+			m_fedErrorValid = true;
+		}
+	}
+
 	/* any thread: queue only */
 	static void on_global_source(void *, calldata_t *cd)
 	{
@@ -386,6 +539,9 @@ private:
 		m_flush.stop();
 		m_presetForValues.clear();
 		m_lagSamples.clear();
+		clearFed();
+		if (m_editor)
+			m_editor->setBound(false);
 		if (!m_down)
 			m_panel->setEmpty(message.isEmpty() ? RcPanel::text("Dock.NoSource", "No Recur source.") : message);
 	}
@@ -407,6 +563,10 @@ private:
 		m_uuid = uuid;
 		obs_source_release(s);
 		m_presetForValues.clear();
+		/* the next poll feeds the new source's code into the editor */
+		clearFed();
+		if (m_editor)
+			m_editor->setBound(true);
 		refreshSources();
 		refreshInputs();
 		poll();
@@ -506,8 +666,10 @@ private:
 		}
 		calldata_free(&cd);
 		obs_source_release(s);
-		if (json.isEmpty())
+		if (json.isEmpty()) {
+			feedEditor();
 			return;
+		}
 
 		/* render lag: OBS's missed-frame counter rose within the window */
 		const qint64 now = QDateTime::currentMSecsSinceEpoch();
@@ -528,6 +690,7 @@ private:
 			m_glideUntil = 0;
 			m_poll.setInterval(kPollMs);
 		}
+		feedEditor(); /* after applyState, so the title follows a preset change on the same poll */
 	}
 
 	/* values are moving (a morph): poll faster so the knobs follow it smoothly */
@@ -710,6 +873,12 @@ private:
 	}
 
 	RcPanel *m_panel = nullptr;
+	QPointer<RcCodeEditor> m_editor;     /* the code window, made on first SELECT; parent = OBS main window */
+	QPointer<QDockWidget> m_dockWidget; /* the frontend's QDockWidget around us, once found */
+	QString m_fedCode, m_fedError, m_fedTitle; /* what the editor was last fed */
+	bool m_fedCodeValid = false, m_fedErrorValid = false, m_fedTitleValid = false;
+	bool m_editorShown = false; /* the editor window is shown (not hidden, closed or minimised) */
+	bool m_onScreen = false;    /* the dock is shown and not tabbed away */
 	obs_weak_source_t *m_weak = nullptr;      /* the bound Recur source */
 	obs_weak_source_t *m_sceneWeak = nullptr; /* the scene whose item_select we follow */
 	QString m_uuid;

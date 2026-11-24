@@ -29,8 +29,8 @@ Every frame runs three stages on the GPU:
 
 There is exactly one feedback step per frame. Time-based amounts use the frame delta, so the look is
 the same at any frame rate. Feedback buffers are 16-bit float for smooth, band-free trails. If a code
-edit fails to compile, the last good shader keeps rendering and the error is shown in the source's
-properties. Edits compile once the code has rested for a moment, so typing stays smooth. Saved code
+edit fails to compile, the last good shader keeps rendering and the error is shown in the code editor
+and the source's properties. Edits compile once the code has rested for a moment, so typing stays smooth. Saved code
 that does not compile when OBS starts keeps its text and error, and the chosen bundled patch renders
 until it is fixed.
 
@@ -58,7 +58,7 @@ reads is dimmed.
 | A | X | save into the selected user preset (on a shipped preset: save as); on SETUP, open the source list |
 | B | Z | revert every knob to the preset |
 | START | Return | save as, under a name you choose (asks before replacing one) |
-| SELECT | Backspace | show the patch code (in the preset menu: delete the current user preset) |
+| SELECT | Backspace | open the code editor (in the preset menu: delete the current user preset) |
 
 **Knobs.** Drag up or down to turn a knob; hold **Shift** for fine control. The scroll wheel nudges
 one step per notch, and **double-click** puts a knob back to the selected preset's value. The value
@@ -70,6 +70,15 @@ Click the name bar for the preset menu, which lists your presets and the shipped
 sections. In the menu, ▲ ▼ move, A (or **Return**) picks and B (or **Escape**) closes. With the current user preset highlighted,
 **SELECT** or **Delete** removes it after a confirm (A deletes, B backs out); on another of your
 presets, **SELECT** picks it and leaves the menu open.
+
+**Code editor.** **SELECT** (or **Backspace**) opens the current patch's code in its own window,
+titled with the preset's name, in the screen's greens with line numbers and GLSL highlighting.
+Edits recompile live a moment after you stop typing. If the code does not compile, the error shows
+under the code and its line is marked in the margin (click the error to jump there), while the last
+good shader keeps running. **Revert**, **Save** and **Save as** do what B, A and START do;
+**Cmd+S** (Ctrl+S) saves, **Cmd+/** (Ctrl+/) comments or uncomments the selected lines, Tab inserts
+a tab and Return keeps the line's indentation. The editor follows the source: a preset change or a
+revert shows the new code at once, and switching sources shows that source's code.
 
 **SETUP.** **Source** picks which Recur source the dock plays (the list holds every Recur source),
 **Input** picks the source or scene fed into the loop, and **GLIDE** sets the morph time in seconds.
