@@ -138,13 +138,22 @@ if(RC_OBS_OK)
         "${OBS_APP}/Contents/Frameworks/obs-frontend-api.dylib")
       # dock_preview: the panel from canned recur_state JSON, offscreen -> PNGs + synthetic input checks.
       # Plain Qt (no libobs); not installed. ctest runs it on Qt's offscreen platform from OBS.app.
-      add_executable(dock_preview tools/dock_preview.cpp src/dock/rc_panel.cpp src/dock/rc_knob.cpp)
+      add_executable(dock_preview tools/dock_preview.cpp src/dock/rc_panel.cpp src/dock/rc_knob.cpp src/dock/rc_pixel.cpp)
       target_include_directories(dock_preview PRIVATE src)
       target_compile_options(dock_preview PRIVATE "-iframework${QT_INC}" -Wall -Wextra -Wno-deprecated-declarations)
       target_link_libraries(dock_preview PRIVATE "-F${OBS_APP}/Contents/Frameworks"
         "-framework QtCore" "-framework QtGui" "-framework QtWidgets" "-Wl,-rpath,${OBS_APP}/Contents/Frameworks")
       add_test(NAME dock_preview COMMAND dock_preview "${CMAKE_SOURCE_DIR}/tools/dock_fixtures" "${CMAKE_BINARY_DIR}/dock_preview_png")
       set_tests_properties(dock_preview PROPERTIES ENVIRONMENT
+        "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORM_PLUGIN_PATH=${OBS_APP}/Contents/PlugIns/platforms")
+      # pixel_test: the pixel kit (palette, bitmap fonts, sprites, integer scale); writes pixel_test_png/fonts.png
+      add_executable(pixel_test tools/pixel_test.cpp src/dock/rc_pixel.cpp)
+      target_include_directories(pixel_test PRIVATE src)
+      target_compile_options(pixel_test PRIVATE "-iframework${QT_INC}" -Wall -Wextra -Wno-deprecated-declarations)
+      target_link_libraries(pixel_test PRIVATE "-F${OBS_APP}/Contents/Frameworks"
+        "-framework QtCore" "-framework QtGui" "-Wl,-rpath,${OBS_APP}/Contents/Frameworks")
+      add_test(NAME pixel_test COMMAND pixel_test "${CMAKE_BINARY_DIR}/pixel_test_png")
+      set_tests_properties(pixel_test PROPERTIES ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORM_PLUGIN_PATH=${OBS_APP}/Contents/PlugIns/platforms")
     else()
       # the dock is the only place the knobs live: a plugin without it cannot be played
