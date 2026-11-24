@@ -28,6 +28,16 @@ struct Chrome {
 	bool noControls = false; /* PATCH: the patch has none */
 	QString patchName;       /* PATCH footer */
 	QString sourceField, inputField; /* SETUP */
+	/* the in-screen menu over the screen: a list (rows shown, 'h' header / 'r' row each) or a delete
+	 * confirm for `confirmName` */
+	enum MenuMode { NoMenu, List, Confirm };
+	int menu = NoMenu;
+	QStringList menuRows;
+	QString menuKinds;
+	int menuCursor = -1; /* index in menuRows, or -1 */
+	bool moreAbove = false, moreBelow = false;
+	bool canDelete = false; /* footer adds SEL:DEL */
+	QString confirmName;
 	QString key() const;
 };
 
@@ -39,8 +49,10 @@ QRect nameBar();
 QRect tabRect(int tab);
 QPoint cellPos(int index); /* the 4x2 control grid, index 0..7 */
 QPoint glidePos();
-QRect sourceFieldRect();
+QRect sourceFieldRect(bool empty = false); /* the empty screen shows it higher */
 QRect inputFieldRect();
+int menuRows(); /* list rows that fit */
+QRect menuRow(int i); /* the i-th shown row */
 QRect buttonRect(int btn);
 
 } // namespace rchh

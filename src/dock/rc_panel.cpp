@@ -10,6 +10,7 @@
 #include <QtGui/QMouseEvent>
 #include <QtGui/QPaintEvent>
 #include <QtGui/QPainter>
+#include <QtGui/QWheelEvent>
 #include <QtWidgets/QScrollArea>
 
 #include <algorithm>
@@ -168,16 +169,33 @@ QPoint RcPanel::origin() const
 		      std::max(0, (height() - rcpx::kHandheldH * m_scale) / 2));
 }
 
-QRect RcPanel::screenRect() const
+QRect RcPanel::toWidget(const QRect &r) const
 {
-	const QRect r = rchh::screen();
 	return QRect(origin() + r.topLeft() * m_scale, r.size() * m_scale);
 }
 
-QRect RcPanel::buttonRect(Button b) const
+QPoint RcPanel::toLogical(QPoint pos) const
 {
-	const QRect r = rchh::buttonRect(b);
-	return QRect(origin() + r.topLeft() * m_scale, r.size() * m_scale);
+	const QPoint d = pos - origin();
+	/* floor, so a click just left of / above the handheld does not land on its first column / row */
+	auto fl = [this](int v) { return v >= 0 ? v / m_scale : -((-v + m_scale - 1) / m_scale); };
+	return QPoint(fl(d.x()), fl(d.y()));
+}
+
+QRect RcPanel::screenRect() const { return toWidget(rchh::screen()); }
+QRect RcPanel::buttonRect(Button b) const { return toWidget(rchh::buttonRect(b)); }
+QRect RcPanel::nameBarRect() const { return toWidget(rchh::nameBar()); }
+QRect RcPanel::sourceFieldRect() const { return toWidget(rchh::sourceFieldRect(m_empty)); }
+QRect RcPanel::inputFieldRect() const { return toWidget(rchh::inputFieldRect()); }
+
+int RcPanel::menuRowsVisible() const { return rchh::menuRows(); }
+
+QRect RcPanel::menuRowRect(int row) const
+{
+	if (m_menu == MenuNone || m_menu == MenuConfirmDelete || row < m_menuFirst || row >= m_menuFirst + rchh::menuRows() ||
+	    row >= m_menuRows.size())
+		return QRect();
+	return toWidget(rchh::menuRow(row - m_menuFirst));
 }
 
 int RcPanel::patchPages() const
@@ -202,6 +220,10 @@ void RcPanel::press(Button b)
 {
 	m_pressed = b;
 	m_pressTimer.start();
+	if (m_menu != MenuNone) {
+		menuPress(b);
+		return;
+	}
 	const bool bound = !m_empty;
 	if (b == BtnUp || b == BtnDown) {
 		const int dir = b == BtnDown ? 1 : -1;
@@ -223,7 +245,10 @@ void RcPanel::press(Button b)
 			stepPreset(b == BtnRight ? 1 : -1);
 		break;
 	case BtnA:
-		if (bound && onSave)
+		/* on SETUP, A opens the source list (the page says so); elsewhere it saves */
+		if (m_tab == TabSetup)
+			openMenu(MenuSources);
+		else if (bound && onSave)
 			onSave();
 		break;
 	case BtnB:
@@ -259,17 +284,61 @@ bool RcPanel::keyToButton(int key, Button *b) const
 	}
 }
 
+bool RcPanel::handleKey(QKeyEvent *e)
+{
+	/* Shift is left alone (it is the knobs' fine-drag modifier); shortcuts with Ctrl/Alt/Cmd pass by */
+	if (e->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier))
+		return false;
+	if (m_menu != MenuNone && e->key() == Qt::Key_Escape) {
+		menuPress(BtnB);
+		return true;
+	}
+	Button b;
+	if (m_menu != MenuNone && e->key() == Qt::Key_Delete) {
+		press(BtnSelect);
+		return true;
+	}
+	if (keyToButton(e->key(), &b)) {
+		press(b);
+		return true;
+	}
+	return false;
+}
+
 void RcPanel::keyPressEvent(QKeyEvent *e)
 {
-	Button b;
-	/* Shift is left alone (it is the knobs' fine-drag modifier); shortcuts with Ctrl/Alt/Cmd pass by */
-	const bool chord = e->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
-	if (!chord && keyToButton(e->key(), &b)) {
-		press(b);
+	if (handleKey(e)) {
 		e->accept();
 		return;
 	}
 	QWidget::keyPressEvent(e);
+}
+
+void RcPanel::wheelEvent(QWheelEvent *e)
+{
+	if (m_menu == MenuNone || m_menu == MenuConfirmDelete) {
+		if (m_menu == MenuConfirmDelete)
+			e->accept(); /* the confirm holds the screen: the dock does not scroll under it */
+		else
+			QWidget::wheelEvent(e);
+		return;
+	}
+	e->accept();
+	/* a trackpad's coast after the finger lifts is not the user's (as with the knobs) */
+	if (e->phase() == Qt::ScrollMomentum)
+		return;
+	m_wheelAcc += e->angleDelta().y();
+	while (m_wheelAcc >= 120) {
+		m_wheelAcc -= 120;
+		moveMenuCursor(-1);
+	}
+	while (m_wheelAcc <= -120) {
+		m_wheelAcc += 120;
+		moveMenuCursor(1);
+	}
+	if (e->phase() == Qt::ScrollEnd)
+		m_wheelAcc = 0;
+	refreshChrome();
 }
 
 void RcPanel::mousePressEvent(QMouseEvent *e)
@@ -277,12 +346,40 @@ void RcPanel::mousePressEvent(QMouseEvent *e)
 	setFocus(Qt::MouseFocusReason);
 	if (e->button() != Qt::LeftButton)
 		return QWidget::mousePressEvent(e);
-	const QPoint lp = (e->position().toPoint() - origin()) / m_scale;
+	const QPoint lp = toLogical(e->position().toPoint());
 	for (int b = BtnUp; b <= BtnSelect; b++)
 		if (rchh::buttonRect(b).contains(lp)) {
 			press((Button)b);
 			return;
 		}
+	if (m_menu != MenuNone) {
+		/* a row picks; anywhere else on (or off) the screen does nothing */
+		if (m_menu == MenuConfirmDelete)
+			return;
+		for (int i = 0; i < rchh::menuRows(); i++) {
+			const int row = m_menuFirst + i;
+			if (row < m_menuRows.size() && !m_menuRows[row].header && rchh::menuRow(i).contains(lp)) {
+				m_menuCursor = row;
+				menuPick(row);
+				return;
+			}
+		}
+		return;
+	}
+	if (!m_empty && rchh::nameBar().contains(lp)) {
+		openMenu(MenuPresets);
+		return;
+	}
+	if (m_tab == TabSetup) {
+		if (rchh::sourceFieldRect(m_empty).contains(lp)) {
+			openMenu(MenuSources);
+			return;
+		}
+		if (!m_empty && rchh::inputFieldRect().contains(lp)) {
+			openMenu(MenuInputs);
+			return;
+		}
+	}
 	if (!m_empty)
 		for (int t = TabFeedback; t <= TabSetup; t++)
 			if (rchh::tabRect(t).contains(lp)) {
@@ -298,12 +395,8 @@ bool RcPanel::eventFilter(QObject *watched, QEvent *e)
 		if (e->type() == QEvent::MouseButtonPress || e->type() == QEvent::MouseButtonDblClick) {
 			setFocus(Qt::MouseFocusReason);
 		} else if (e->type() == QEvent::KeyPress) {
-			auto *k = static_cast<QKeyEvent *>(e);
-			Button b;
-			if (!(k->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) && keyToButton(k->key(), &b)) {
-				press(b);
+			if (handleKey(static_cast<QKeyEvent *>(e)))
 				return true;
-			}
 		}
 	}
 	return QWidget::eventFilter(watched, e);
@@ -327,7 +420,8 @@ void RcPanel::resizeEvent(QResizeEvent *e)
 void RcPanel::layoutControls()
 {
 	QHash<RcControl *, QPoint> at;
-	if (!m_empty) {
+	/* a menu covers the screen: every control hides (one mid-drag lets go, see RcControl::hideEvent) */
+	if (!m_empty && m_menu == MenuNone) {
 		switch (m_tab) {
 		case TabFeedback:
 			for (int i = 0; i < m_core.size() && i < kPerPage; i++)
@@ -378,6 +472,21 @@ void RcPanel::refreshChrome()
 	c.patchName = patchDisplayName(m_patch);
 	c.sourceField = m_sourceName.isEmpty() ? T_("Dock.Pick", "(pick a source)") : m_sourceName;
 	c.inputField = m_inputCurrent.isEmpty() ? T_("InputSource.None", "None") : m_inputCurrent;
+	if (m_menu == MenuConfirmDelete) {
+		c.menu = rchh::Chrome::Confirm;
+		c.confirmName = m_presetNames.value(m_confirmId);
+	} else if (m_menu != MenuNone) {
+		c.menu = rchh::Chrome::List;
+		const int n = rchh::menuRows();
+		for (int i = m_menuFirst; i < m_menuRows.size() && i < m_menuFirst + n; i++) {
+			c.menuRows << m_menuRows[i].text;
+			c.menuKinds += m_menuRows[i].header ? QLatin1Char('h') : QLatin1Char('r');
+		}
+		c.menuCursor = m_menuCursor >= m_menuFirst && m_menuCursor < m_menuFirst + n ? m_menuCursor - m_menuFirst : -1;
+		c.moreAbove = m_menuFirst > 0;
+		c.moreBelow = m_menuFirst + n < m_menuRows.size();
+		c.canDelete = m_menu == MenuPresets && m_menuCursor >= 0 && m_menuRows.value(m_menuCursor).user;
+	}
 	const QString key = c.key();
 	if (key == m_chromeKey && !m_chrome.isNull())
 		return;
@@ -461,6 +570,13 @@ void RcPanel::setEmpty(const QString &message)
 	m_presetValues.clear();
 	m_edited = false;
 	m_holdId.clear();
+	if (m_menu != MenuNone) {
+		m_menu = MenuNone;
+		m_menuRows.clear();
+		m_menuCursor = -1;
+		m_confirmId.clear();
+		m_menuPickId.clear();
+	}
 	if (m_tab != TabSetup)
 		m_tab = TabFeedback;
 	m_page = 0;
@@ -474,9 +590,13 @@ void RcPanel::setSources(const QVector<QPair<QString, QString>> &sources, const 
 	for (const auto &s : sources)
 		if (s.first == currentUuid)
 			name = s.second;
-	if (name == m_sourceName)
+	if (sources == m_sources && currentUuid == m_sourceUuid && name == m_sourceName)
 		return;
+	m_sources = sources;
+	m_sourceUuid = currentUuid;
 	m_sourceName = name;
+	if (m_menu == MenuSources)
+		rebuildMenuRows();
 	refreshChrome();
 }
 
@@ -486,6 +606,8 @@ void RcPanel::setInputs(const QStringList &names, const QString &current)
 		return;
 	m_inputNames = names;
 	m_inputCurrent = current;
+	if (m_menu == MenuInputs)
+		rebuildMenuRows();
 	refreshChrome();
 }
 
@@ -592,14 +714,27 @@ bool RcPanel::applyState(const QByteArray &json)
 	const QJsonArray uniforms = st.value(QLatin1String("uniforms")).toArray();
 	const QString sig = patch + QLatin1Char('|') + QString::fromUtf8(QJsonDocument(uniforms).toJson(QJsonDocument::Compact));
 	m_patch = patch;
+	const bool patchChanged = sig != m_patchSig;
 	if (sig != m_patchSig) {
 		m_patchSig = sig;
 		rebuildPatch(uniforms);
 		relayout = true;
 	}
 
+	const QString presetsBefore = m_presetSig;
 	rebuildPresets(st.value(QLatin1String("presets")).toArray());
 	refreshDefaults();
+
+	/* a menu does not outlive what it was about: the confirm closes when its preset is no longer current
+	 * or the patch changed; a list closes on a patch change, unless that is the preset SELECT just picked */
+	if (m_menu == MenuConfirmDelete && (patchChanged || m_presetId != m_confirmId || !presetIsUser())) {
+		closeMenu();
+	} else if (m_menu != MenuNone && m_menu != MenuConfirmDelete && patchChanged &&
+		   !(m_menu == MenuPresets && !m_menuPickId.isEmpty() && m_presetId == m_menuPickId)) {
+		closeMenu();
+	} else if (m_menu == MenuPresets && m_presetSig != presetsBefore) {
+		rebuildMenuRows();
+	}
 
 	bool moved = false;
 	applyValues(st.value(QLatin1String("values")).toObject(), &moved);
@@ -757,4 +892,236 @@ void RcPanel::rebuildPatch(const QJsonArray &uniforms)
 		}
 	}
 	m_page = std::clamp(m_page, 0, patchPages() - 1);
+}
+
+/* ------------------------------------------------------------------------------------------------- menu */
+
+QStringList RcPanel::menuItems() const
+{
+	QStringList out;
+	if (m_menu == MenuConfirmDelete) {
+		out << QStringLiteral("DELETE?") << m_presetNames.value(m_confirmId) << QStringLiteral("A=YES B=NO");
+		return out;
+	}
+	for (const MenuRow &r : m_menuRows)
+		out << r.text;
+	return out;
+}
+
+void RcPanel::rebuildMenuRows()
+{
+	const QString keep = m_menuCursor >= 0 && m_menuCursor < m_menuRows.size() ? m_menuRows[m_menuCursor].value : QString();
+	const bool hadCursor = m_menuCursor >= 0;
+	QString want = keep;
+	if (!hadCursor) {
+		if (m_menu == MenuPresets)
+			want = m_presetId;
+		else if (m_menu == MenuSources)
+			want = m_sourceUuid;
+		else if (m_menu == MenuInputs)
+			want = m_inputCurrent;
+	}
+	m_menuRows.clear();
+	switch (m_menu) {
+	case MenuPresets:
+		for (bool user : {true, false}) {
+			bool any = false;
+			for (const QString &id : std::as_const(m_presetOrder)) {
+				if (m_presetUser.value(id) != user)
+					continue;
+				if (!any)
+					m_menuRows.append({user ? QStringLiteral("YOURS") : QStringLiteral("SHIPPED"), QString(), true, false});
+				any = true;
+				m_menuRows.append({m_presetNames.value(id), id, false, user});
+			}
+		}
+		break;
+	case MenuSources:
+		for (const auto &src : std::as_const(m_sources))
+			m_menuRows.append({src.second, src.first, false, false});
+		break;
+	case MenuInputs:
+		/* "None" sends an empty name, as the old combo did */
+		m_menuRows.append({QStringLiteral("NONE"), QString(), false, false});
+		for (const QString &n : std::as_const(m_inputNames))
+			m_menuRows.append({n, n, false, false});
+		if (!m_inputCurrent.isEmpty() && !m_inputNames.contains(m_inputCurrent)) /* named but not there (yet) */
+			m_menuRows.append({m_inputCurrent + QStringLiteral(" (missing)"), m_inputCurrent, false, false});
+		break;
+	default:
+		break;
+	}
+	m_menuCursor = -1;
+	for (int i = 0; i < m_menuRows.size(); i++)
+		if (!m_menuRows[i].header && m_menuRows[i].value == want) {
+			m_menuCursor = i;
+			break;
+		}
+	if (m_menuCursor < 0)
+		for (int i = 0; i < m_menuRows.size(); i++)
+			if (!m_menuRows[i].header) {
+				m_menuCursor = i;
+				break;
+			}
+	scrollMenuToCursor();
+}
+
+void RcPanel::openMenu(int menu)
+{
+	/* a picker is about to open: the dock refreshes its list first */
+	if (menu == MenuSources && onSourcesPopup)
+		onSourcesPopup();
+	else if (menu == MenuInputs && onInputsPopup)
+		onInputsPopup();
+	if (menu == MenuPresets && m_empty)
+		return;
+	m_menu = menu;
+	m_menuCursor = -1;
+	m_menuFirst = 0;
+	m_wheelAcc = 0;
+	m_confirmId.clear();
+	m_menuPickId.clear();
+	rebuildMenuRows();
+	layoutControls();
+	refreshChrome();
+}
+
+void RcPanel::closeMenu()
+{
+	if (m_menu == MenuNone)
+		return;
+	m_menu = MenuNone;
+	m_menuRows.clear();
+	m_menuCursor = -1;
+	m_menuFirst = 0;
+	m_confirmId.clear();
+	m_menuPickId.clear();
+	layoutControls();
+	refreshChrome();
+}
+
+void RcPanel::scrollMenuToCursor()
+{
+	const int n = rchh::menuRows();
+	const int rows = (int)m_menuRows.size();
+	if (m_menuCursor >= 0) {
+		if (m_menuCursor < m_menuFirst)
+			m_menuFirst = m_menuCursor;
+		if (m_menuCursor >= m_menuFirst + n)
+			m_menuFirst = m_menuCursor - n + 1;
+		/* the section header right above the cursor comes into view with it */
+		if (m_menuCursor == m_menuFirst && m_menuFirst > 0 && m_menuRows[m_menuFirst - 1].header)
+			m_menuFirst--;
+	}
+	m_menuFirst = std::clamp(m_menuFirst, 0, std::max(0, rows - n));
+}
+
+void RcPanel::moveMenuCursor(int delta)
+{
+	const int rows = (int)m_menuRows.size();
+	if (m_menuCursor < 0 || !delta)
+		return;
+	const int dir = delta > 0 ? 1 : -1;
+	int target = std::clamp(m_menuCursor + delta, 0, rows - 1);
+	/* off a header: on in the direction of travel, else back */
+	int i = target;
+	while (i >= 0 && i < rows && m_menuRows[i].header)
+		i += dir;
+	if (i < 0 || i >= rows) {
+		i = target;
+		while (i >= 0 && i < rows && m_menuRows[i].header)
+			i -= dir;
+	}
+	if (i >= 0 && i < rows)
+		m_menuCursor = i;
+	scrollMenuToCursor();
+}
+
+void RcPanel::menuPress(Button b)
+{
+	if (m_menu == MenuConfirmDelete) {
+		if (b == BtnA) {
+			const QString id = m_confirmId;
+			closeMenu();
+			if (id == m_presetId && presetIsUser() && onDelete)
+				onDelete();
+		} else if (b == BtnB) {
+			m_menu = MenuPresets;
+			m_confirmId.clear();
+			m_menuCursor = -1;
+			rebuildMenuRows();
+			refreshChrome();
+		} else {
+			refreshChrome();
+		}
+		return;
+	}
+	switch (b) {
+	case BtnUp: moveMenuCursor(-1); break;
+	case BtnDown: moveMenuCursor(1); break;
+	case BtnLeft: moveMenuCursor(-rchh::menuRows()); break;
+	case BtnRight: moveMenuCursor(rchh::menuRows()); break;
+	case BtnA:
+		if (m_menuCursor >= 0)
+			menuPick(m_menuCursor);
+		return;
+	case BtnB: closeMenu(); return;
+	case BtnSelect: menuSelect(); return;
+	default: break;
+	}
+	refreshChrome();
+}
+
+void RcPanel::menuPick(int row)
+{
+	if (row < 0 || row >= m_menuRows.size() || m_menuRows[row].header)
+		return;
+	const int menu = m_menu;
+	const QString value = m_menuRows[row].value;
+	/* close first: what the callback sets off (a bind, a new state) finds no menu */
+	closeMenu();
+	if (menu == MenuPresets) {
+		if (value == m_presetId)
+			return;
+		holdPreset(value);
+		refreshChrome();
+		if (onPreset)
+			onPreset(value);
+	} else if (menu == MenuSources) {
+		if (value != m_sourceUuid && onSource)
+			onSource(value);
+	} else if (menu == MenuInputs) {
+		if (value == m_inputCurrent)
+			return;
+		m_inputCurrent = value;
+		refreshChrome();
+		if (onInput)
+			onInput(value);
+	}
+}
+
+void RcPanel::menuSelect()
+{
+	if (m_menu != MenuPresets || m_menuCursor < 0) {
+		refreshChrome();
+		return;
+	}
+	const MenuRow &r = m_menuRows[m_menuCursor];
+	if (!r.user) {
+		refreshChrome();
+		return;
+	}
+	if (r.value == m_presetId) {
+		m_confirmId = r.value;
+		m_menu = MenuConfirmDelete;
+		refreshChrome();
+		return;
+	}
+	/* not the current one: pick it (delete acts on the current preset) and stay */
+	const QString id = r.value;
+	m_menuPickId = id;
+	holdPreset(id);
+	refreshChrome();
+	if (onPreset)
+		onPreset(id);
 }

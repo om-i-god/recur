@@ -28,6 +28,8 @@ constexpr int kSourceLabelY = 50, kInputLabelY = 72;
 const QRect kSourceField(14, 57, 132, 11);
 const QRect kInputField(14, 79, 132, 11);
 const QPoint kGlide(13, 98);
+constexpr int kMenuTop = 24, kMenuRowH = 10, kMenuRows = 10;
+const QRect kMenuRow(13, kMenuTop, 127, kMenuRowH); /* row 0; a gutter right of it for ▲ ▼ */
 
 const QPoint kDpadC(34, 196); /* the cross: arms 10 wide, 30 across */
 const QPoint kBCentre(103, 196), kACentre(122, 189);
@@ -213,15 +215,68 @@ void drawTabs(QImage &im, int active)
 	}
 }
 
+/* "Kali — Deep Tunnel" -> "KALI-DEEP TUNNEL", as the name bar shows it */
+QString shownName(const QString &s)
+{
+	return rcpx::fold(s).replace(QStringLiteral(" - "), QStringLiteral("-"));
+}
+
+void drawMenu(QImage &im, const Chrome &c)
+{
+	const QRgb ink = g(rcpx::Darkest);
+	if (c.menu == Chrome::Confirm) {
+		const QRect box(kScreen.left() + 6, kScreen.top() + 22, kScreen.width() - 12, 72);
+		frame(im, box, ink);
+		fill(im, QRect(box.left(), box.top(), box.width(), 11), ink);
+		textCentred(im, box, box.top() + 2, Font::Big, QStringLiteral("DELETE?"), g(rcpx::Lightest));
+		const QStringList lines = rcpx::wrap(Font::Big, shownName(c.confirmName), box.width() - 8, 3);
+		const int y0 = box.top() + 20 + (3 - (int)lines.size()) * 5;
+		for (int i = 0; i < lines.size(); i++)
+			textCentred(im, box, y0 + i * 10, Font::Big, lines[i], ink);
+		textCentred(im, box, box.bottom() - 9, Font::Big, QStringLiteral("A=YES B=NO"), ink);
+		return;
+	}
+	if (c.menuRows.isEmpty())
+		textCentred(im, kScreen, kScreen.top() + 52, Font::Big, QStringLiteral("(EMPTY)"), g(rcpx::Dark));
+	for (int i = 0; i < c.menuRows.size(); i++) {
+		const QRect r = menuRow(i);
+		if (i < c.menuKinds.size() && c.menuKinds[i] == QLatin1Char('h')) {
+			rcpx::drawText(im, r.left() + 1, r.top() + 4, Font::Small, c.menuRows[i], g(rcpx::Dark));
+			continue;
+		}
+		const bool on = i == c.menuCursor;
+		const QRgb col = on ? g(rcpx::Lightest) : ink;
+		if (on) {
+			fill(im, r, ink);
+			rcpx::drawText(im, r.left() + 1, r.top() + 2, Font::Big, QStringLiteral("▶"), col);
+		}
+		const int x = r.left() + 8;
+		rcpx::drawText(im, x, r.top() + 2, Font::Big, fit(Font::Big, shownName(c.menuRows[i]), r.right() - 1 - x), col);
+	}
+	const int gx = kMenuRow.right() + 2;
+	if (c.moreAbove)
+		rcpx::drawText(im, gx, menuRow(0).top() + 1, Font::Big, QStringLiteral("▲"), ink);
+	if (c.moreBelow)
+		rcpx::drawText(im, gx, menuRow(kMenuRows - 1).top() + 1, Font::Big, QStringLiteral("▼"), ink);
+	rcpx::drawText(im, kScreen.left() + 2, kFooterY, Font::Small, QStringLiteral("A:PICK B:BACK"), g(rcpx::Dark));
+	if (c.canDelete)
+		textRight(im, kScreen.right() - 2, kFooterY, Font::Small, QStringLiteral("SEL:DEL"), ink);
+}
+
 void drawScreen(QImage &im, const Chrome &c)
 {
 	fill(im, kScreen, g(rcpx::Lightest));
+	if (c.menu != Chrome::NoMenu) {
+		drawMenu(im, c);
+		return;
+	}
 	if (c.empty) {
 		if (c.tab == Setup) {
 			fill(im, kNameBar, g(rcpx::Darkest));
 			textCentred(im, kNameBar, kNameBar.top() + 2, Font::Big, QStringLiteral("SETUP"), g(rcpx::Lightest));
-			drawField(im, QStringLiteral("SOURCE"), kSourceLabelY - 8, kSourceField.translated(0, -8), c.sourceField);
-			textCentred(im, kScreen, kFooterY, Font::Small, QStringLiteral("▲ BACK"), g(rcpx::Dark));
+			drawField(im, QStringLiteral("SOURCE"), kSourceLabelY - 8, sourceFieldRect(true), c.sourceField);
+			rcpx::drawText(im, kScreen.left() + 2, kFooterY, Font::Small, QStringLiteral("▲ BACK"), g(rcpx::Dark));
+			textRight(im, kScreen.right() - 2, kFooterY, Font::Small, QStringLiteral("A:SOURCE"), g(rcpx::Dark));
 		} else {
 			const QStringList lines = {QStringLiteral("NO RECUR SOURCE"), QStringLiteral("ADD ONE IN"), QStringLiteral("SOURCES")};
 			for (int i = 0; i < lines.size(); i++)
@@ -246,6 +301,7 @@ void drawScreen(QImage &im, const Chrome &c)
 	} else if (c.tab == Setup) {
 		drawField(im, QStringLiteral("SOURCE"), kSourceLabelY, kSourceField, c.sourceField);
 		drawField(im, QStringLiteral("INPUT"), kInputLabelY, kInputField, c.inputField);
+		rcpx::drawText(im, kScreen.left() + 2, kFooterY, Font::Small, QStringLiteral("A:SOURCE"), g(rcpx::Dark));
 	}
 }
 
@@ -322,7 +378,11 @@ QString Chrome::key() const
 				   QString::number(edited),  source,                      readout,
 				   QString::number(ledOn),   QString::number(pressed),    QString::number(page),
 				   QString::number(pages),   QString::number(noControls), patchName,
-				   sourceField,              inputField};
+				   sourceField,              inputField,
+				   QString::number(menu),    menuRows.join(QLatin1Char('\x1e')),
+				   menuKinds,                QString::number(menuCursor),
+				   QString::number(moreAbove * 2 + moreBelow), QString::number(canDelete),
+				   confirmName};
 	return parts.join(QLatin1Char('\x1f'));
 }
 
@@ -347,8 +407,10 @@ QRect nameBar() { return kNameBar; }
 QRect tabRect(int tab) { return QRect(kGridX + kCellStepX * tab, kTabsY, 32, kTabH); }
 QPoint cellPos(int index) { return QPoint(kGridX + kCellStepX * (index % 4), kGridY + kCellStepY * (index / 4)); }
 QPoint glidePos() { return kGlide; }
-QRect sourceFieldRect() { return kSourceField; }
+QRect sourceFieldRect(bool empty) { return empty ? kSourceField.translated(0, -8) : kSourceField; }
 QRect inputFieldRect() { return kInputField; }
+int menuRows() { return kMenuRows; }
+QRect menuRow(int i) { return kMenuRow.translated(0, i * kMenuRowH); }
 
 QRect buttonRect(int btn)
 {

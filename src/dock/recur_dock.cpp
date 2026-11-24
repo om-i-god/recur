@@ -615,12 +615,8 @@ private:
 	void deletePreset()
 	{
 		const QString id = m_panel->presetId();
+		/* the panel asked already (its in-screen DELETE? confirm) */
 		if (!m_panel->presetIsUser())
-			return;
-		const auto r = QMessageBox::question(this, RcPanel::text("Dock.DeleteTitle", "Delete preset"),
-						     RcPanel::text("Dock.DeleteAsk", "Delete the preset “%1”?").arg(m_panel->presetName()),
-						     QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
-		if (r != QMessageBox::Yes)
 			return;
 		if (obs_source_t *s = source()) {
 			calldata_t cd = {};

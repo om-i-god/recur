@@ -24,6 +24,7 @@ class RcPanel : public QWidget {
 public:
 	enum Tab { TabFeedback, TabMacros, TabPatch, TabSetup };
 	enum Button { BtnUp, BtnDown, BtnLeft, BtnRight, BtnA, BtnB, BtnStart, BtnSelect };
+	enum Menu { MenuNone, MenuPresets, MenuSources, MenuInputs, MenuConfirmDelete };
 
 	explicit RcPanel(QWidget *parent = nullptr);
 
@@ -76,8 +77,24 @@ public:
 	int patchPage() const { return m_page; }
 	int patchPages() const;
 	/* a hardware button: the one path clicks and keys take. ◀ ▶ presets, ▲ ▼ tabs (PATCH pages first),
-	 * A save, B revert (when edited), START save as, SELECT code */
+	 * A save (on SETUP: the source list), B revert (when edited), START save as, SELECT code; an open menu
+	 * takes them all (see menu()) */
 	void press(Button b);
+	/* the in-screen menu: the name bar opens the presets (YOURS, SHIPPED), SETUP's fields (or A there) the
+	 * source and input lists. While one is open the buttons drive it: ▲ ▼ (and the wheel) move the cursor,
+	 * ◀ ▶ page, A or a click on a row picks, B / Escape close, SELECT / Delete on the current user preset
+	 * asks to delete it (A = yes). menuItems() are the rows (section headers included; the cursor skips
+	 * them), menuFirstRow() the top one shown. */
+	int menu() const { return m_menu; }
+	QStringList menuItems() const;
+	int menuCursor() const { return m_menuCursor; }
+	int menuFirstRow() const { return m_menuFirst; }
+	int menuRowsVisible() const;
+	/* where things are drawn, in widget coordinates; menuRowRect is empty for a row scrolled out of view */
+	QRect nameBarRect() const;
+	QRect sourceFieldRect() const;
+	QRect inputFieldRect() const;
+	QRect menuRowRect(int row) const;
 	/* where a button is drawn, in widget coordinates at the current scale */
 	QRect buttonRect(Button b) const;
 	/* the screen, in widget coordinates */
@@ -97,6 +114,7 @@ protected:
 	void resizeEvent(QResizeEvent *e) override;
 	void mousePressEvent(QMouseEvent *e) override;
 	void keyPressEvent(QKeyEvent *e) override;
+	void wheelEvent(QWheelEvent *e) override;
 	bool eventFilter(QObject *watched, QEvent *e) override;
 
 private:
@@ -113,6 +131,24 @@ private:
 	void refreshChrome();
 	QPoint origin() const;
 	bool keyToButton(int key, Button *b) const;
+	/* Escape / Delete while a menu is open, and the buttons' keys */
+	bool handleKey(QKeyEvent *e);
+
+	/* the menu */
+	struct MenuRow {
+		QString text, value;
+		bool header = false, user = false;
+	};
+	void openMenu(int menu);
+	void closeMenu();
+	void rebuildMenuRows(); /* the rows for m_menu from the current lists; the cursor keeps its value */
+	void menuPress(Button b);
+	void moveMenuCursor(int delta);
+	void menuPick(int row);
+	void menuSelect(); /* SELECT / Delete in the preset list */
+	void scrollMenuToCursor();
+	QPoint toLogical(QPoint widgetPos) const;
+	QRect toWidget(const QRect &logical) const;
 
 	bool m_empty = true;
 	int m_tab = TabFeedback;
@@ -147,10 +183,19 @@ private:
 	double m_gpuMs = 0;
 	bool m_lagging = false;
 	QStringList m_coreKeys;
-	QString m_sourceName;
+	QString m_sourceName, m_sourceUuid;
+	QVector<QPair<QString, QString>> m_sources;
 	QStringList m_inputNames;
 	QString m_inputCurrent;
 	int m_patchRebuilds = 0;
+
+	int m_menu = MenuNone;
+	int m_menuCursor = -1;
+	int m_menuFirst = 0;
+	QVector<MenuRow> m_menuRows;
+	QString m_confirmId;  /* the preset MenuConfirmDelete asks about */
+	QString m_menuPickId; /* a preset SELECT picked while the list stayed open */
+	int m_wheelAcc = 0;
 };
 
 /* the panel in a scroll area, as the dock shows it (scrolls only at scale 1) */

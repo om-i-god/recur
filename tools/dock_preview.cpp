@@ -5,7 +5,7 @@
  *     dock_preview <fixtures dir> <out dir>
  * Writes <out>/<fixture>_<tab>_<width>.png (the handheld as the dock's scroll area shows it, one per screen
  * page fdbk/macro/patch/setup) at 320 and 480 px, plus empty_320.png, empty_setup_320.png and
- * paging_patch_320.png; prints "PASS <check>" / "FAIL <check>: why" and
+ * paging_patch_320.png, menu_presets_320.png, menu_confirm_320.png and menu_sources_320.png; prints "PASS <check>" / "FAIL <check>: why" and
  * exits non-zero on any FAIL. Fixtures: tools/dock_fixtures (captured with the host test's
  * RECUR_STATE_DUMP=1, plus a hand-written one with colour, int and toggle controls).
  */
@@ -684,6 +684,266 @@ void handheld(const QByteArray &kali, const QByteArray &user)
 	}
 }
 
+/* Task 4: the in-screen menus — presets, source, input, delete confirm */
+void menus(const QByteArray &kali, const QByteArray &user)
+{
+	using P = RcPanel;
+	auto click = [](RcPanel &p, QPoint at) {
+		mouse(&p, QEvent::MouseButtonPress, at);
+		mouse(&p, QEvent::MouseButtonRelease, at);
+	};
+	auto onPalette = [](const QImage &im, QString *bad) {
+		const QRgb ok[4] = {rcpx::shade(rcpx::Darkest), rcpx::shade(rcpx::Dark), rcpx::shade(rcpx::Light),
+				    rcpx::shade(rcpx::Lightest)};
+		for (int y = 0; y < im.height(); y++)
+			for (int x = 0; x < im.width(); x++) {
+				const QRgb c = im.pixel(x, y) | 0xff000000u;
+				if (c != ok[0] && c != ok[1] && c != ok[2] && c != ok[3]) {
+					*bad = QString("%1,%2=%3").arg(x).arg(y).arg(c, 8, 16);
+					return false;
+				}
+			}
+		return true;
+	};
+	{
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.applyState(kali);
+		QApplication::processEvents();
+		QString picked;
+		int saves = 0;
+		p.onPreset = [&](const QString &id) { picked = id; };
+		p.onSave = [&] { saves++; };
+		const QStringList order = p.presetOrder();
+		const int at = (int)order.indexOf(p.presetId());
+		click(p, p.nameBarRect().center());
+		const bool open = p.menu() == P::MenuPresets && p.menuCursor() >= 0 &&
+				  p.menuItems().value(p.menuCursor()) == p.presetName();
+		const bool hidden = visibleControls(p).isEmpty();
+		p.press(P::BtnDown);
+		p.press(P::BtnA);
+		check(open && hidden && at >= 0 && picked == order.value(at + 1) && p.menu() == P::MenuNone && saves == 0 &&
+			      p.control("zoom")->isVisible(),
+		      "preset_menu_open_pick",
+		      QString("open %1 hidden %2 picked %3 menu %4 saves %5").arg(open).arg(hidden).arg(picked).arg(p.menu()).arg(saves));
+
+		/* the wheel moves the cursor a row a notch */
+		click(p, p.nameBarRect().center());
+		const int c0 = p.menuCursor();
+		wheel(&p, -120);
+		const int c1 = p.menuCursor();
+		wheel(&p, 120);
+		check(c1 == c0 + 1 && p.menuCursor() == c0, "menu_wheel", QString("%1 %2 %3").arg(c0).arg(c1).arg(p.menuCursor()));
+
+		/* past a screenful: the cursor row stays in view, ▶ pages by a screen */
+		bool inView = true;
+		QString why;
+		const int rows = p.menuRowsVisible();
+		for (int i = 0; i < 70; i++) {
+			p.press(P::BtnDown);
+			if (p.menuCursor() < p.menuFirstRow() || p.menuCursor() >= p.menuFirstRow() + rows) {
+				inView = false;
+				why = QString("down %1: cursor %2 first %3").arg(i).arg(p.menuCursor()).arg(p.menuFirstRow());
+				break;
+			}
+		}
+		const int last = p.menuCursor();
+		const bool atEnd = last == p.menuItems().size() - 1 && p.menuFirstRow() > 0;
+		p.press(P::BtnLeft);
+		const bool paged = p.menuCursor() == last - rows && p.menuCursor() >= p.menuFirstRow();
+		for (int i = 0; i < 20; i++)
+			p.press(P::BtnLeft);
+		const bool top = p.menuFirstRow() == 0 && p.menuCursor() == 1; /* row 0 is the SHIPPED header */
+		check(inView && atEnd && paged && top && rows >= 6, "menu_scrolls",
+		      why + QString(" end %1 paged %2 top %3 rows %4").arg(atEnd).arg(paged).arg(top).arg(rows));
+
+		/* B and Escape close; nothing fires */
+		picked.clear();
+		int reverts = 0, code = 0;
+		p.onRevert = [&] { reverts++; };
+		p.onEditCode = [&] { code++; };
+		p.press(P::BtnB);
+		const bool byB = p.menu() == P::MenuNone;
+		click(p, p.nameBarRect().center());
+		key(&p, Qt::Key_Escape);
+		const bool byEsc = p.menu() == P::MenuNone;
+		check(byB && byEsc && picked.isEmpty() && reverts == 0 && saves == 0 && code == 0, "menu_close",
+		      QString("%1 %2 %3").arg(byB).arg(byEsc).arg(picked));
+
+		/* SELECT on a shipped preset: no confirm, no delete, no code editor */
+		int deletes = 0;
+		p.onDelete = [&] { deletes++; };
+		click(p, p.nameBarRect().center());
+		p.press(P::BtnSelect);
+		key(&p, Qt::Key_Delete);
+		check(p.menu() == P::MenuPresets && deletes == 0 && code == 0 && picked.isEmpty(), "no_delete_factory",
+		      QString("menu %1 deletes %2 code %3").arg(p.menu()).arg(deletes).arg(code));
+
+		/* every screen pixel is a green with the menu up */
+		QApplication::processEvents();
+		QString bad;
+		check(onPalette(p.grab(p.screenRect()).toImage(), &bad), "menu_pixels_on_palette", bad);
+	}
+	{
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.applyState(user);
+		QApplication::processEvents();
+		QString picked;
+		int deletes = 0;
+		p.onPreset = [&](const QString &id) { picked = id; };
+		p.onDelete = [&] { deletes++; };
+		click(p, p.nameBarRect().center());
+		const QStringList items = p.menuItems();
+		bool neverHeader = true;
+		const QStringList heads = {QStringLiteral("YOURS"), QStringLiteral("SHIPPED")};
+		for (int i = 0; i < 80; i++) {
+			p.press(i < 40 ? P::BtnDown : P::BtnUp);
+			if (heads.contains(p.menuItems().value(p.menuCursor())))
+				neverHeader = false;
+		}
+		for (int i = 0; i < 4; i++) {
+			p.press(i < 2 ? P::BtnRight : P::BtnLeft);
+			if (heads.contains(p.menuItems().value(p.menuCursor())))
+				neverHeader = false;
+		}
+		check(items.value(0) == QLatin1String("YOURS") && items.contains(QStringLiteral("SHIPPED")) && neverHeader &&
+			      p.menuCursor() == 1 && items.value(1) == p.presetName(),
+		      "menu_sections", items.mid(0, 4).join(QLatin1Char('|')) + QString(" cursor %1").arg(p.menuCursor()));
+
+		/* the current user preset: SELECT asks; B backs out; SELECT, A deletes once */
+		QApplication::processEvents();
+		savePng(p.grab(), g_out + QStringLiteral("/menu_presets_320.png"));
+		p.press(P::BtnSelect);
+		const bool asks = p.menu() == P::MenuConfirmDelete;
+		QApplication::processEvents();
+		savePng(p.grab(), g_out + QStringLiteral("/menu_confirm_320.png"));
+		QString bad;
+		const bool green = onPalette(p.grab(p.screenRect()).toImage(), &bad);
+		p.press(P::BtnB);
+		const bool back = p.menu() == P::MenuPresets && deletes == 0;
+		key(&p, Qt::Key_Delete);
+		const bool asks2 = p.menu() == P::MenuConfirmDelete;
+		p.press(P::BtnA);
+		check(asks && green && back && asks2 && deletes == 1 && p.menu() == P::MenuNone, "delete_confirm",
+		      QString("asks %1 green %2(%3) back %4 asks2 %5 deletes %6 menu %7")
+			      .arg(asks).arg(green).arg(bad).arg(back).arg(asks2).arg(deletes).arg(p.menu()));
+
+		/* SELECT on a user preset that is not the current one picks it and stays in the menu */
+		click(p, p.nameBarRect().center());
+		p.press(P::BtnDown);
+		const QString other = p.menuItems().value(p.menuCursor());
+		p.press(P::BtnSelect);
+		check(p.menu() == P::MenuPresets && picked == QLatin1String("user/stage-wash") && deletes == 1 &&
+			      other == p.presetName(),
+		      "select_picks_other_user", QString("%1 %2 %3").arg(p.menu()).arg(picked, other));
+
+		/* a state with another patch closes an open confirm: A no longer deletes */
+		p.applyState(user);
+		p.press(P::BtnB);
+		click(p, p.nameBarRect().center());
+		p.press(P::BtnSelect);
+		const bool confirm = p.menu() == P::MenuConfirmDelete;
+		p.onSave = [] {};
+		p.applyState(withControls(user, 3));
+		p.press(P::BtnA);
+		check(confirm && p.menu() == P::MenuNone && deletes == 1, "menu_survives_state_change",
+		      QString("confirm %1 menu %2 deletes %3").arg(confirm).arg(p.menu()).arg(deletes));
+
+		/* setEmpty closes too */
+		click(p, p.nameBarRect().center());
+		p.setEmpty(QStringLiteral("gone"));
+		check(p.menu() == P::MenuNone, "menu_closes_on_empty", QString::number(p.menu()));
+	}
+	{
+		/* SETUP: the SOURCE field opens the source menu (driven through the window); a row click picks */
+		auto *p = new RcPanel;
+		QWidget *wrap = rc_panel_wrap(p);
+		wrap->resize(320, 544);
+		wrap->show();
+		const QVector<QPair<QString, QString>> srcs = {{QStringLiteral("a"), QStringLiteral("Recur 1")},
+							       {QStringLiteral("b"), QStringLiteral("Recur 2")}};
+		p->setSources(srcs, QStringLiteral("a"));
+		p->applyState(kali);
+		p->setTab(P::TabSetup);
+		QApplication::processEvents();
+		int popups = 0;
+		QString bound;
+		p->onSourcesPopup = [&] {
+			popups++;
+			p->setSources(srcs, QStringLiteral("a"));
+		};
+		p->onSource = [&](const QString &uuid) { bound = uuid; };
+		QWindow *win = wrap->windowHandle();
+		auto winClick = [&](QPoint at) {
+			const QPointF pos = p->mapTo(wrap, QPointF(at));
+			for (auto t : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+				QMouseEvent e(t, pos, win->mapToGlobal(pos), Qt::LeftButton,
+					      t == QEvent::MouseButtonPress ? Qt::MouseButtons(Qt::LeftButton) : Qt::NoButton, Qt::NoModifier);
+				QApplication::sendEvent(win, &e);
+				QApplication::processEvents();
+			}
+		};
+		winClick(p->sourceFieldRect().center());
+		const bool open = p->menu() == P::MenuSources && popups == 1 &&
+				  p->menuItems() == QStringList({QStringLiteral("Recur 1"), QStringLiteral("Recur 2")}) &&
+				  p->menuCursor() == 0;
+		const bool glideHidden = !p->control("morph")->isVisible();
+		QApplication::processEvents();
+		savePng(wrap->grab(), g_out + QStringLiteral("/menu_sources_320.png"));
+		/* a click on the screen outside the list does nothing */
+		winClick(QPoint(p->screenRect().center().x(), p->screenRect().bottom() - 2));
+		const bool stays = p->menu() == P::MenuSources && bound.isEmpty();
+		winClick(p->menuRowRect(1).center());
+		const bool picked = bound == QLatin1String("b") && p->menu() == P::MenuNone && p->control("morph")->isVisible();
+		/* A on SETUP opens the source menu, not Save */
+		int saves = 0;
+		p->onSave = [&] { saves++; };
+		p->press(P::BtnA);
+		const bool aOpens = p->menu() == P::MenuSources && popups == 2 && saves == 0;
+		p->press(P::BtnDown);
+		p->press(P::BtnA);
+		check(open && glideHidden && stays && picked && aOpens && bound == QLatin1String("b") && p->menu() == P::MenuNone,
+		      "source_menu",
+		      QString("open %1 hidden %2 stays %3 picked %4 aOpens %5 bound %6 items %7")
+			      .arg(open).arg(glideHidden).arg(stays).arg(picked).arg(aOpens).arg(bound, p->menuItems().join(',')));
+		delete wrap;
+	}
+	{
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.applyState(kali);
+		p.setTab(P::TabSetup);
+		QApplication::processEvents();
+		int popups = 0;
+		QString input = QStringLiteral("unset"), cur = QStringLiteral("Webcam");
+		/* as the dock: the list refreshed, a just-picked input shown as current */
+		p.onInputsPopup = [&] {
+			popups++;
+			p.setInputs({QStringLiteral("Webcam"), QStringLiteral("Display Capture")}, cur);
+		};
+		p.onInput = [&](const QString &n) { input = cur = n; };
+		click(p, p.inputFieldRect().center());
+		const QStringList items = p.menuItems();
+		const bool open = p.menu() == P::MenuInputs && popups == 1 && items.value(0) == QLatin1String("NONE") &&
+				  items.value(1) == QLatin1String("Webcam") && p.menuCursor() == 1;
+		p.press(P::BtnUp);
+		p.press(P::BtnA);
+		const bool none = input.isEmpty() && p.menu() == P::MenuNone;
+		click(p, p.inputFieldRect().center());
+		const bool cursorNone = p.menuCursor() == 0;
+		p.press(P::BtnDown);
+		p.press(P::BtnDown);
+		p.press(P::BtnA);
+		check(open && none && cursorNone && input == QLatin1String("Display Capture"), "input_menu",
+		      QString("open %1 none %2 cursorNone %3 input %4 items %5")
+			      .arg(open).arg(none).arg(cursorNone).arg(input, items.join(',')));
+	}
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -712,6 +972,7 @@ int main(int argc, char **argv)
 	if (!kali.isEmpty() && !plasma.isEmpty() && !user.isEmpty()) {
 		interact(kali, plasma, user);
 		handheld(kali, user);
+		menus(kali, user);
 	}
 	std::printf(g_fail ? "DOCK PREVIEW FAILED (%d)\n" : "DOCK PREVIEW PASSED\n", g_fail);
 	return g_fail ? 1 : 0;
