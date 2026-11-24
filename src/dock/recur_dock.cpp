@@ -31,6 +31,7 @@ extern "C" {
 }
 
 #include <QtCore/QDateTime>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QEvent>
 #include <QtCore/QPointer>
 #include <QtCore/QTimer>
@@ -52,6 +53,7 @@ constexpr int kPollMs = 250;
 constexpr int kGlidePollMs = 50;
 constexpr int kWriteMs = 16;     /* ≤ 60 Hz per key */
 constexpr qint64 kLagWindowMs = 3000;
+constexpr qint64 kRevertWaitMs = 1000; /* longest wait for a revert's code to show in the settings */
 constexpr int kAfterWriteMs = 80; /* a burst of writes gets one poll this long after its last flush */
 
 class RecurDock;
@@ -327,13 +329,18 @@ private:
 				queueWrite(QStringLiteral("code"), text);
 			};
 			m_editor->onRevert = [this] { revert(); };
+			/* their dialogs (name, replace?, errors) open over the editor */
 			m_editor->onSave = [this] {
 				sendTypedCode();
+				m_dialogParent = m_editor.data();
 				save();
+				m_dialogParent = nullptr;
 			};
 			m_editor->onSaveAs = [this] {
 				sendTypedCode();
+				m_dialogParent = m_editor.data();
 				saveAs();
+				m_dialogParent = nullptr;
 			};
 			m_editor->installEventFilter(this);
 			clearFed();
@@ -365,8 +372,12 @@ private:
 		}
 	}
 
+	/* Save / Save as dialogs open over the window they came from */
+	QWidget *dialogParent() { return m_dialogParent ? m_dialogParent.data() : this; }
+
 	void clearFed()
 	{
+		m_revertAt.invalidate();
 		m_fedCodeValid = m_fedErrorValid = m_fedTitleValid = false;
 		m_fedCode.clear();
 		m_fedError.clear();
@@ -394,8 +405,20 @@ private:
 		const QString err = QString::fromUtf8(e ? e : "");
 		obs_data_release(st);
 		obs_source_release(s);
-		/* the cache moves only when the editor took the text, so an ignored echo is retried next poll */
-		if ((!m_fedCodeValid || code != m_fedCode) && m_editor->setCode(code)) {
+		/* a revert applies on a later engine tick: until the code moves off the pre-revert text (or 1 s
+		 * passes, for a revert that leaves the code as it was) that text is stale, so the cache stays
+		 * invalid and nothing is fed */
+		bool waitRevert = false;
+		if (m_revertAt.isValid()) {
+			if (code == m_revertFrom && m_revertAt.elapsed() < kRevertWaitMs)
+				waitRevert = true;
+			else
+				m_revertAt.invalidate();
+		}
+		/* a code write still queued here is newer than the settings: feed after it went out. The cache
+		 * moves only when the editor took the text, so an ignored echo is retried next poll */
+		if (!waitRevert && !m_pending.contains(QStringLiteral("code")) && (!m_fedCodeValid || code != m_fedCode) &&
+		    m_editor->setCode(code)) {
 			m_fedCode = code;
 			m_fedCodeValid = true;
 		}
@@ -805,7 +828,7 @@ private:
 		flush();
 		QString err = callSave(name, overwrite);
 		if (!err.isEmpty() && !overwrite && (err.contains(QLatin1String("already exists")) || err.contains(QLatin1String("would replace")))) {
-			const auto r = QMessageBox::question(this, RcPanel::text("Dock.SaveAsTitle", "Save preset"),
+			const auto r = QMessageBox::question(dialogParent(), RcPanel::text("Dock.SaveAsTitle", "Save preset"),
 							     err + QStringLiteral("\n\n") + RcPanel::text("Dock.Overwrite", "Replace it?"),
 							     QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
 			if (r != QMessageBox::Yes)
@@ -813,7 +836,7 @@ private:
 			err = callSave(name, true);
 		}
 		if (!err.isEmpty()) {
-			QMessageBox::warning(this, RcPanel::text("Dock.SaveAsTitle", "Save preset"), err);
+			QMessageBox::warning(dialogParent(), RcPanel::text("Dock.SaveAsTitle", "Save preset"), err);
 			return;
 		}
 		m_presetForValues.clear(); /* reload the saved values */
@@ -834,7 +857,7 @@ private:
 		if (m_panel->presetId().isEmpty() || !m_panel->presetIsUser())
 			suggestion = suggestion.startsWith(QLatin1Char('(')) ? QString() : suggestion + RcPanel::text("Dock.Copy", " (mine)");
 		bool ok = false;
-		const QString name = QInputDialog::getText(this, RcPanel::text("Dock.SaveAsTitle", "Save preset"),
+		const QString name = QInputDialog::getText(dialogParent(), RcPanel::text("Dock.SaveAsTitle", "Save preset"),
 							   RcPanel::text("Dock.SaveAsName", "Name:"), QLineEdit::Normal,
 							   suggestion, &ok)
 					     .trimmed();
@@ -846,7 +869,14 @@ private:
 	{
 		m_pending.clear();
 		m_flush.stop();
+		/* the editor must take the reverted code even if the settings hold what it was last fed */
+		m_fedCodeValid = false;
 		if (obs_source_t *s = source()) {
+			obs_data_t *st = obs_source_get_settings(s);
+			const char *c = obs_data_get_string(st, "code");
+			m_revertFrom = QString::fromUtf8(c ? c : "");
+			obs_data_release(st);
+			m_revertAt.start();
 			calldata_t cd = {};
 			proc_handler_call(obs_source_get_proc_handler(s), "recur_revert", &cd);
 			calldata_free(&cd);
@@ -877,6 +907,9 @@ private:
 	QPointer<QDockWidget> m_dockWidget; /* the frontend's QDockWidget around us, once found */
 	QString m_fedCode, m_fedError, m_fedTitle; /* what the editor was last fed */
 	bool m_fedCodeValid = false, m_fedErrorValid = false, m_fedTitleValid = false;
+	QString m_revertFrom;         /* the code when revert() ran, until the revert shows in the settings */
+	QElapsedTimer m_revertAt;     /* when revert() ran; invalid = no revert pending */
+	QPointer<QWidget> m_dialogParent; /* the editor while its Save / Save as runs, else null (= the dock) */
 	bool m_editorShown = false; /* the editor window is shown (not hidden, closed or minimised) */
 	bool m_onScreen = false;    /* the dock is shown and not tabbed away */
 	obs_weak_source_t *m_weak = nullptr;      /* the bound Recur source */

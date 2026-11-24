@@ -240,6 +240,15 @@ int main(int argc, char **argv)
 		bs->click();
 		ba->click();
 		check(rv == 1 && sv == 1 && sa == 1, "buttons call back");
+		/* Revert right after typing: the pending debounced edit must not go out after the click */
+		pump(1100);
+		edits = 0;
+		te->moveCursor(QTextCursor::End);
+		typeText(te, "r");
+		pump(100);
+		br->click();
+		pump(400);
+		check(edits == 0 && rv == 2, "revert drops the pending edit", QString::number(edits));
 	}
 
 	/* PNGs */

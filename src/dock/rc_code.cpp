@@ -435,6 +435,7 @@ RcCodeEditor::RcCodeEditor(QWidget *parent) : QWidget(parent, Qt::Window)
 
 void RcCodeEditor::resetTyping()
 {
+	m_debounce.stop(); /* a pending edit must not go out after Revert / Save as */
 	m_typed.invalidate();
 	m_emitted.clear();
 }
