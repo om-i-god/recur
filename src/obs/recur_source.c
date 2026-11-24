@@ -112,6 +112,7 @@ typedef struct recur_source {
 	unsigned tick_seq, stepped_seq;
 	double frame_no; /* a float counter would stall at 2^24 */
 	float last_dt;
+	double hue_phase; /* iHuePhase: Hue Shift accumulated per step, in turns, kept in 0..1 */
 	gs_texrender_t *gen_tr, *in_tr, *fb[2];
 	int fb_read; /* fb[fb_read] holds the latest feedback result */
 	int tw, th;  /* size the texrenders were made for */
@@ -1997,6 +1998,7 @@ static void rc_set_uniforms(recur_source *f, gs_effect_t *e, int w, int h, gs_te
 	}
 	set_f(e, "iTime", (float)f->time);
 	set_f(e, "iDelta", dt);
+	set_f(e, "iHuePhase", (float)f->hue_phase);
 	gs_eparam_t *p = gs_effect_get_param_by_name(e, "iResolution");
 	if (p) {
 		struct vec2 v;
@@ -2270,6 +2272,9 @@ static void rc_render(void *data, gs_effect_t *unused)
 		float dt = (float)f->pending_dt;
 		f->pending_dt = 0.0;
 		f->last_dt = dt < 0.0f ? 0.0f : dt > 0.1f ? 0.1f : dt;
+		/* the knob sets the speed, never the phase: turning it changes how fast the hue moves, never where it is */
+		f->hue_phase += (double)f->base[RC_C_HUESHIFT] * 60.0 * f->last_dt;
+		f->hue_phase -= floor(f->hue_phase);
 
 		gs_texture_t *prev = gs_texrender_get_texture(f->fb[f->fb_read]);
 		int wr = 1 - f->fb_read;

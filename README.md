@@ -170,6 +170,7 @@ to the middle of the range, so the patch's look at its defaults is the look of i
 | `zoom rotate decay hueShift saturation inputMix brightness` | core controls |
 | `macro1` ... `macro8` | macro values, 0 to 1 |
 | `iTime iDelta iResolution iFrame` | time in seconds, frame delta, render size, frame count |
+| `iHuePhase` | Hue Shift accumulated over time, in turns (0 to 1): add it to a palette hue so the knob sets how fast colours turn |
 | `iLevel iBass iMid iHigh iOnset lfo1` ... `lfo4` | audio and LFO values (0 until the modulation update) |
 | `prev(uv) gen(uv) input(uv)` | previous frame, generated imagery, input source |
 

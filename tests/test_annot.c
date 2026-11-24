@@ -76,7 +76,9 @@ static void builtin_name_rejected(void)
 	rc_uniform_list l;
 	CHECK(rc_annot_parse("uniform float zoom;\n", &l) == -1, "rejected");
 	CHECK(strstr(l.error, "line 1") && strstr(l.error, "'zoom' is a built-in"), "err %s", l.error);
-	CHECK(rc_is_builtin_name("rcAlphaSoftness") && rc_is_builtin_name("lfo4") && rc_is_builtin_name("macro8"), "names");
+	CHECK(rc_is_builtin_name("rcAlphaSoftness") && rc_is_builtin_name("lfo4") && rc_is_builtin_name("macro8") &&
+		      rc_is_builtin_name("iHuePhase"),
+	      "names");
 	CHECK(!rc_is_builtin_name("warp") && !rc_is_builtin_name("macro9"), "non-names");
 }
 

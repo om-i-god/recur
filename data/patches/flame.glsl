@@ -123,7 +123,7 @@ vec4 output(vec2 uv)
 		b += fl_tone(prev(uv + dir.yx * vec2(1.0, -1.0) * px * 18.0).r);
 	}
 	b = b / 16.0 * glow;
-	float h = flamePalette - 0.5 + (iDelta > 0.0 ? hueShift / iDelta : 0.0) * iTime;
+	float h = flamePalette - 0.5 + iHuePhase;
 	// colour: the map coordinate runs the palette, dense cores lean toward the warm end
 	float hue = h + 0.95 + cc * hueRange + 0.08 * clamp(v - 0.6, 0.0, 1.0);
 	vec3 flameCol = hsv2rgb(vec3(fract(hue), clamp(1.05 - 0.35 * max(v - 0.7, 0.0), 0.6, 1.0), 1.0));

@@ -770,6 +770,82 @@ static void case_uniform_kinds(void)
 	printf("PASS %s\n", c);
 }
 
+/* iHuePhase: the hue phase the host accumulates from Hue Shift (turns, wrapped to 0..1). It holds still at
+ * Hue Shift 0, moves by about 60 * hueShift turns a second, and a knob move changes its speed without a
+ * jump (an iTime-scaled hue would leap by 60 * the change * seconds since start) */
+static const char *hue_patch = "vec4 output(vec2 uv) { return vec4(iHuePhase, 0.0, 0.0, 1.0); }\n";
+
+static double hue_red(obs_source_t *s)
+{
+	frame f = run_frames(s, 1);
+	double r = -1.0;
+	if (f.rgb) {
+		int rgb[3];
+		px_at(&f, f.w / 2, f.h / 2, rgb);
+		r = rgb[0] / 255.0;
+	}
+	frame_free(&f);
+	return r;
+}
+
+static void case_hue_phase(void)
+{
+	const char *c = "hue_phase";
+	compile_failed = 0;
+	obs_data_t *s = obs_data_create();
+	obs_data_set_string(s, "code", hue_patch);
+	obs_data_set_double(s, "hueShift", 0.0);
+	obs_source_t *hs = obs_source_create("recur_source", "hue_phase_test", s, NULL);
+	obs_data_release(s);
+	if (!hs)
+		FAILF(c, "obs_source_create returned NULL");
+	frame f = run_frames(hs, 20);
+	frame_free(&f);
+	double still = hue_red(hs);
+	char why[300] = "";
+	if (compile_failed)
+		snprintf(why, sizeof(why), "hue patch did not compile: %s", last_fail);
+	else if (still < 0.0 || still > 0.01)
+		snprintf(why, sizeof(why), "iHuePhase %.3f at Hue Shift 0, want 0", still);
+	/* 0.003 per frame: 0.18 turns a second, about 0.003 (under one 8-bit step) per frame */
+	double prev = -1.0, start = 0.0, maxstep = 0.0;
+	if (!*why) {
+		obs_data_t *d = obs_data_create();
+		obs_data_set_double(d, "hueShift", 0.003);
+		obs_source_update(hs, d);
+		obs_data_release(d);
+		start = hue_red(hs);
+		prev = start;
+		for (int i = 0; i < 90; i++) {
+			if (i == 45) {
+				d = obs_data_create();
+				obs_data_set_double(d, "hueShift", 0.0015);
+				obs_source_update(hs, d);
+				obs_data_release(d);
+			}
+			double r = hue_red(hs);
+			double step = fabs(r - prev);
+			if (step > 0.5)
+				step = 1.0 - step; /* wrapped */
+			if (step > maxstep)
+				maxstep = step;
+			prev = r;
+		}
+		double moved = prev - start;
+		if (moved < 0.0)
+			moved += 1.0;
+		/* 45 frames at 0.18 turns/s + 45 at 0.09: about 0.2 turns at 60 fps */
+		if (maxstep > 0.03)
+			snprintf(why, sizeof(why), "iHuePhase jumped %.3f turns in one frame", maxstep);
+		else if (moved < 0.1 || moved > 0.4)
+			snprintf(why, sizeof(why), "iHuePhase moved %.3f turns over 90 frames, want about 0.2", moved);
+	}
+	obs_source_release(hs);
+	if (*why)
+		FAILF(c, "%s", why);
+	printf("PASS %s (max step %.4f)\n", c, maxstep);
+}
+
 static obs_source_t *in_src;
 
 /* the chosen input source shows through with inputMix 1 */
@@ -2159,6 +2235,7 @@ int main(int argc, char **argv)
 		       {"input_late", case_input_late},
 		       {"uniforms_exposed", case_uniforms_exposed},
 		       {"uniform_kinds", case_uniform_kinds},
+		       {"hue_phase", case_hue_phase},
 		       {"input_used", case_input_used},
 		       {"input_removed", case_input_removed},
 		       {"input_renamed", case_input_renamed},

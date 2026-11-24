@@ -34,6 +34,7 @@ uniform float macro7;
 uniform float macro8;
 uniform float iTime;
 uniform float iDelta;
+uniform float iHuePhase; // Hue Shift accumulated over time, in turns (0..1)
 uniform float2 iResolution;
 uniform float iFrame;
 uniform float iLevel;
