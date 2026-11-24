@@ -147,6 +147,15 @@ if(RC_OBS_OK)
       add_test(NAME dock_preview COMMAND dock_preview "${CMAKE_SOURCE_DIR}/tools/dock_fixtures" "${CMAKE_BINARY_DIR}/dock_preview_png")
       set_tests_properties(dock_preview PROPERTIES ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORM_PLUGIN_PATH=${OBS_APP}/Contents/PlugIns/platforms")
+      # code_preview: the code editor widget offscreen (typing, echo-safe sync, errors, highlighting) -> PNGs.
+      add_executable(code_preview tools/code_preview.cpp src/dock/rc_code.cpp)
+      target_include_directories(code_preview PRIVATE src)
+      target_compile_options(code_preview PRIVATE "-iframework${QT_INC}" -Wall -Wextra -Wno-deprecated-declarations)
+      target_link_libraries(code_preview PRIVATE "-F${OBS_APP}/Contents/Frameworks"
+        "-framework QtCore" "-framework QtGui" "-framework QtWidgets" "-Wl,-rpath,${OBS_APP}/Contents/Frameworks")
+      add_test(NAME code_preview COMMAND code_preview "${CMAKE_SOURCE_DIR}/data/patches/cells.glsl" "${CMAKE_BINARY_DIR}/code_preview_png")
+      set_tests_properties(code_preview PROPERTIES ENVIRONMENT
+        "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORM_PLUGIN_PATH=${OBS_APP}/Contents/PlugIns/platforms")
       # pixel_test: the pixel kit (palette, bitmap fonts, sprites, integer scale); writes pixel_test_png/fonts.png
       add_executable(pixel_test tools/pixel_test.cpp src/dock/rc_pixel.cpp)
       target_include_directories(pixel_test PRIVATE src)
