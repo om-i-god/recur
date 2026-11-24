@@ -5,10 +5,10 @@
     "macro1": 0.8,
     "macro2": 0.2,
     "macro3": 0.6,
-    "macro4": 0.4,
+    "macro4": 0.75,
     "macro5": 1.0,
     "macro6": 0.6,
-    "u.floorLevel": 0.15,
+    "u.floorLevel": 0.5,
     "u.pulses": 5
   },
   "tags": [

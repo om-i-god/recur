@@ -2,9 +2,9 @@
   "name": "Reaction — Mitosis",
   "patch": "reaction.glsl",
   "values": {
-    "macro1": 0.0,
-    "macro2": 1.0,
-    "macro3": 0.8,
+    "macro1": 0.15,
+    "macro2": 0.3,
+    "macro3": 1.0,
     "macro4": 0.2,
     "u.relief": 1.6,
     "u.wakeGlow": 1.3,

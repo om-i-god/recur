@@ -589,9 +589,11 @@ static void set_bool(const char *k, bool v)
 }
 
 /* empty code reloads the chosen patch (default.glsl) */
+/* code that defines no stage, so the built-in generate/feedback/output run (three soft orbs on black): the
+ * known, mostly dark frame the uniform and transparency cases build on (default.glsl has its own look) */
 static void reload_default(void)
 {
-	set_str("code", "");
+	set_str("code", "// built-in stages\n");
 	frame f = run_frames(src, 3);
 	frame_free(&f);
 }
@@ -888,7 +890,7 @@ static void case_input_renamed(void)
 }
 
 /* transparency: dark areas key out and bright ones stay when on; fully opaque when off. The threshold
- * splits the default patch's frame (most of it is near black, a quarter has luma above 0.05). */
+ * splits the built-in stages' frame (most of it is near black, a quarter has luma above 0.05). */
 static void case_alpha_mode(void)
 {
 	const char *c = "alpha_mode";

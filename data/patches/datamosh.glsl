@@ -5,8 +5,8 @@
 // the clean picture like a late keyframe. Some blocks colour-cycle as they go.
 // With an input selected the input is what gets moshed: Input Feed (1 by default) puts it in
 // fully, by its own alpha, so a camera is moshed as soon as it is picked. Input Mix lays the
-// clean, unmoshed input back over the result. With no input, bold hard-edged stripes and
-// bouncing discs are moshed instead.
+// clean, unmoshed input back over the result. With no input, bold hard-edged stripes in two
+// shades of one hue and bouncing discs in its complement are moshed instead.
 // Core controls: Zoom (scaled by Zoom Pull) / Rotate pull and turn the smear, Decay sets how
 // long a smear holds before the clean picture bleeds back, Hue Shift turns the smeared colour.
 // Macros: 1 mosh (smear strength), 2 block size, 3 keyframe rate, 4 glitch (colour split and
@@ -14,7 +14,7 @@
 
 // @group Mosh
 uniform float mosh = 0.6; // @range 0 1.2 @macro 1 @label "Mosh (Smear Strength)"
-uniform float blockSize = 32.0; // @range 8 56 @macro 2 @label "Block Size"
+uniform float blockSize = 48.0; // @range 16 80 @macro 2 @label "Block Size"
 uniform float refresh = 0.5; // @range 0 1 @macro 3 @label "Keyframe Rate"
 uniform float glitch = 0.5; // @range 0 1 @macro 4 @label "Glitch (Colour Split)"
 uniform float moshPalette = 0.5; // @range 0 1 @macro 5 @label "Palette"
@@ -36,20 +36,22 @@ float dm_hash(vec2 p)
 	return fract((p3.x + p3.y) * p3.z);
 }
 
-// no input: hard-edged diagonal colour stripes with bouncing discs and a spinning bar
+// no input: hard-edged diagonal stripes in one dominant hue, bouncing discs and a spinning bar
 vec4 generate(vec2 uv)
 {
 	vec2 asp = vec2(iResolution.x / iResolution.y, 1.0);
 	vec2 p = (uv - 0.5) * asp;
 	float t = iTime * (0.2 + 1.6 * shapeSpeed);
 	float band = floor((p.x * 0.8 + p.y * 0.5 + t * 0.12) * 7.0);
-	vec3 c = hsv2rgb(vec3(fract(moshPalette + band * 0.11), 0.9, 0.55 + 0.25 * mod(band, 2.0)));
+	// one dominant hue: the stripes alternate between two close shades of it
+	float alt = mod(band, 2.0);
+	vec3 c = hsv2rgb(vec3(fract(moshPalette + 0.42 + 0.06 * alt), 0.95, 0.5 + 0.45 * alt));
 	for (int i = 0; i < 3; i++) {
 		float fi = float(i);
 		vec2 ctr = vec2(sin(t * (0.53 + 0.17 * fi) + fi * 2.0) * 0.62, sin(t * (0.71 + 0.13 * fi) + fi * 4.1) * 0.33);
 		float d = length(p - ctr);
 		float r = 0.11 + 0.04 * fi;
-		vec3 dc = hsv2rgb(vec3(fract(moshPalette + 0.5 + fi * 0.17), 0.95, 1.0));
+		vec3 dc = hsv2rgb(vec3(fract(moshPalette + 0.92 + fi * 0.06), 0.9, 1.0));
 		c = mix(c, dc, step(d, r));
 		c = mix(c, vec3(1.0, 0.97, 0.9), step(abs(d - r), 0.012));
 	}
@@ -88,7 +90,7 @@ vec4 feedback(vec2 uv)
 	// the red and blue channels slip apart along the block's own vector
 	vec2 split = floor(vec2(-dir.y, dir.x) * glitch * 3.0 + 0.5) / res;
 	vec3 c = vec3(prev(tp + split).r, prev(tp).g, prev(tp - split).b);
-	c = hue_rotate(c, hueShift + step(1.0 - glitch * 0.2, h1) * 0.03);
+	c = hue_rotate(c, hueShift + step(1.0 - glitch * 0.2, h1) * 0.015);
 	vec3 s = dm_source(uv);
 	// the clean picture bleeds back as the smear decays; keyframe blocks snap back whole
 	c = mix(s, c, sqrt(decay));
