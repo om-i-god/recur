@@ -34,8 +34,8 @@ here (reported to the user; their scene is left untouched).
    are pixel switches, `@color` swatches open the colour picker, unused core/macro knobs dimmed.
    While turning, the knob's label shows its value.
 5. **Preset menu:** clicking the name bar opens a full-screen pixel list (▶ cursor) — `YOURS`
-   then `SHIPPED`; arrows/wheel scroll, click/A picks, B closes. Delete a user preset: Delete key
-   or the menu's `DEL` row action on a user preset, confirmed in-screen (`DELETE? A=YES B=NO`).
+   then `SHIPPED`; arrows/wheel scroll, click/A picks, B closes. Delete a user preset: with the menu
+   cursor on it, the Delete key or SELECT (the menu footer says `SEL:DEL`), confirmed in-screen (`DELETE? A=YES B=NO`).
 6. **Bezel strip:** red power LED, source name, and the readout (`0.7MS`). Over 8 ms or OBS
    dropping frames → LED blinks and the readout says `DROP` / shows the ms (Ruling R5: blink at
    2 Hz, only while the condition holds).
@@ -82,7 +82,8 @@ does not ship).
 ## Settled details (Claude's calls — rulings)
 
 - **R1 Logical size:** handheld 160 px wide; screen 136×120 logical inside the bezel; total height
-  ≈ 260 logical. Scale `s = max(1, floor(dockWidth / 160))`, handheld centred, letterbox in the
+  ≈ 260 logical. Scale `s = max(1, min(floor(dockWidth / 160), floor(dockHeight / 260)))` so the whole handheld fits
+  without scrolling where possible (scrolls only at s = 1), handheld centred, letterbox in the
   dock background (dark shell shadow colour). On Retina, Qt's device-pixel-ratio doubles it again.
 - **R2 Fonts:** two bitmap fonts drawn in code: `small` 3×5 glyphs on a 4×6 cell (knob labels,
   tabs) and `big` 5×7 on a 6×8 cell (name bar, menus, empty state). Glyphs for A–Z, 0–9, space and
