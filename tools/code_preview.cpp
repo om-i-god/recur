@@ -277,6 +277,35 @@ int main(int argc, char **argv)
 	check(ed.grab().save(outDir + "/code_error.png"), "write code_error.png");
 	check(ed.windowTitle().contains("Cells"), "window title");
 
+	/* a long error must not widen the window */
+	{
+		RcCodeEditor w2;
+		w2.setError(QString());
+		const int base = w2.minimumSizeHint().width();
+		w2.setError(QString(400, QLatin1Char('x')));
+		check(w2.minimumSizeHint().width() <= base, "long error does not widen minimumSizeHint",
+		      QString::number(base) + " -> " + QString::number(w2.minimumSizeHint().width()));
+	}
+
+	/* the emitted-text list is bounded to 8: the oldest of 10 bursts is no longer an echo, the recent ones are */
+	{
+		RcCodeEditor w3;
+		QStringList sent;
+		w3.onCodeEdited = [&](const QString &t) { sent << t; };
+		w3.setCode(QStringLiteral("s"));
+		w3.show();
+		QPlainTextEdit *t3 = w3.textEdit();
+		t3->moveCursor(QTextCursor::End);
+		for (int i = 0; i < 10; i++) {
+			typeText(t3, "k");
+			pump(400);
+		}
+		check(sent.size() == 10, "ten bursts emitted", QString::number(sent.size()));
+		const QString shown = w3.code();
+		check(!w3.setCode(sent[8]), "recent emitted text still an echo");
+		check(w3.code() == shown && w3.setCode(sent[0]) && w3.code() == sent[0], "oldest emitted text evicted (list capped at 8)");
+	}
+
 	std::printf(g_fail ? "%d FAILED\n" : "all passed\n", g_fail);
 	return g_fail ? 1 : 0;
 }

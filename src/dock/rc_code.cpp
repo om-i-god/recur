@@ -345,16 +345,43 @@ void Gutter::paintEvent(QPaintEvent *ev) { m_ed->paintGutter(ev); }
 /* the status strip: clickable */
 class StatusLabel : public QLabel {
 public:
-	explicit StatusLabel(QWidget *parent) : QLabel(parent) { setCursor(Qt::PointingHandCursor); }
+	explicit StatusLabel(QWidget *parent) : QLabel(parent)
+	{
+		setCursor(Qt::PointingHandCursor);
+		/* a long error must never drive the window's width: no size hint, elide to what fits */
+		setMinimumWidth(1);
+		setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+	}
 	std::function<void()> onClick;
 
+	void setFull(const QString &text, const QString &tip)
+	{
+		m_full = text;
+		setToolTip(tip);
+		elide();
+	}
+
 protected:
+	void resizeEvent(QResizeEvent *ev) override
+	{
+		QLabel::resizeEvent(ev);
+		elide();
+	}
+
 	void mousePressEvent(QMouseEvent *ev) override
 	{
 		if (ev->button() == Qt::LeftButton && onClick)
 			onClick();
 		QLabel::mousePressEvent(ev);
 	}
+
+private:
+	void elide()
+	{
+		const int w = contentsRect().width() - 2 * 8 - 4; /* stylesheet padding + border */
+		setText(fontMetrics().elidedText(m_full, Qt::ElideRight, qMax(1, w)));
+	}
+	QString m_full;
 };
 
 } // namespace
@@ -447,6 +474,8 @@ void RcCodeEditor::flushEdit()
 	const QString t = code();
 	if (!m_emitted.contains(t))
 		m_emitted.append(t);
+	while (m_emitted.size() > 8) /* only recent texts can still come back as echoes */
+		m_emitted.removeFirst();
 	if (onCodeEdited)
 		onCodeEdited(t);
 }
@@ -519,7 +548,7 @@ void RcCodeEditor::refreshStatus()
 		text = first + QStringLiteral("  (last good shader still running)");
 		col = kLed;
 	}
-	m_status->setText(text);
+	static_cast<StatusLabel *>(m_status)->setFull(text, m_error.isEmpty() || !m_bound ? QString() : m_error);
 	m_status->setStyleSheet(QStringLiteral("color: %1;").arg(col.name()));
 }
 

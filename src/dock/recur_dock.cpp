@@ -88,6 +88,8 @@ public:
 
 		m_panel->onSet = [this](const QString &key, const QVariant &v) { queueWrite(key, v); };
 		m_panel->onPreset = [this](const QString &id) {
+			if (m_editor)
+				m_editor->dropPendingEdit(); /* typing not yet sent belongs to the preset being left */
 			queueWrite(QStringLiteral("preset"), id);
 			loadPresetValues(id);
 			glide();
@@ -129,7 +131,7 @@ public:
 		m_started = true;
 		watchDockWidget();
 		/* the poll runs only while the dock is on screen or the editor is open (setOnScreen/updatePolling) */
-		m_onScreen = isVisible();
+		m_onScreen = dockOnScreen();
 		updatePolling();
 		followScene();
 		refreshSources();
@@ -255,7 +257,7 @@ protected:
 	{
 		QWidget::showEvent(e);
 		watchDockWidget(); /* the QDockWidget exists once the frontend registered us */
-		setOnScreen(true);
+		setOnScreen(dockOnScreen());
 	}
 
 	/* the editor window's own show/hide (including minimise) keeps the poll going while it is open */
@@ -270,6 +272,15 @@ protected:
 
 private:
 	/* ------------------------------------------------------------------------------ polling */
+
+	/* shown, and not tabbed away behind another dock. A tabbed-away dock can still report isVisible() (and a
+	 * stale visibilityChanged), but its visibleRegion() is empty, so that is what decides once the QDockWidget exists */
+	bool dockOnScreen() const
+	{
+		if (!isVisible())
+			return false;
+		return !m_dockWidget || !visibleRegion().isEmpty();
+	}
 
 	void setOnScreen(bool on)
 	{
