@@ -5,6 +5,7 @@
 
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QPointer>
+#include <QtCore/QTimer>
 #include <QtGui/QColor>
 #include <QtWidgets/QWidget>
 
@@ -65,6 +66,7 @@ protected:
 	bool m_dimmed = false;
 	bool m_pressed = false;
 	QElapsedTimer m_lastUser;
+	QTimer m_fade; /* one single-shot, restarted on each touch: repaints when the value text gives way */
 	int m_scale = 1;
 
 private:

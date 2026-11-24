@@ -29,6 +29,9 @@ RcControl::RcControl(QWidget *parent) : QWidget(parent)
 {
 	setFixedSize(kCellW, kCellH);
 	setFocusPolicy(Qt::NoFocus);
+	m_fade.setSingleShot(true);
+	m_fade.setInterval(kValueMs + 20);
+	QObject::connect(&m_fade, &QTimer::timeout, this, [this] { update(); });
 }
 
 void RcControl::setScale(int s)
@@ -89,8 +92,8 @@ void RcControl::touched()
 {
 	m_lastUser.start();
 	update();
-	/* repaint once the value text should fade back to the label */
-	QTimer::singleShot(kValueMs + 20, this, [this] { update(); });
+	/* repaint once the value text should fade back to the label (a drag restarts the one timer) */
+	m_fade.start();
 }
 
 bool RcControl::showingValue() const

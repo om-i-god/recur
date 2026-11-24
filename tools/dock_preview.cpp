@@ -221,6 +221,31 @@ void pixelControls()
 	st.setDimmed(true);
 	st.cellImage();
 	check(st.cellBuilds() == b0 + 2, "knob_rebuilds_on_dim", QString::number(st.cellBuilds() - b0));
+
+	/* after a long drag the value text gives way to the label again (one fade timer, restarted per move) */
+	{
+		RcKnob fk;
+		fk.setRange(0.0, 1.0, 0.0, false);
+		fk.setLabel(QStringLiteral("Zoom"));
+		fk.show();
+		QApplication::processEvents();
+		const QPointF c(fk.width() / 2.0, 20);
+		mouse(&fk, QEvent::MouseButtonPress, c);
+		for (int i = 1; i <= 40; i++)
+			mouse(&fk, QEvent::MouseMove, c + QPointF(0, -i));
+		mouse(&fk, QEvent::MouseButtonRelease, c + QPointF(0, -40));
+		QApplication::processEvents();
+		const QImage during = fk.cellImage();
+		const int p0 = fk.paints();
+		QElapsedTimer t;
+		t.start();
+		while (t.elapsed() < 1100)
+			QApplication::processEvents(QEventLoop::AllEvents, 20);
+		const bool repainted = fk.paints() > p0;
+		const bool label = fk.cellImage() != during;
+		check(repainted && label, "value_text_fades_after_drag",
+		      QString("repainted %1 label %2").arg(repainted).arg(label));
+	}
 }
 
 void interact(const QByteArray &kali, const QByteArray &plasma, const QByteArray &user)
