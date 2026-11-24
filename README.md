@@ -41,6 +41,8 @@ selected in the current scene. The first time a Recur source exists the dock ope
 that, open it from **Docks > Recur**, or press **Open the Recur panel** at the top of the source's
 Properties.
 
+![The Recur dock: the FDBK, MACRO, PATCH and SETUP pages, and the preset menu](docs/dock.png)
+
 **Pages.** The screen has four pages, named in the tab strip: **FDBK** (the core knobs: Zoom,
 Rotate, Decay, Hue Shift, Saturation, Input Mix, Brightness), **MACRO** (the eight macro knobs,
 labelled with what each drives in the current patch), **PATCH** (the current patch's own controls,
@@ -56,23 +58,26 @@ reads is dimmed.
 | A | X | save into the selected user preset (on a shipped preset: save as) |
 | B | Z | revert every knob to the preset |
 | START | Return | save as, under a name you choose (asks before replacing one) |
-| SELECT | Backspace | show the patch code |
+| SELECT | Backspace | show the patch code (in the preset menu: delete the current user preset) |
 
 **Knobs.** Drag up or down to turn a knob; hold **Shift** for fine control. The scroll wheel nudges
 one step per notch, and **double-click** puts a knob back to the selected preset's value. The value
-shows under the label while you turn. Toggles are switches, colours are swatches that open a colour
+takes the label's place while you turn. Toggles are switches, colours are swatches that open a colour
 picker, and integer controls snap.
 
 **Presets.** The name bar shows the current preset, with a dot after it once a knob has moved it.
-Click the name bar for the preset menu, which lists shipped presets and your own in separate
-sections; with a user preset highlighted, **SELECT** or **Delete** removes it.
+Click the name bar for the preset menu, which lists your presets and the shipped ones in separate
+sections. In the menu, ▲ ▼ move, A picks and B closes. With the current user preset highlighted,
+**SELECT** or **Delete** removes it after a confirm (A deletes, B backs out); on another of your
+presets, **SELECT** picks it and leaves the menu open.
 
 **SETUP.** **Source** picks which Recur source the dock plays (the list holds every Recur source),
 **Input** picks the source or scene fed into the loop, and **GLIDE** sets the morph time in seconds.
-The frame-time readout is the source's own render time per frame, averaged over the last second
-(CPU-side time on macOS, where GPU timers are not available; GPU time, turning amber over 8 ms,
-where they are). An amber **OBS is dropping frames** pill appears when OBS has missed render frames
-in the last few seconds: try a lighter preset, a lower resolution or fewer sources.
+The readout at the top right of the bezel is the source's own render time per frame, averaged over
+the last second (CPU-side time on macOS, where GPU timers are not available; GPU time where they
+are). The power LED blinks while that time is over 8 ms. While OBS has missed render frames in the
+last few seconds it blinks too, and the readout shows **DROP**. Either way, try a lighter preset, a
+lower resolution or fewer sources.
 
 Everything the dock sets is a setting of the source, so it saves with the scene collection.
 

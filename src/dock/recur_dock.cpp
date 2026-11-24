@@ -147,18 +147,19 @@ public:
 		unbind(QString());
 	}
 
-	/* shows and raises the QDockWidget this widget lives in */
-	void showDock()
+	/* shows and raises the QDockWidget this widget lives in; false when there is none to show */
+	bool showDock()
 	{
 		QWidget *w = parentWidget();
 		while (w && !qobject_cast<QDockWidget *>(w))
 			w = w->parentWidget();
 		if (!w)
-			return;
+			return false;
 		w->show();
 		w->raise();
 		if (auto *dw = qobject_cast<QDockWidget *>(w); dw && dw->isFloating())
 			dw->activateWindow();
+		return true;
 	}
 
 	/* the first time a Recur source exists, open the dock once so it is found (flag in dock.json) */
@@ -183,15 +184,14 @@ public:
 		obs_data_t *d = obs_data_create_from_json_file_safe(path, "bak");
 		if (!d)
 			d = obs_data_create();
-		if (!obs_data_get_bool(d, "dock_shown_once")) {
-			showDock();
+		/* the flag is set only once a dock was actually shown, so a frontend without one tries again */
+		if (!obs_data_get_bool(d, "dock_shown_once") && showDock()) {
 			obs_data_set_bool(d, "dock_shown_once", true);
 			char *dir = obs_module_config_path("");
-			if (dir) {
-				os_mkdirs(dir);
-				bfree(dir);
-			}
-			obs_data_save_json_safe(d, path, "tmp", "bak");
+			const bool dirOk = dir && os_mkdirs(dir) != MKDIR_ERROR;
+			bfree(dir);
+			if (!dirOk || !obs_data_save_json_safe(d, path, "tmp", "bak"))
+				blog(LOG_WARNING, "[recur] could not save %s", path);
 		}
 		obs_data_release(d);
 		bfree(path);
@@ -718,10 +718,7 @@ void on_frontend_event(enum obs_frontend_event ev, void *)
 		}
 		g_widget = dock;
 		dock->start();
-		rc_dock_show_hook = [] {
-			if (g_widget)
-				g_widget->showDock();
-		};
+		rc_dock_show_hook = recur_dock_show;
 		dock->autoShowOnce();
 		blog(LOG_INFO, "[recur] dock ready");
 		break;
