@@ -1,4 +1,4 @@
-/* rc_pixel — the pixel kit the handheld dock draws with: Game Boy palette, two bitmap fonts, cached
+/* rc_pixel — the pixel kit the handheld dock draws with: the four-green palette, two bitmap fonts, cached
  * knob/switch sprites and integer scaling. Everything draws at logical resolution into a QImage; the
  * caller scales by an integer with blit() (no smoothing). No Q_OBJECT, no moc. */
 #pragma once
@@ -27,20 +27,24 @@ constexpr QRgb kBezelText = 0xffc4c0b8;
 constexpr int kHandheldW = 160;
 constexpr int kHandheldH = 260;
 
-/* Small = 3x5 glyph in a 4x6 cell; Big = 5x7 glyph in a 6x8 cell */
+/* Small = 3x5 glyphs in a 4x6 cell (M and W are 5 wide); Big = 5x7 glyphs in a 6x8 cell */
 enum class Font { Small, Big };
 
 QString fold(const QString &s); /* upper-case, near-ASCII; unknown -> '?' */
 bool hasGlyph(Font f, QChar c); /* after fold */
-int cellWidth(Font f);
+int cellWidth(Font f); /* the usual advance (Small M and W take 2 px more) */
 int lineHeight(Font f);
-int textWidth(Font f, const QString &s); /* folded; chars*cell - 1; 0 when empty */
+int textWidth(Font f, const QString &s); /* folded, in pixels: the advances less the last gap; 0 when empty */
 void drawText(QImage &img, int x, int y, Font f, const QString &s, QRgb color);
+/* folded, cut to maxWidth pixels (with a trailing '.' when `dot` and something was cut) */
+QString fitWidth(Font f, const QString &s, int maxWidth, bool dot = true);
+/* at most maxLines lines of at most maxWidth pixels, broken between words (see rc_pixel.cpp) */
 QStringList wrap(Font f, const QString &s, int maxWidth, int maxLines);
 
 int knobStep(double t); /* 0..31 */
-const QImage &knobSprite(int step, bool dimmed); /* 16x16 ARGB32, cached */
-const QImage &switchSprite(bool on, bool dimmed); /* 16x16 ARGB32, cached */
+constexpr int kFaceSize = 20; /* knob, switch and swatch faces are 20x20 */
+const QImage &knobSprite(int step, bool dimmed); /* cached; value ring lit in Darkest (dimmed: Dark) */
+const QImage &switchSprite(bool on, bool dimmed); /* cached */
 
 int scaleFor(QSize viewport);
 void blit(QPainter &p, const QImage &img, QPoint dstDevice, int s);

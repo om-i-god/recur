@@ -10,8 +10,8 @@
 
 #include <functional>
 
-/* What every dock control shares: a 32x30 logical pixel cell (a 16x16 face at (8,0), up to two Small
- * label lines from y=18), drawn into a cached QImage and scaled by an integer. "busy" = the hand is on
+/* What every dock control shares: a 32x40 logical pixel cell (a 20x20 face at (6,0), up to two Small
+ * label lines from y=22, each at most kLabelW wide so neighbours never touch), drawn into a cached QImage and scaled by an integer. "busy" = the hand is on
  * it, or was a moment ago, so a state poll does not fight the user. While busy the label shows the value. */
 class RcControl : public QWidget {
 public:
@@ -37,7 +37,8 @@ public:
 	int cellBuilds() const { return m_builds; }
 
 	static constexpr int kCellW = 32;
-	static constexpr int kCellH = 30;
+	static constexpr int kCellH = 40;
+	static constexpr int kLabelW = 30; /* label and value text, centred: columns 1..30 at most */
 
 protected:
 	void paintEvent(QPaintEvent *e) override;
@@ -48,7 +49,7 @@ protected:
 	/* marks a user change (busy, value text) */
 	void touched();
 	bool showingValue() const;
-	/* what the face shows, as a cache key, and the 16x16 sprite for it */
+	/* what the face shows, as a cache key, and the 20x20 sprite for it */
 	virtual QString faceKey() const = 0;
 	virtual QImage faceImage() const = 0;
 	/* the text that replaces the label while busy */

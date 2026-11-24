@@ -135,20 +135,20 @@ void pixelControls()
 	k.setRange(0.0, 1.0, 0.0, false);
 	k.setLabel(QStringLiteral("Zoom"));
 	k.setScale(3);
-	check(k.sizeHint() == QSize(96, 90) && k.size() == QSize(96, 90), "knob_size_scaled",
+	check(k.sizeHint() == QSize(96, 120) && k.size() == QSize(96, 120), "knob_size_scaled",
 	      QString("%1x%2").arg(k.sizeHint().width()).arg(k.sizeHint().height()));
 
-	/* a long label stays inside the 32 px cell: at most two Small lines, each no wider than 32 */
+	/* a long label stays inside the 32 px cell: at most two Small lines, each no wider than kLabelW (30) */
 	RcKnob lab;
 	lab.setScale(1);
 	lab.setLabel(QStringLiteral("Trail Hue Drift (how fast trails change colour)"));
 	const QStringList lines = lab.labelLines();
 	bool fits = !lines.isEmpty() && lines.size() <= 2;
 	for (const QString &l : lines)
-		fits = fits && rcpx::textWidth(rcpx::Font::Small, l) <= RcControl::kCellW;
+		fits = fits && rcpx::textWidth(rcpx::Font::Small, l) <= RcControl::kLabelW;
 	const QImage cell = lab.cellImage();
-	bool ink = false; /* label rows (y >= 18) carry text pixels, none past the cell's edge */
-	for (int y = 18; y < cell.height(); y++)
+	bool ink = false; /* label rows (y >= 22) carry text pixels, none past the cell's edge */
+	for (int y = 22; y < cell.height(); y++)
 		for (int x = 0; x < cell.width(); x++)
 			ink = ink || cell.pixel(x, y) == rcpx::shade(rcpx::Darkest);
 	check(fits && ink && cell.width() == RcControl::kCellW, "label_fits_cell", lines.join(QLatin1Char('|')));

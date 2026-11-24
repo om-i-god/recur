@@ -18,9 +18,8 @@ namespace {
 
 constexpr int kBusyMs = 700;  /* a poll leaves a control alone this long after the hand moved it */
 constexpr int kValueMs = 900; /* the value text lingers this long after a turn */
-constexpr int kFaceX = 8;     /* the 16x16 face sits at the top of the 32x30 cell */
-constexpr int kLabelY = 18;   /* label rows: up to two Small lines of 6 px */
-constexpr int kMaxValueChars = 8;
+constexpr int kFaceX = (RcControl::kCellW - rcpx::kFaceSize) / 2; /* the 20x20 face, top centre */
+constexpr int kLabelY = rcpx::kFaceSize + 2; /* label rows: up to two Small lines of 6 px */
 
 } // namespace
 
@@ -57,7 +56,14 @@ void RcControl::setLabel(const QString &label)
 	/* the name only: a trailing "(explanation)" lives in the tooltip */
 	static const QRegularExpression paren(QStringLiteral("^(.+?)\\s*\\(.+\\)$"));
 	const QRegularExpressionMatch m = paren.match(label.trimmed());
-	m_lines = rcpx::wrap(rcpx::Font::Small, m.hasMatch() ? m.captured(1) : label, kCellW, 2);
+	const QString name = m.hasMatch() ? m.captured(1) : label;
+	/* words on one line that nearly fill the cell would sit a word-space from the next label ("MACRO 5
+	 * MACRO 6"): when the words break cleanly onto two lines a little narrower, take that */
+	const QStringList narrow = rcpx::wrap(rcpx::Font::Small, name, kLabelW - 4, 3);
+	if (narrow.size() == 2 && narrow.join(QLatin1Char(' ')) == rcpx::fold(name).simplified())
+		m_lines = narrow;
+	else
+		m_lines = rcpx::wrap(rcpx::Font::Small, name, kLabelW, 2);
 	update();
 }
 
@@ -92,11 +98,11 @@ bool RcControl::showingValue() const
 	return m_pressed || (m_lastUser.isValid() && m_lastUser.elapsed() < kValueMs);
 }
 
-/* the logical 32x30 cell, rebuilt only when something it shows changed */
+/* the logical 32x40 cell, rebuilt only when something it shows changed */
 const QImage &RcControl::cellImage() const
 {
 	const bool value = showingValue();
-	const QString text = value ? rcpx::fold(valueLabel()).left(kMaxValueChars) : QString();
+	const QString text = value ? rcpx::fitWidth(rcpx::Font::Small, valueLabel(), kLabelW, false) : QString();
 	const QString key = QStringLiteral("%1|%2|%3%4%5")
 				    .arg(faceKey(), value ? text : m_label, value ? QStringLiteral("v") : QStringLiteral("l"),
 					 m_dimmed ? QStringLiteral("d") : QStringLiteral("-"),
@@ -424,14 +430,15 @@ QString RcSwatch::faceKey() const
 	return QString::number(m_color.rgb(), 16);
 }
 
-/* a 12x12 frame (Darkest, or Dark when dimmed) around the real colour in an 8x8 patch */
+/* a 14x14 frame (Darkest, or Dark when dimmed) around the real colour in an 8x8 patch, centred where a
+ * knob's disc is */
 QImage RcSwatch::faceImage() const
 {
-	QImage im(16, 16, QImage::Format_ARGB32);
+	QImage im(rcpx::kFaceSize, rcpx::kFaceSize, QImage::Format_ARGB32);
 	im.fill(Qt::transparent);
 	QPainter p(&im);
-	p.fillRect(2, 2, 12, 12, QColor::fromRgb(rcpx::shade(m_dimmed ? rcpx::Dark : rcpx::Darkest)));
-	p.fillRect(4, 4, 8, 8, QColor(m_color.rgb()));
+	p.fillRect(4, 4, 14, 14, QColor::fromRgb(rcpx::shade(m_dimmed ? rcpx::Dark : rcpx::Darkest)));
+	p.fillRect(7, 7, 8, 8, QColor(m_color.rgb()));
 	return im;
 }
 
