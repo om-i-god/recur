@@ -3,8 +3,9 @@
  *
  *   QT_QPA_PLATFORM=offscreen QT_QPA_PLATFORM_PLUGIN_PATH=/Applications/OBS.app/Contents/PlugIns/platforms \
  *     dock_preview <fixtures dir> <out dir>
- * Writes <out>/<fixture>_<width>.png (the whole panel) and <out>/<fixture>_<width>_dock.png (as the dock's
- * scroll area shows it, 640 px tall) at 320 and 480 px; prints "PASS <check>" / "FAIL <check>: why" and
+ * Writes <out>/<fixture>_<tab>_<width>.png (the handheld as the dock's scroll area shows it, one per screen
+ * page fdbk/macro/patch/setup) at 320 and 480 px, plus empty_320.png, empty_setup_320.png and
+ * paging_patch_320.png; prints "PASS <check>" / "FAIL <check>: why" and
  * exits non-zero on any FAIL. Fixtures: tools/dock_fixtures (captured with the host test's
  * RECUR_STATE_DUMP=1, plus a hand-written one with colour, int and toggle controls).
  */
@@ -15,7 +16,10 @@
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
+#include <QtGui/QKeyEvent>
 #include <QtGui/QMouseEvent>
 #include <QtGui/QPalette>
 #include <QtGui/QWheelEvent>
@@ -76,33 +80,27 @@ void savePng(const QPixmap &pm, const QString &path)
 		check(false, "png_written", path);
 }
 
+const char *kTabNames[] = {"fdbk", "macro", "patch", "setup"};
+
+/* the handheld as the dock shows it (the scroll area), one PNG per tab, at 320 and 480 px wide */
 void render(const QString &name, const QByteArray &json, const QString &outDir)
 {
 	for (int w : {320, 480}) {
-		RcPanel panel;
-		panel.setSources({{QStringLiteral("a"), QStringLiteral("Recur 1")}, {QStringLiteral("b"), QStringLiteral("Recur 2")}},
-				 QStringLiteral("a"));
-		panel.setInputs({QStringLiteral("Webcam"), QStringLiteral("Display Capture")}, QStringLiteral("Webcam"));
-		panel.applyState(json);
-		panel.setLagging(name.contains(QLatin1String("plasma")));
-		panel.show();
-		const int h = panel.heightForWidth(w) > 0 ? panel.heightForWidth(w) : panel.sizeHint().height();
-		panel.resize(w, h);
-		QApplication::processEvents();
-		panel.resize(w, panel.heightForWidth(w) > 0 ? panel.heightForWidth(w) : h);
-		QApplication::processEvents();
-		savePng(panel.grab(), QStringLiteral("%1/%2_%3.png").arg(outDir, name).arg(w));
-
-		auto *dock = new RcPanel;
-		dock->setSources({{QStringLiteral("a"), QStringLiteral("Recur 1")}}, QStringLiteral("a"));
-		dock->setInputs({}, QString());
-		dock->applyState(json);
-		QWidget *wrap = rc_panel_wrap(dock);
-		wrap->resize(w, 640);
-		wrap->show();
-		QApplication::processEvents();
-		savePng(wrap->grab(), QStringLiteral("%1/%2_%3_dock.png").arg(outDir, name).arg(w));
-		delete wrap;
+		for (int t = 0; t < 4; t++) {
+			auto *dock = new RcPanel;
+			dock->setSources({{QStringLiteral("a"), QStringLiteral("Recur 1")}, {QStringLiteral("b"), QStringLiteral("Recur 2")}},
+					 QStringLiteral("a"));
+			dock->setInputs({QStringLiteral("Webcam"), QStringLiteral("Display Capture")}, QStringLiteral("Webcam"));
+			dock->applyState(json);
+			dock->setLagging(name.contains(QLatin1String("plasma")));
+			dock->setTab(t);
+			QWidget *wrap = rc_panel_wrap(dock);
+			wrap->resize(w, w * rcpx::kHandheldH / rcpx::kHandheldW + 24);
+			wrap->show();
+			QApplication::processEvents();
+			savePng(wrap->grab(), QStringLiteral("%1/%2_%3_%4.png").arg(outDir, name, QLatin1String(kTabNames[t])).arg(w));
+			delete wrap;
+		}
 	}
 }
 
@@ -370,6 +368,291 @@ void interact(const QByteArray &kali, const QByteArray &plasma, const QByteArray
 	check(!p.isEmpty() && p.control(QStringLiteral("u.tunnel")), "rebinds_after_empty");
 }
 
+void key(QWidget *w, int k)
+{
+	QKeyEvent press(QEvent::KeyPress, k, Qt::NoModifier);
+	QApplication::sendEvent(w, &press);
+	QKeyEvent release(QEvent::KeyRelease, k, Qt::NoModifier);
+	QApplication::sendEvent(w, &release);
+}
+
+QJsonObject jsonObj(const QByteArray &json)
+{
+	return QJsonDocument::fromJson(json).object();
+}
+
+/* the fixture with `n` own float controls in place of its patch's */
+QByteArray withControls(const QByteArray &json, int n)
+{
+	QJsonObject o = jsonObj(json);
+	QJsonArray u;
+	for (int i = 0; i < n; i++)
+		u.append(QJsonObject{{"key", QStringLiteral("u.c%1").arg(i)}, {"label", QStringLiteral("Ctl %1").arg(i)}, {"group", "G"},
+				     {"type", "float"}, {"min", 0.0}, {"max", 1.0}, {"step", 0.01}, {"def", 0.5}});
+	o[QLatin1String("uniforms")] = u;
+	o[QLatin1String("patch")] = QStringLiteral("test%1.glsl").arg(n);
+	return QJsonDocument(o).toJson(QJsonDocument::Compact);
+}
+
+QList<RcControl *> visibleControls(const RcPanel &p)
+{
+	QList<RcControl *> out;
+	for (QWidget *w : p.findChildren<QWidget *>())
+		if (auto *c = dynamic_cast<RcControl *>(w); c && c->isVisible())
+			out.append(c);
+	return out;
+}
+
+/* Task 3: the handheld — tabs, pages, buttons, keys, scaling, repaint economy, empty state */
+void handheld(const QByteArray &kali, const QByteArray &user)
+{
+	using P = RcPanel;
+	{
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.applyState(kali);
+		QApplication::processEvents();
+
+		QList<int> seq;
+		for (int i = 0; i < 4; i++) {
+			p.press(P::BtnDown);
+			seq << p.tab();
+		}
+		QList<int> up;
+		for (int i = 0; i < 4; i++) {
+			p.press(P::BtnUp);
+			up << p.tab();
+		}
+		check(seq == QList<int>({P::TabMacros, P::TabPatch, P::TabSetup, P::TabFeedback}) &&
+			      up == QList<int>({P::TabSetup, P::TabPatch, P::TabMacros, P::TabFeedback}),
+		      "tabs_by_buttons");
+
+		seq.clear();
+		up.clear();
+		for (int i = 0; i < 4; i++) {
+			key(&p, Qt::Key_Down);
+			seq << p.tab();
+		}
+		for (int i = 0; i < 4; i++) {
+			key(&p, Qt::Key_Up);
+			up << p.tab();
+		}
+		check(seq == QList<int>({P::TabMacros, P::TabPatch, P::TabSetup, P::TabFeedback}) &&
+			      up == QList<int>({P::TabSetup, P::TabPatch, P::TabMacros, P::TabFeedback}),
+		      "tabs_by_keys");
+
+		p.setTab(P::TabFeedback);
+		const bool fd = p.control("zoom") && p.control("zoom")->isVisible() && p.control("u.tunnel") &&
+				!p.control("u.tunnel")->isVisible() && !p.control("macro1")->isVisible();
+		p.setTab(P::TabPatch);
+		const bool pt = !p.control("zoom")->isVisible() && p.control("u.tunnel")->isVisible();
+		check(fd && pt, "controls_on_tab");
+
+		int saves = 0, saveAs = 0, code = 0, reverts = 0;
+		p.onSave = [&] { saves++; };
+		p.onSaveAs = [&] { saveAs++; };
+		p.onEditCode = [&] { code++; };
+		p.onRevert = [&] { reverts++; };
+		p.press(P::BtnA);
+		p.press(P::BtnStart);
+		p.press(P::BtnSelect);
+		p.press(P::BtnB); /* not edited: no-op */
+		const int revertsClean = reverts;
+		p.applyState(user);
+		p.press(P::BtnB);
+		check(saves == 1 && saveAs == 1 && code == 1 && revertsClean == 0 && reverts == 1, "ab_start_select",
+		      QString("save %1 saveAs %2 code %3 revert %4/%5").arg(saves).arg(saveAs).arg(code).arg(revertsClean).arg(reverts));
+
+		QString picked;
+		p.onPreset = [&](const QString &id) { picked = id; };
+		p.applyState(kali);
+		const QStringList order = p.presetOrder();
+		const int at = (int)order.indexOf(p.presetId());
+		p.press(P::BtnRight);
+		const QString right = picked;
+		p.press(P::BtnLeft);
+		check(at >= 0 && right == order.value((at + 1) % order.size()) && picked == order.value(at), "dpad_steps_preset",
+		      right + QLatin1Char('|') + picked);
+
+		/* a click on the drawn ▶ steps the preset (and gives the panel focus) */
+		picked.clear();
+		const QPoint c = p.buttonRect(P::BtnRight).center();
+		mouse(&p, QEvent::MouseButtonPress, c);
+		mouse(&p, QEvent::MouseButtonRelease, c);
+		check(!p.buttonRect(P::BtnRight).isEmpty() && picked == order.value((at + 1) % order.size()), "click_buttons", picked);
+	}
+	{
+		/* every pixel on the screen is one of the four greens, on every page */
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.applyState(kali);
+		const QRgb ok[4] = {rcpx::shade(rcpx::Darkest), rcpx::shade(rcpx::Dark), rcpx::shade(rcpx::Light),
+				    rcpx::shade(rcpx::Lightest)};
+		QString bad;
+		for (int t = 0; t < 4 && bad.isEmpty(); t++) {
+			p.setTab(t);
+			QApplication::processEvents();
+			const QImage im = p.grab(p.screenRect()).toImage();
+			for (int y = 0; y < im.height() && bad.isEmpty(); y++)
+				for (int x = 0; x < im.width(); x++) {
+					const QRgb c = im.pixel(x, y) | 0xff000000u;
+					if (c != ok[0] && c != ok[1] && c != ok[2] && c != ok[3]) {
+						bad = QString("tab%1 %2,%3=%4").arg(t).arg(x).arg(y).arg(c, 8, 16);
+						break;
+					}
+				}
+		}
+		check(bad.isEmpty(), "screen_pixels_on_palette", bad);
+	}
+	{
+		/* 10 own controls: two PATCH pages; ▲ ▼ step pages before leaving the tab */
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.applyState(withControls(kali, 10));
+		p.setTab(P::TabPatch);
+		QApplication::processEvents();
+		savePng(p.grab(), g_out + QStringLiteral("/paging_patch_320.png"));
+		const bool two = p.patchPages() == 2 && p.patchPage() == 0 && p.control("u.c0")->isVisible() &&
+				 !p.control("u.c8")->isVisible();
+		p.press(P::BtnDown);
+		const bool page2 = p.tab() == P::TabPatch && p.patchPage() == 1 && p.control("u.c8")->isVisible() &&
+				   !p.control("u.c0")->isVisible();
+		p.press(P::BtnDown);
+		const bool setup = p.tab() == P::TabSetup;
+		p.press(P::BtnUp);
+		const bool back = p.tab() == P::TabPatch && p.patchPage() == 1;
+		p.press(P::BtnUp);
+		p.press(P::BtnUp);
+		const bool macro = p.tab() == P::TabMacros;
+		p.applyState(withControls(kali, 0));
+		p.setTab(P::TabPatch);
+		const bool none = p.patchPages() == 1 && visibleControls(p).isEmpty();
+		check(two && page2 && setup && back && macro && none, "patch_paging",
+		      QString("%1%2%3%4%5%6").arg(two).arg(page2).arg(setup).arg(back).arg(macro).arg(none));
+	}
+	{
+		/* SETUP's GLIDE knob is the source's morph time */
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.applyState(kali);
+		auto *g0 = dynamic_cast<RcKnob *>(p.control("morph"));
+		const bool absent = g0 && std::fabs(g0->value() - 2.0) < 1e-9;
+		QJsonObject o = jsonObj(kali);
+		o[QLatin1String("morph")] = 3.5;
+		p.applyState(QJsonDocument(o).toJson());
+		p.setTab(P::TabSetup);
+		QApplication::processEvents();
+		auto *g = dynamic_cast<RcKnob *>(p.control("morph"));
+		QString k;
+		QVariant v;
+		p.onSet = [&](const QString &key, const QVariant &val) {
+			k = key;
+			v = val;
+		};
+		const bool shown = g && g->isVisible() && std::fabs(g->value() - 3.5) < 1e-9;
+		if (g)
+			drag(g, -20);
+		check(absent && shown && k == QLatin1String("morph") && v.typeId() == QMetaType::Double && v.toDouble() > 3.5,
+		      "glide_knob", QString("%1 %2 %3=%4").arg(absent).arg(shown).arg(k, v.toString()));
+	}
+	{
+		/* integer scale from the dock's size; every visible control inside the screen */
+		struct Case {
+			QSize size;
+			int scale;
+		};
+		bool ok = true;
+		QString why;
+		for (const Case &cs : {Case{{320, 600}, 2}, Case{{480, 900}, 3}, Case{{200, 300}, 1}, Case{{0, 0}, 1}}) {
+			auto *d = new RcPanel;
+			d->applyState(user);
+			QWidget *wrap = rc_panel_wrap(d);
+			wrap->resize(cs.size);
+			wrap->show();
+			QApplication::processEvents();
+			if (d->scale() != cs.scale) {
+				ok = false;
+				why += QString("%1x%2->%3 ").arg(cs.size.width()).arg(cs.size.height()).arg(d->scale());
+			}
+			for (int t = 0; t < 4; t++) {
+				d->setTab(t);
+				QApplication::processEvents();
+				for (RcControl *c : visibleControls(*d))
+					if (!d->screenRect().contains(c->geometry())) {
+						ok = false;
+						why += QString("tab%1 %2 outside ").arg(t).arg(c->label());
+					}
+			}
+			delete wrap;
+		}
+		check(ok, "scale_and_fit", why);
+	}
+	{
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.applyState(kali);
+		QApplication::processEvents();
+		const int b0 = p.chromeBuilds();
+		const bool again = p.applyState(kali);
+		QApplication::processEvents();
+		check(!again && p.chromeBuilds() == b0, "no_repaint_on_same_state", QString::number(p.chromeBuilds() - b0));
+		check(p.readoutText() == QLatin1String("0.7MS"), "readout_ms", p.readoutText());
+		const bool calm = !p.blinking();
+		p.setLagging(true);
+		const bool drop = p.readoutText() == QLatin1String("DROP") && p.blinking();
+		p.setLagging(false);
+		check(calm && drop && !p.blinking(), "led_blinks_only_while_warning", p.readoutText());
+	}
+	{
+		auto *e = new RcPanel;
+		e->setSources({}, QString());
+		QWidget *wrap = rc_panel_wrap(e);
+		wrap->resize(320, 544);
+		wrap->show();
+		e->setEmpty(QStringLiteral("gone"));
+		QApplication::processEvents();
+		savePng(wrap->grab(), g_out + QStringLiteral("/empty_320.png"));
+		const bool hidden = visibleControls(*e).isEmpty();
+		e->press(P::BtnDown);
+		QApplication::processEvents();
+		savePng(wrap->grab(), g_out + QStringLiteral("/empty_setup_320.png"));
+		check(e->isEmpty() && hidden && e->tab() == P::TabSetup && visibleControls(*e).isEmpty() &&
+			      e->readoutText() == QLatin1String("--"),
+		      "empty_state", QString::number(e->tab()));
+		delete wrap;
+	}
+	{
+		/* keys still work mid-drag; the release adds no turn of its own */
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.applyState(kali);
+		QApplication::processEvents();
+		int zoomSets = 0;
+		p.onSet = [&](const QString &k, const QVariant &) {
+			if (k == QLatin1String("zoom"))
+				zoomSets++;
+		};
+		QString picked;
+		p.onPreset = [&](const QString &id) { picked = id; };
+		RcControl *zoom = p.control("zoom");
+		const QPointF c(zoom->width() / 2.0, 20);
+		mouse(zoom, QEvent::MouseButtonPress, c);
+		mouse(zoom, QEvent::MouseMove, c + QPointF(0, -10));
+		key(&p, Qt::Key_Right);
+		mouse(zoom, QEvent::MouseMove, c + QPointF(0, -20));
+		const int during = zoomSets;
+		mouse(zoom, QEvent::MouseButtonRelease, c + QPointF(0, -20));
+		check(!picked.isEmpty() && during > 0 && zoomSets == during, "keys_and_drag",
+		      QString("picked=%1 sets %2/%3").arg(picked).arg(during).arg(zoomSets));
+	}
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -390,22 +673,15 @@ int main(int argc, char **argv)
 		const QByteArray json = readFile(fixtures + QLatin1Char('/') + f);
 		render(QFileInfo(f).completeBaseName(), json, out);
 	}
-	{
-		/* the empty dock (no Recur source / source removed) */
-		RcPanel empty;
-		empty.setSources({}, QString());
-		empty.show();
-		empty.resize(320, 160);
-		QApplication::processEvents();
-		savePng(empty.grab(), out + QStringLiteral("/empty_320.png"));
-	}
 	pixelControls();
 	const QByteArray kali = readFile(fixtures + QStringLiteral("/kali-deep-tunnel.json"));
 	const QByteArray plasma = readFile(fixtures + QStringLiteral("/plasma.json"));
 	const QByteArray user = readFile(fixtures + QStringLiteral("/user-colour.json"));
 	check(!kali.isEmpty() && !plasma.isEmpty() && !user.isEmpty(), "fixtures_found", fixtures);
-	if (!kali.isEmpty() && !plasma.isEmpty() && !user.isEmpty())
+	if (!kali.isEmpty() && !plasma.isEmpty() && !user.isEmpty()) {
 		interact(kali, plasma, user);
+		handheld(kali, user);
+	}
 	std::printf(g_fail ? "DOCK PREVIEW FAILED (%d)\n" : "DOCK PREVIEW PASSED\n", g_fail);
 	return g_fail ? 1 : 0;
 }

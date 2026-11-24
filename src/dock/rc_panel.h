@@ -1,4 +1,5 @@
-/* Recur dock — the knob panel, built from a recur_state JSON string. Plain Qt (no OBS): the dock
+/* Recur dock — the knob panel, drawn as a pixel-art handheld (rc_handheld.h) with the knobs on its screen,
+ * built from a recur_state JSON string. Plain Qt (no OBS): the dock
  * (recur_dock.cpp) binds it to a source; tools/dock_preview.cpp renders it offscreen from canned JSON.
  * Every user action leaves through a callback; nothing here writes to a source. */
 #pragma once
@@ -9,30 +10,28 @@
 #include <QtCore/QHash>
 #include <QtCore/QJsonObject>
 #include <QtCore/QStringList>
+#include <QtCore/QTimer>
 #include <QtCore/QVariant>
 #include <QtCore/QVector>
+#include <QtGui/QImage>
 #include <QtWidgets/QWidget>
 
 #include <functional>
 
-class QComboBox;
-class QLabel;
-class QPushButton;
-class QToolButton;
-class QVBoxLayout;
-class QGridLayout;
 class QJsonArray;
-class RcCombo;
 
 class RcPanel : public QWidget {
 public:
+	enum Tab { TabFeedback, TabMacros, TabPatch, TabSetup };
+	enum Button { BtnUp, BtnDown, BtnLeft, BtnRight, BtnA, BtnB, BtnStart, BtnSelect };
+
 	explicit RcPanel(QWidget *parent = nullptr);
 
 	/* Updates the panel from recur_state JSON: labels, ranges, dimming, presets, edited dot, readout and
 	 * the controls' values (a control under the user's hand keeps its own). The patch section is rebuilt
 	 * only when the patch's controls change. Returns true if any shown value moved (a glide is on). */
 	bool applyState(const QByteArray &json);
-	/* no source bound: only the source picker and `message` */
+	/* no source bound: the screen says so (`message` is its tooltip); SETUP still shows the source */
 	void setEmpty(const QString &message);
 	bool isEmpty() const { return m_empty; }
 
@@ -70,38 +69,68 @@ public:
 	/* presets in list order (id), as ◀ ▶ step them */
 	QStringList presetOrder() const { return m_presetOrder; }
 	void stepPreset(int dir);
+
+	/* screen pages: FDBK (core knobs), MACRO, PATCH (8 controls a page), SETUP (source, input, glide) */
+	int tab() const { return m_tab; }
+	void setTab(int tab);
+	int patchPage() const { return m_page; }
+	int patchPages() const;
+	/* a hardware button: the one path clicks and keys take. ◀ ▶ presets, ▲ ▼ tabs (PATCH pages first),
+	 * A save, B revert (when edited), START save as, SELECT code */
+	void press(Button b);
+	/* where a button is drawn, in widget coordinates at the current scale */
+	QRect buttonRect(Button b) const;
+	/* the screen, in widget coordinates */
+	QRect screenRect() const;
+	int scale() const { return m_scale; }
+	/* how many times the cached chrome image was rebuilt */
+	int chromeBuilds() const { return m_chromeBuilds; }
+	/* the bezel readout ("0.7MS", "DROP", "--") and whether the LED is blinking */
+	QString readoutText() const;
+	bool blinking() const { return m_blink.isActive(); }
+
 	QSize sizeHint() const override;
+	QSize minimumSizeHint() const override;
+
+protected:
+	void paintEvent(QPaintEvent *e) override;
+	void resizeEvent(QResizeEvent *e) override;
+	void mousePressEvent(QMouseEvent *e) override;
+	void keyPressEvent(QKeyEvent *e) override;
+	bool eventFilter(QObject *watched, QEvent *e) override;
 
 private:
-	void buildStatic();
 	void rebuildPresets(const QJsonArray &presets);
 	void rebuildPatch(const QJsonArray &uniforms);
 	void applyValues(const QJsonObject &values, bool *moved);
-	void updatePresetBar();
-	void setSectionOpen(QToolButton *b, QWidget *body, bool open);
-	RcKnob *makeKnob(const QString &key, const QColor &accent, QWidget *parent);
+	RcKnob *makeKnob(const QString &key);
+	void adopt(RcControl *c);
 	void refreshDefaults();
-	void updateReadout();
+	void updateWarning();
+	/* re-place and show/hide the controls for the tab, page and scale */
+	void layoutControls();
+	/* rebuild the chrome image if what it shows changed, and repaint only what moved */
+	void refreshChrome();
+	QPoint origin() const;
+	bool keyToButton(int key, Button *b) const;
 
 	bool m_empty = true;
-	QWidget *m_body = nullptr; /* everything but the source row */
-	QLabel *m_emptyLabel = nullptr;
-	RcCombo *m_source = nullptr;
-	QLabel *m_readout = nullptr;
-	QLabel *m_lag = nullptr;
-	QPushButton *m_prev = nullptr, *m_next = nullptr;
-	QComboBox *m_preset = nullptr;
-	QLabel *m_editedDot = nullptr;
-	QPushButton *m_save = nullptr, *m_saveAs = nullptr, *m_revert = nullptr, *m_delete = nullptr;
-	QGridLayout *m_coreGrid = nullptr, *m_macroGrid = nullptr;
+	int m_tab = TabFeedback;
+	int m_page = 0;
+	int m_scale = 1;
 	QVector<RcKnob *> m_core, m_macros;
-	RcCombo *m_input = nullptr;
-	QToolButton *m_patchToggle = nullptr, *m_codeToggle = nullptr;
-	QWidget *m_patchBody = nullptr, *m_codeBody = nullptr;
-	QVBoxLayout *m_patchLayout = nullptr;
-	QWidget *m_patchContent = nullptr;
-	bool m_patchOpen = true, m_codeOpen = false;
+	RcKnob *m_glide = nullptr;
+	QStringList m_patchKeys; /* in page order */
 
+	QImage m_chrome, m_chromeScaled;
+	QString m_chromeKey;
+	int m_chromeBuilds = 0;
+	int m_scaledFor = -1; /* m_chromeBuilds the scaled copy was made from */
+	int m_pressed = -1;
+	QTimer m_pressTimer, m_blink;
+	bool m_ledOn = true;
+
+	QByteArray m_lastJson;
 	QHash<QString, RcControl *> m_controls; /* by settings key */
 	QHash<QString, QVector<double>> m_defs; /* annotation/core defaults (1 or 3 floats) */
 	QHash<QString, QVector<double>> m_presetValues;
@@ -116,15 +145,15 @@ private:
 	QElapsedTimer m_hold;
 	QHash<QString, QString> m_presetNames;
 	double m_gpuMs = 0;
-	QString m_gpuKind;
 	bool m_lagging = false;
 	QStringList m_coreKeys;
+	QString m_sourceName;
 	QStringList m_inputNames;
 	QString m_inputCurrent;
 	int m_patchRebuilds = 0;
 };
 
-/* the panel in a vertical scroll area, as the dock shows it */
+/* the panel in a scroll area, as the dock shows it (scrolls only at scale 1) */
 QWidget *rc_panel_wrap(RcPanel *panel, QWidget *parent = nullptr);
 /* the settings' colour int (0xAABBGGRR) <-> QColor */
 QColor rc_color_from_int(long long v);

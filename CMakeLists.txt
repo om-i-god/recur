@@ -138,7 +138,8 @@ if(RC_OBS_OK)
         "${OBS_APP}/Contents/Frameworks/obs-frontend-api.dylib")
       # dock_preview: the panel from canned recur_state JSON, offscreen -> PNGs + synthetic input checks.
       # Plain Qt (no libobs); not installed. ctest runs it on Qt's offscreen platform from OBS.app.
-      add_executable(dock_preview tools/dock_preview.cpp src/dock/rc_panel.cpp src/dock/rc_knob.cpp src/dock/rc_pixel.cpp)
+      add_executable(dock_preview tools/dock_preview.cpp src/dock/rc_panel.cpp src/dock/rc_handheld.cpp src/dock/rc_knob.cpp
+        src/dock/rc_pixel.cpp)
       target_include_directories(dock_preview PRIVATE src)
       target_compile_options(dock_preview PRIVATE "-iframework${QT_INC}" -Wall -Wextra -Wno-deprecated-declarations)
       target_link_libraries(dock_preview PRIVATE "-F${OBS_APP}/Contents/Frameworks"

@@ -1,21 +1,16 @@
-/* Recur dock — the knob panel (see rc_panel.h). */
+/* Recur dock — the knob panel as a pixel-art handheld (see rc_panel.h, rc_handheld.h). */
 #include "dock/rc_panel.h"
+
+#include "dock/rc_handheld.h"
+#include "dock/rc_pixel.h"
 
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
-#include <QtCore/QSignalBlocker>
-#include <QtGui/QStandardItemModel>
-#include <QtWidgets/QAbstractItemView>
-#include <QtWidgets/QComboBox>
-#include <QtWidgets/QGridLayout>
-#include <QtWidgets/QHBoxLayout>
-#include <QtWidgets/QLabel>
-#include <QtWidgets/QLayout>
-#include <QtWidgets/QPushButton>
+#include <QtGui/QKeyEvent>
+#include <QtGui/QMouseEvent>
+#include <QtGui/QPaintEvent>
+#include <QtGui/QPainter>
 #include <QtWidgets/QScrollArea>
-#include <QtWidgets/QStyle>
-#include <QtWidgets/QToolButton>
-#include <QtWidgets/QVBoxLayout>
 
 #include <algorithm>
 #include <cmath>
@@ -28,89 +23,23 @@ namespace {
 
 #define T_(k, f) RcPanel::text(k, f)
 
-/* accents: saturated on OBS's dark theme */
-const QColor kCoreAccent(0x22, 0xe4, 0xd4);  /* cyan */
-const QColor kMacroAccent(0xff, 0x4f, 0xa8); /* magenta */
-const QColor kGroupAccents[] = {
-	QColor(0xff, 0xb3, 0x1f), /* amber */
-	QColor(0x9c, 0xe8, 0x3a), /* lime */
-	QColor(0xa0, 0x7c, 0xff), /* violet */
-	QColor(0xff, 0x7a, 0x3d), /* orange */
-	QColor(0x4d, 0xa8, 0xff), /* blue */
-};
-const QColor kAmber(0xff, 0xb0, 0x20);
 constexpr int kPresetHoldMs = 500;
+constexpr int kPressMs = 120;    /* a pressed button shows pressed this long */
+constexpr int kBlinkMs = 250;    /* LED toggles: 2 Hz */
+constexpr double kSlowMs = 8.0;  /* over this the LED blinks */
+constexpr int kPerPage = 8;      /* PATCH controls per page */
+constexpr double kGlideDef = 2.0;
 
-/* A layout that places items left to right and wraps them to its width (Qt's flow layout example). */
-class FlowLayout : public QLayout {
-public:
-	explicit FlowLayout(QWidget *parent, int hSpace, int vSpace) : QLayout(parent), m_h(hSpace), m_v(vSpace)
-	{
-		setContentsMargins(0, 0, 0, 0);
-	}
-	~FlowLayout() override
-	{
-		while (QLayoutItem *it = takeAt(0))
-			delete it;
-	}
-	void addItem(QLayoutItem *item) override { m_items.append(item); }
-	int count() const override { return (int)m_items.size(); }
-	QLayoutItem *itemAt(int i) const override { return m_items.value(i); }
-	QLayoutItem *takeAt(int i) override { return i >= 0 && i < m_items.size() ? m_items.takeAt(i) : nullptr; }
-	Qt::Orientations expandingDirections() const override { return {}; }
-	bool hasHeightForWidth() const override { return true; }
-	int heightForWidth(int w) const override { return place(QRect(0, 0, w, 0), true); }
-	void setGeometry(const QRect &r) override
-	{
-		QLayout::setGeometry(r);
-		place(r, false);
-	}
-	QSize sizeHint() const override { return minimumSize(); }
-	QSize minimumSize() const override
-	{
-		QSize s;
-		for (QLayoutItem *it : m_items)
-			s = s.expandedTo(it->minimumSize());
-		const QMargins m = contentsMargins();
-		return s + QSize(m.left() + m.right(), m.top() + m.bottom());
-	}
-
-private:
-	int place(const QRect &r, bool dry) const
-	{
-		const QMargins m = contentsMargins();
-		const QRect a = r.adjusted(m.left(), m.top(), -m.right(), -m.bottom());
-		int x = a.x(), y = a.y(), line = 0;
-		for (QLayoutItem *it : m_items) {
-			if (it->isEmpty())
-				continue;
-			const QSize sz = it->sizeHint();
-			if (x + sz.width() > a.right() + 1 && line > 0) {
-				x = a.x();
-				y += line + m_v;
-				line = 0;
-			}
-			if (!dry)
-				it->setGeometry(QRect(QPoint(x, y), sz));
-			x += sz.width() + m_h;
-			line = std::max(line, sz.height());
-		}
-		return y + line - r.y() + m.bottom();
-	}
-	QList<QLayoutItem *> m_items;
-	int m_h, m_v;
-};
-
-QLabel *sectionLabel(const QString &text, const QColor &accent, QWidget *parent)
+/* the core knobs' short names on the screen (the state's long label stays the tooltip) */
+QString coreShortLabel(const QString &key, const QString &label)
 {
-	auto *l = new QLabel(text.toUpper(), parent);
-	QFont f = l->font();
-	f.setPixelSize(10);
-	f.setBold(true);
-	f.setLetterSpacing(QFont::AbsoluteSpacing, 1.2);
-	l->setFont(f);
-	l->setStyleSheet(QStringLiteral("color: %1; padding: 0 0 1px 2px; border-left: 3px solid %1;").arg(accent.name()));
-	return l;
+	static const QHash<QString, QString> names = {
+		{QStringLiteral("zoom"), QStringLiteral("ZOOM")},     {QStringLiteral("rotate"), QStringLiteral("ROTATE")},
+		{QStringLiteral("decay"), QStringLiteral("DECAY")},   {QStringLiteral("hueShift"), QStringLiteral("HUE")},
+		{QStringLiteral("saturation"), QStringLiteral("SAT")}, {QStringLiteral("inputMix"), QStringLiteral("MIX")},
+		{QStringLiteral("brightness"), QStringLiteral("BRIGHT")},
+	};
+	return names.value(key, label);
 }
 
 QString patchDisplayName(const QString &file)
@@ -147,19 +76,6 @@ QColor colorFromNums(const QVector<double> &v)
 
 } // namespace
 
-/* a combo that says when its list is about to open (to refresh it) */
-class RcCombo : public QComboBox {
-public:
-	using QComboBox::QComboBox;
-	std::function<void()> onPopup;
-	void showPopup() override
-	{
-		if (onPopup)
-			onPopup();
-		QComboBox::showPopup();
-	}
-};
-
 QColor rc_color_from_int(long long v)
 {
 	return QColor((int)(v & 0xFF), (int)((v >> 8) & 0xFF), (int)((v >> 16) & 0xFF));
@@ -172,10 +88,11 @@ long long rc_color_to_int(const QColor &c)
 
 QWidget *rc_panel_wrap(RcPanel *panel, QWidget *parent)
 {
+	/* the panel never asks for less than the handheld at scale 1, so the area scrolls only then; above
+	 * that the panel is the viewport's size and picks its scale from it (no feedback loop) */
 	auto *scroll = new QScrollArea(parent);
 	scroll->setWidgetResizable(true);
 	scroll->setFrameShape(QFrame::NoFrame);
-	scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 	scroll->setWidget(panel);
 	return scroll;
 }
@@ -184,260 +101,358 @@ QWidget *rc_panel_wrap(RcPanel *panel, QWidget *parent)
 
 RcPanel::RcPanel(QWidget *parent) : QWidget(parent)
 {
-	buildStatic();
-	setEmpty(T_("Dock.NoSource", "No Recur source. Add one to a scene (Sources → + → Recur), or pick one above."));
-}
-
-QSize RcPanel::sizeHint() const
-{
-	return QSize(340, QWidget::sizeHint().height());
-}
-
-void RcPanel::buildStatic()
-{
-	auto *root = new QVBoxLayout(this);
-	root->setContentsMargins(8, 8, 8, 8);
-	root->setSpacing(8);
-
-	/* source + readout */
-	auto *srcRow = new QHBoxLayout();
-	srcRow->setSpacing(6);
-	auto *srcLabel = new QLabel(T_("Dock.Source", "Source"), this);
-	m_source = new RcCombo(this);
-	m_source->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-	m_source->setMinimumContentsLength(6);
-	m_source->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-	m_source->onPopup = [this] {
-		if (onSourcesPopup)
-			onSourcesPopup();
-	};
-	QObject::connect(m_source, &QComboBox::activated, this, [this](int i) {
-		const QString uuid = m_source->itemData(i).toString();
-		if (onSource && !uuid.isEmpty())
-			onSource(uuid);
+	setFocusPolicy(Qt::StrongFocus);
+	setAttribute(Qt::WA_OpaquePaintEvent);
+	m_pressTimer.setSingleShot(true);
+	m_pressTimer.setInterval(kPressMs);
+	QObject::connect(&m_pressTimer, &QTimer::timeout, this, [this] {
+		m_pressed = -1;
+		refreshChrome();
 	});
-	m_readout = new QLabel(this);
-	m_readout->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-	m_readout->setMinimumWidth(64);
-	srcRow->addWidget(srcLabel);
-	srcRow->addWidget(m_source, 1);
-	srcRow->addWidget(m_readout);
-	root->addLayout(srcRow);
-
-	m_lag = new QLabel(QStringLiteral("● ") + T_("Dock.Dropping", "OBS is dropping frames"), this);
-	m_lag->setStyleSheet(QStringLiteral("color: #1a1206; background: %1; border-radius: 4px; padding: 2px 6px; font-weight: bold;")
-				     .arg(kAmber.name()));
-	m_lag->setToolTip(T_("Dock.DroppingTip", "OBS missed render frames in the last few seconds: try a lighter preset, a lower resolution, or fewer sources."));
-	m_lag->hide();
-	root->addWidget(m_lag);
-
-	m_emptyLabel = new QLabel(this);
-	m_emptyLabel->setWordWrap(true);
-	m_emptyLabel->setStyleSheet(QStringLiteral("color: #8a8c99; padding: 12px 4px;"));
-	root->addWidget(m_emptyLabel);
-
-	m_body = new QWidget(this);
-	auto *body = new QVBoxLayout(m_body);
-	body->setContentsMargins(0, 0, 0, 0);
-	body->setSpacing(8);
-	root->addWidget(m_body);
-
-	/* preset bar */
-	auto *presetRow = new QHBoxLayout();
-	presetRow->setSpacing(4);
-	m_prev = new QPushButton(QStringLiteral("◀"), m_body);
-	m_next = new QPushButton(QStringLiteral("▶"), m_body);
-	for (QPushButton *b : {m_prev, m_next}) {
-		b->setFixedWidth(30);
-		b->setAutoDefault(false);
-	}
-	m_prev->setToolTip(T_("Dock.Prev", "Previous preset"));
-	m_next->setToolTip(T_("Dock.Next", "Next preset"));
-	QObject::connect(m_prev, &QPushButton::clicked, this, [this] { stepPreset(-1); });
-	QObject::connect(m_next, &QPushButton::clicked, this, [this] { stepPreset(1); });
-	m_preset = new QComboBox(m_body);
-	m_preset->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-	m_preset->setMinimumContentsLength(8);
-	m_preset->setMaxVisibleItems(24);
-	m_preset->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-	QObject::connect(m_preset, &QComboBox::activated, this, [this](int i) {
-		const QString id = m_preset->itemData(i).toString();
-		if (id.isEmpty() || id == m_presetId)
-			return;
-		holdPreset(id);
-		updatePresetBar();
-		if (onPreset)
-			onPreset(id);
+	m_blink.setInterval(kBlinkMs);
+	QObject::connect(&m_blink, &QTimer::timeout, this, [this] {
+		m_ledOn = !m_ledOn;
+		refreshChrome();
 	});
-	m_editedDot = new QLabel(QStringLiteral("●"), m_body);
-	m_editedDot->setStyleSheet(QStringLiteral("color: %1; font-size: 14px;").arg(kMacroAccent.name()));
-	m_editedDot->setToolTip(T_("Dock.Edited", "Edited: the knobs differ from the preset (Revert restores it)"));
-	m_editedDot->setFixedWidth(12);
-	presetRow->addWidget(m_prev);
-	presetRow->addWidget(m_preset, 1);
-	presetRow->addWidget(m_editedDot);
-	presetRow->addWidget(m_next);
-	body->addLayout(presetRow);
 
-	auto *actRow = new QHBoxLayout();
-	actRow->setSpacing(4);
-	m_save = new QPushButton(T_("Dock.Save", "Save"), m_body);
-	m_saveAs = new QPushButton(T_("Dock.SaveAs", "Save as…"), m_body);
-	m_revert = new QPushButton(T_("Dock.Revert", "Revert"), m_body);
-	m_delete = new QPushButton(T_("Dock.Delete", "Delete"), m_body);
-	m_save->setToolTip(T_("Dock.SaveTip", "Save the knobs into this user preset (a shipped preset is saved as a new one)"));
-	m_saveAs->setToolTip(T_("Dock.SaveAsTip", "Save the knobs as a new user preset"));
-	m_revert->setToolTip(T_("Dock.RevertTip", "Put every knob back to the preset"));
-	m_delete->setToolTip(T_("Dock.DeleteTip", "Delete this user preset"));
-	for (QPushButton *b : {m_save, m_saveAs, m_revert, m_delete}) {
-		b->setAutoDefault(false);
-		b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-		b->setMinimumWidth(40);
-		actRow->addWidget(b);
-	}
-	QObject::connect(m_save, &QPushButton::clicked, this, [this] {
-		if (onSave)
-			onSave();
-	});
-	QObject::connect(m_saveAs, &QPushButton::clicked, this, [this] {
-		if (onSaveAs)
-			onSaveAs();
-	});
-	QObject::connect(m_revert, &QPushButton::clicked, this, [this] {
-		if (onRevert)
-			onRevert();
-	});
-	QObject::connect(m_delete, &QPushButton::clicked, this, [this] {
-		if (onDelete)
-			onDelete();
-	});
-	body->addLayout(actRow);
-
-	/* core + macro grids, side by side when the dock is wide enough */
-	auto *grids = new QWidget(m_body);
-	auto *flow = new FlowLayout(grids, 12, 10);
-	auto makeBox = [&](const QString &title, const QColor &accent, QGridLayout **grid) {
-		auto *box = new QWidget(grids);
-		auto *v = new QVBoxLayout(box);
-		v->setContentsMargins(0, 0, 0, 0);
-		v->setSpacing(4);
-		v->addWidget(sectionLabel(title, accent, box));
-		*grid = new QGridLayout();
-		(*grid)->setContentsMargins(0, 0, 0, 0);
-		(*grid)->setHorizontalSpacing(0);
-		(*grid)->setVerticalSpacing(2);
-		v->addLayout(*grid);
-		box->setFixedWidth(4 * RcControl::kCellW * 2);
-		flow->addWidget(box);
-	};
-	makeBox(T_("Dock.Core", "Feedback"), kCoreAccent, &m_coreGrid);
-	makeBox(T_("Dock.Macros", "Macros"), kMacroAccent, &m_macroGrid);
 	for (int m = 1; m <= 8; m++) {
 		const QString key = QStringLiteral("macro%1").arg(m);
-		RcKnob *k = makeKnob(key, kMacroAccent, grids);
+		RcKnob *k = makeKnob(key);
 		k->setRange(0.0, 1.0, 0.0, false);
 		k->setLabel(QStringLiteral("Macro %1").arg(m));
-		m_macroGrid->addWidget(k, (m - 1) / 4, (m - 1) % 4);
 		m_macros.append(k);
 		m_defs[key] = {0.5};
 	}
-	body->addWidget(grids);
+	m_glide = makeKnob(QStringLiteral("morph"));
+	m_glide->setRange(0.0, 10.0, 0.1, false);
+	m_glide->setValue(kGlideDef);
+	m_glide->setLabel(QStringLiteral("GLIDE"));
+	m_glide->setToolTip(T_("Dock.GlideTip", "Glide: seconds a preset change takes to morph"));
+	m_defs[QStringLiteral("morph")] = {kGlideDef};
 
-	/* input */
-	auto *inRow = new QHBoxLayout();
-	inRow->setSpacing(6);
-	inRow->addWidget(new QLabel(T_("Dock.Input", "Input"), m_body));
-	m_input = new RcCombo(m_body);
-	m_input->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-	m_input->setMinimumContentsLength(6);
-	m_input->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-	m_input->onPopup = [this] {
-		if (onInputsPopup)
-			onInputsPopup();
-	};
-	QObject::connect(m_input, &QComboBox::activated, this, [this](int i) {
-		if (onInput)
-			onInput(m_input->itemData(i).toString());
-	});
-	inRow->addWidget(m_input, 1);
-	body->addLayout(inRow);
-
-	/* collapsible patch + code sections */
-	auto makeToggle = [&](const QString &text) {
-		auto *b = new QToolButton(m_body);
-		b->setText(text);
-		b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-		b->setAutoRaise(true);
-		b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-		QFont f = b->font();
-		f.setBold(true);
-		b->setFont(f);
-		return b;
-	};
-	m_patchToggle = makeToggle(T_("Dock.Patch", "Patch"));
-	m_patchBody = new QWidget(m_body);
-	m_patchLayout = new QVBoxLayout(m_patchBody);
-	m_patchLayout->setContentsMargins(4, 0, 0, 0);
-	m_patchLayout->setSpacing(4);
-	body->addWidget(m_patchToggle);
-	body->addWidget(m_patchBody);
-	QObject::connect(m_patchToggle, &QToolButton::clicked, this, [this] {
-		m_patchOpen = !m_patchOpen;
-		setSectionOpen(m_patchToggle, m_patchBody, m_patchOpen);
-	});
-
-	m_codeToggle = makeToggle(T_("Dock.Code", "Code"));
-	m_codeBody = new QWidget(m_body);
-	auto *codeLay = new QVBoxLayout(m_codeBody);
-	codeLay->setContentsMargins(4, 0, 0, 0);
-	auto *edit = new QPushButton(T_("Dock.EditCode", "Edit code in Properties"), m_codeBody);
-	edit->setAutoDefault(false);
-	QObject::connect(edit, &QPushButton::clicked, this, [this] {
-		if (onEditCode)
-			onEditCode();
-	});
-	codeLay->addWidget(edit);
-	body->addWidget(m_codeToggle);
-	body->addWidget(m_codeBody);
-	QObject::connect(m_codeToggle, &QToolButton::clicked, this, [this] {
-		m_codeOpen = !m_codeOpen;
-		setSectionOpen(m_codeToggle, m_codeBody, m_codeOpen);
-	});
-	setSectionOpen(m_patchToggle, m_patchBody, m_patchOpen);
-	setSectionOpen(m_codeToggle, m_codeBody, m_codeOpen);
-
-	root->addStretch(1);
+	setEmpty(T_("Dock.NoSource", "No Recur source. Add one to a scene (Sources → + → Recur)."));
 }
 
-void RcPanel::setSectionOpen(QToolButton *b, QWidget *body, bool open)
+RcKnob *RcPanel::makeKnob(const QString &key)
 {
-	b->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
-	body->setVisible(open);
-}
-
-RcKnob *RcPanel::makeKnob(const QString &key, const QColor &accent, QWidget *parent)
-{
-	auto *k = new RcKnob(parent);
-	k->setScale(2);
-	k->setAccent(accent);
+	auto *k = new RcKnob(this);
 	k->onChange = [this, key](double v) {
 		if (onSet)
 			onSet(key, QVariant(v));
 	};
 	m_controls.insert(key, k);
+	adopt(k);
 	return k;
+}
+
+void RcPanel::adopt(RcControl *c)
+{
+	c->setScale(m_scale);
+	c->installEventFilter(this);
+	c->hide();
+}
+
+QSize RcPanel::sizeHint() const
+{
+	return QSize(rcpx::kHandheldW * m_scale, rcpx::kHandheldH * m_scale);
+}
+
+QSize RcPanel::minimumSizeHint() const
+{
+	return QSize(rcpx::kHandheldW, rcpx::kHandheldH);
+}
+
+QPoint RcPanel::origin() const
+{
+	return QPoint(std::max(0, (width() - rcpx::kHandheldW * m_scale) / 2),
+		      std::max(0, (height() - rcpx::kHandheldH * m_scale) / 2));
+}
+
+QRect RcPanel::screenRect() const
+{
+	const QRect r = rchh::screen();
+	return QRect(origin() + r.topLeft() * m_scale, r.size() * m_scale);
+}
+
+QRect RcPanel::buttonRect(Button b) const
+{
+	const QRect r = rchh::buttonRect(b);
+	return QRect(origin() + r.topLeft() * m_scale, r.size() * m_scale);
+}
+
+int RcPanel::patchPages() const
+{
+	return std::max(1, ((int)m_patchKeys.size() + kPerPage - 1) / kPerPage);
+}
+
+/* ------------------------------------------------------------------------------------------------ input */
+
+void RcPanel::setTab(int tab)
+{
+	tab = std::clamp(tab, (int)TabFeedback, (int)TabSetup);
+	if (tab == m_tab)
+		return;
+	m_tab = tab;
+	m_page = 0;
+	layoutControls();
+	refreshChrome();
+}
+
+void RcPanel::press(Button b)
+{
+	m_pressed = b;
+	m_pressTimer.start();
+	const bool bound = !m_empty;
+	if (b == BtnUp || b == BtnDown) {
+		const int dir = b == BtnDown ? 1 : -1;
+		if (m_empty) {
+			m_tab = m_tab == TabSetup ? TabFeedback : TabSetup; /* the message, or the source picker */
+		} else if (m_tab == TabPatch && m_page + dir >= 0 && m_page + dir < patchPages()) {
+			m_page += dir;
+		} else {
+			m_tab = (m_tab + dir + 4) % 4;
+			m_page = m_tab == TabPatch && dir < 0 ? patchPages() - 1 : 0;
+		}
+		layoutControls();
+	}
+	refreshChrome();
+	switch (b) {
+	case BtnLeft:
+	case BtnRight:
+		if (bound)
+			stepPreset(b == BtnRight ? 1 : -1);
+		break;
+	case BtnA:
+		if (bound && onSave)
+			onSave();
+		break;
+	case BtnB:
+		if (bound && !m_presetId.isEmpty() && m_edited && onRevert)
+			onRevert();
+		break;
+	case BtnStart:
+		if (bound && onSaveAs)
+			onSaveAs();
+		break;
+	case BtnSelect:
+		if (bound && onEditCode)
+			onEditCode();
+		break;
+	default:
+		break;
+	}
+}
+
+bool RcPanel::keyToButton(int key, Button *b) const
+{
+	switch (key) {
+	case Qt::Key_Up: *b = BtnUp; return true;
+	case Qt::Key_Down: *b = BtnDown; return true;
+	case Qt::Key_Left: *b = BtnLeft; return true;
+	case Qt::Key_Right: *b = BtnRight; return true;
+	case Qt::Key_X: *b = BtnA; return true;
+	case Qt::Key_Z: *b = BtnB; return true;
+	case Qt::Key_Return:
+	case Qt::Key_Enter: *b = BtnStart; return true;
+	case Qt::Key_Backspace: *b = BtnSelect; return true;
+	default: return false;
+	}
+}
+
+void RcPanel::keyPressEvent(QKeyEvent *e)
+{
+	Button b;
+	/* Shift is left alone (it is the knobs' fine-drag modifier); shortcuts with Ctrl/Alt/Cmd pass by */
+	const bool chord = e->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+	if (!chord && keyToButton(e->key(), &b)) {
+		press(b);
+		e->accept();
+		return;
+	}
+	QWidget::keyPressEvent(e);
+}
+
+void RcPanel::mousePressEvent(QMouseEvent *e)
+{
+	setFocus(Qt::MouseFocusReason);
+	if (e->button() != Qt::LeftButton)
+		return QWidget::mousePressEvent(e);
+	const QPoint lp = (e->position().toPoint() - origin()) / m_scale;
+	for (int b = BtnUp; b <= BtnSelect; b++)
+		if (rchh::buttonRect(b).contains(lp)) {
+			press((Button)b);
+			return;
+		}
+	if (!m_empty)
+		for (int t = TabFeedback; t <= TabSetup; t++)
+			if (rchh::tabRect(t).contains(lp)) {
+				setTab(t);
+				return;
+			}
+}
+
+bool RcPanel::eventFilter(QObject *watched, QEvent *e)
+{
+	/* the controls: a click on one focuses the panel; keys reach the panel whoever holds them */
+	if (watched != this && dynamic_cast<RcControl *>(watched)) {
+		if (e->type() == QEvent::MouseButtonPress || e->type() == QEvent::MouseButtonDblClick) {
+			setFocus(Qt::MouseFocusReason);
+		} else if (e->type() == QEvent::KeyPress) {
+			auto *k = static_cast<QKeyEvent *>(e);
+			Button b;
+			if (!(k->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) && keyToButton(k->key(), &b)) {
+				press(b);
+				return true;
+			}
+		}
+	}
+	return QWidget::eventFilter(watched, e);
+}
+
+/* ------------------------------------------------------------------------------------------------ paint */
+
+void RcPanel::resizeEvent(QResizeEvent *e)
+{
+	QWidget::resizeEvent(e);
+	const int s = rcpx::scaleFor(size());
+	if (s != m_scale) {
+		m_scale = s;
+		m_scaledFor = -1;
+		updateGeometry();
+	}
+	layoutControls();
+	update();
+}
+
+void RcPanel::layoutControls()
+{
+	QHash<RcControl *, QPoint> at;
+	if (!m_empty) {
+		switch (m_tab) {
+		case TabFeedback:
+			for (int i = 0; i < m_core.size() && i < kPerPage; i++)
+				at.insert(m_core[i], rchh::cellPos(i));
+			break;
+		case TabMacros:
+			for (int i = 0; i < m_macros.size() && i < kPerPage; i++)
+				at.insert(m_macros[i], rchh::cellPos(i));
+			break;
+		case TabPatch:
+			m_page = std::clamp(m_page, 0, patchPages() - 1);
+			for (int i = m_page * kPerPage; i < m_patchKeys.size() && i < (m_page + 1) * kPerPage; i++)
+				if (RcControl *c = m_controls.value(m_patchKeys[i], nullptr))
+					at.insert(c, rchh::cellPos(i % kPerPage));
+			break;
+		default:
+			at.insert(m_glide, rchh::glidePos());
+			break;
+		}
+	}
+	const QPoint o = origin();
+	for (RcControl *c : std::as_const(m_controls)) {
+		c->setScale(m_scale);
+		const auto it = at.constFind(c);
+		if (it == at.constEnd()) {
+			c->setVisible(false);
+			continue;
+		}
+		c->move(o + it.value() * m_scale);
+		c->setVisible(true);
+	}
+}
+
+void RcPanel::refreshChrome()
+{
+	rchh::Chrome c;
+	c.tab = m_tab;
+	c.empty = m_empty;
+	c.name = m_presetId.isEmpty() ? T_("Preset.Custom", "(custom)") : m_presetName;
+	c.edited = !m_presetId.isEmpty() && m_edited;
+	c.source = m_sourceName;
+	c.readout = readoutText();
+	c.ledOn = m_ledOn;
+	c.pressed = m_pressed;
+	c.page = m_page;
+	c.pages = patchPages();
+	c.noControls = m_patchKeys.isEmpty();
+	c.patchName = patchDisplayName(m_patch);
+	c.sourceField = m_sourceName.isEmpty() ? T_("Dock.Pick", "(pick a source)") : m_sourceName;
+	c.inputField = m_inputCurrent.isEmpty() ? T_("InputSource.None", "None") : m_inputCurrent;
+	const QString key = c.key();
+	if (key == m_chromeKey && !m_chrome.isNull())
+		return;
+	m_chromeKey = key;
+	const QImage img = rchh::build(c);
+	m_chromeBuilds++;
+	/* repaint only the pixels that changed */
+	QRect changed;
+	if (m_chrome.size() != img.size()) {
+		changed = img.rect();
+	} else {
+		int x0 = img.width(), y0 = img.height(), x1 = -1, y1 = -1;
+		for (int y = 0; y < img.height(); y++) {
+			const QRgb *a = reinterpret_cast<const QRgb *>(img.constScanLine(y));
+			const QRgb *b = reinterpret_cast<const QRgb *>(m_chrome.constScanLine(y));
+			for (int x = 0; x < img.width(); x++)
+				if (a[x] != b[x]) {
+					x0 = std::min(x0, x);
+					x1 = std::max(x1, x);
+					y0 = std::min(y0, y);
+					y1 = std::max(y1, y);
+				}
+		}
+		if (x1 >= 0)
+			changed = QRect(QPoint(x0, y0), QPoint(x1, y1));
+	}
+	m_chrome = img;
+	if (!changed.isEmpty())
+		update(QRect(origin() + changed.topLeft() * m_scale, changed.size() * m_scale));
+}
+
+void RcPanel::paintEvent(QPaintEvent *e)
+{
+	QPainter p(this);
+	p.fillRect(e->rect(), palette().color(QPalette::Window));
+	if (m_chrome.isNull())
+		return;
+	if (m_scaledFor != m_chromeBuilds) {
+		m_chromeScaled = m_chrome.scaled(m_chrome.size() * m_scale, Qt::IgnoreAspectRatio, Qt::FastTransformation);
+		m_scaledFor = m_chromeBuilds;
+	}
+	const QPoint o = origin();
+	const QRect r = e->rect() & QRect(o, m_chromeScaled.size());
+	if (!r.isEmpty())
+		p.drawImage(r.topLeft(), m_chromeScaled, r.translated(-o));
 }
 
 /* ------------------------------------------------------------------------------------------------ state */
 
+QString RcPanel::readoutText() const
+{
+	if (m_empty)
+		return QStringLiteral("--");
+	if (m_lagging)
+		return QStringLiteral("DROP");
+	return QString::number(m_gpuMs, 'f', 1) + QStringLiteral("MS");
+}
+
+void RcPanel::updateWarning()
+{
+	const bool warn = !m_empty && (m_lagging || m_gpuMs > kSlowMs);
+	if (warn && !m_blink.isActive()) {
+		m_blink.start();
+	} else if (!warn && m_blink.isActive()) {
+		m_blink.stop();
+		m_ledOn = true;
+	}
+	refreshChrome();
+}
+
 void RcPanel::setEmpty(const QString &message)
 {
+	setAccessibleDescription(message);
 	m_empty = true;
-	m_emptyLabel->setText(message);
-	m_emptyLabel->show();
-	m_body->hide();
-	m_lag->setVisible(false);
-	m_readout->clear();
+	m_lastJson.clear();
 	m_presetId.clear();
 	m_presetName.clear();
 	m_patch.clear();
@@ -446,51 +461,32 @@ void RcPanel::setEmpty(const QString &message)
 	m_presetValues.clear();
 	m_edited = false;
 	m_holdId.clear();
+	if (m_tab != TabSetup)
+		m_tab = TabFeedback;
+	m_page = 0;
+	layoutControls();
+	updateWarning();
 }
 
 void RcPanel::setSources(const QVector<QPair<QString, QString>> &sources, const QString &currentUuid)
 {
-	if (m_source->view()->isVisible())
-		return; /* never pull the list out from under an open popup */
-	QSignalBlocker block(m_source);
-	m_source->clear();
-	int sel = -1;
-	for (const auto &s : sources) {
+	QString name;
+	for (const auto &s : sources)
 		if (s.first == currentUuid)
-			sel = m_source->count();
-		m_source->addItem(s.second, s.first);
-	}
-	if (sel < 0) {
-		m_source->insertItem(0, sources.isEmpty() ? T_("Dock.NoSources", "(no Recur sources)") : T_("Dock.Pick", "(pick a source)"),
-				     QString());
-		sel = 0;
-	}
-	m_source->setCurrentIndex(sel);
+			name = s.second;
+	if (name == m_sourceName)
+		return;
+	m_sourceName = name;
+	refreshChrome();
 }
 
 void RcPanel::setInputs(const QStringList &names, const QString &current)
 {
-	if (m_input->view()->isVisible())
-		return;
-	if (m_input->count() && names == m_inputNames && current == m_inputCurrent)
+	if (names == m_inputNames && current == m_inputCurrent)
 		return;
 	m_inputNames = names;
 	m_inputCurrent = current;
-	QSignalBlocker block(m_input);
-	m_input->clear();
-	m_input->addItem(T_("InputSource.None", "None"), QString());
-	int sel = 0;
-	for (const QString &n : names) {
-		if (n == current)
-			sel = m_input->count();
-		m_input->addItem(n, n);
-	}
-	if (!current.isEmpty() && sel == 0) {
-		/* named but not there (yet): keep it visible rather than show None */
-		m_input->addItem(current + QStringLiteral(" (missing)"), current);
-		sel = m_input->count() - 1;
-	}
-	m_input->setCurrentIndex(sel);
+	refreshChrome();
 }
 
 void RcPanel::setPresetValues(const QHash<QString, QVector<double>> &values)
@@ -501,28 +497,10 @@ void RcPanel::setPresetValues(const QHash<QString, QVector<double>> &values)
 
 void RcPanel::setLagging(bool lagging)
 {
-	m_lagging = lagging;
-	updateReadout();
-}
-
-void RcPanel::updateReadout()
-{
-	if (m_empty) {
-		m_lag->setVisible(false);
+	if (lagging == m_lagging)
 		return;
-	}
-	const bool gpu = m_gpuKind == QLatin1String("gpu");
-	const bool slow = gpu && m_gpuMs > 8.0;
-	m_readout->setText(QStringLiteral("<span style='font-size:13px; font-weight:bold; color:%1'>%2</span>"
-					  "<span style='color:#8a8c99'> ms %3</span>")
-				   .arg(slow ? kAmber.name() : QStringLiteral("#e6e7ee"))
-				   .arg(m_gpuMs, 0, 'f', 1)
-				   .arg(gpu ? QStringLiteral("GPU") : QStringLiteral("CPU")));
-	m_readout->setToolTip(gpu ? T_("Dock.GpuTip", "GPU time this source takes per frame (mean over the last second); amber over 8 ms")
-				  : T_("Dock.CpuTip", "Time this source's render calls take per frame (mean over the last second). "
-						      "GPU timers are not available here, so this is CPU-side time; watch for the "
-						      "dropping-frames warning instead."));
-	m_lag->setVisible(m_lagging);
+	m_lagging = lagging;
+	updateWarning();
 }
 
 bool RcPanel::presetIsUser() const
@@ -549,16 +527,17 @@ void RcPanel::refreshDefaults()
 
 bool RcPanel::applyState(const QByteArray &json)
 {
+	/* the poll repeats itself most of the time: nothing to do (unless a pick is waiting to be confirmed) */
+	if (!m_empty && m_holdId.isEmpty() && json == m_lastJson)
+		return false;
 	QJsonParseError err;
 	const QJsonDocument doc = QJsonDocument::fromJson(json, &err);
 	if (err.error != QJsonParseError::NoError || !doc.isObject())
 		return false;
+	m_lastJson = json;
 	const QJsonObject st = doc.object();
-	if (m_empty) {
-		m_empty = false;
-		m_emptyLabel->hide();
-		m_body->show();
-	}
+	bool relayout = m_empty;
+	m_empty = false;
 
 	const QString stateId = st.value(QLatin1String("preset")).toString();
 	const bool holding = !m_holdId.isEmpty() && stateId != m_holdId && m_hold.isValid() && m_hold.elapsed() < kPresetHoldMs;
@@ -569,7 +548,6 @@ bool RcPanel::applyState(const QByteArray &json)
 		m_edited = st.value(QLatin1String("edited")).toBool();
 	}
 	m_gpuMs = st.value(QLatin1String("gpu_ms")).toDouble();
-	m_gpuKind = st.value(QLatin1String("gpu_ms_kind")).toString(QStringLiteral("gpu"));
 
 	/* core knobs: (re)made when the core table changes, otherwise relabelled/ranged/dimmed in place */
 	const QJsonArray core = st.value(QLatin1String("core")).toArray();
@@ -584,17 +562,16 @@ bool RcPanel::applyState(const QByteArray &json)
 		}
 		m_core.clear();
 		m_coreKeys = keys;
-		QWidget *parent = m_macros.isEmpty() ? m_body : m_macros[0]->parentWidget();
-		for (int i = 0; i < keys.size(); i++) {
-			RcKnob *k = makeKnob(keys[i], kCoreAccent, parent);
-			m_coreGrid->addWidget(k, i / 4, i % 4);
-			m_core.append(k);
-		}
+		for (const QString &key : keys)
+			m_core.append(makeKnob(key));
+		relayout = true;
 	}
 	for (int i = 0; i < core.size() && i < m_core.size(); i++) {
 		const QJsonObject c = core[i].toObject();
 		RcKnob *k = m_core[i];
-		k->setLabel(c.value(QLatin1String("label")).toString());
+		const QString label = c.value(QLatin1String("label")).toString();
+		k->setLabel(coreShortLabel(keys[i], label));
+		k->setToolTip(label);
 		k->setRange(c.value(QLatin1String("min")).toDouble(), c.value(QLatin1String("max")).toDouble(), 0.0, false);
 		k->setDimmed(!c.value(QLatin1String("used")).toBool(true));
 		m_defs[keys[i]] = {c.value(QLatin1String("def")).toDouble()};
@@ -618,6 +595,7 @@ bool RcPanel::applyState(const QByteArray &json)
 	if (sig != m_patchSig) {
 		m_patchSig = sig;
 		rebuildPatch(uniforms);
+		relayout = true;
 	}
 
 	rebuildPresets(st.value(QLatin1String("presets")).toArray());
@@ -625,8 +603,15 @@ bool RcPanel::applyState(const QByteArray &json)
 
 	bool moved = false;
 	applyValues(st.value(QLatin1String("values")).toObject(), &moved);
-	updatePresetBar();
-	updateReadout();
+	/* glide time: a setting of the source, not a value that glides */
+	if (!m_glide->busy()) {
+		const double g = st.value(QLatin1String("morph")).toDouble(kGlideDef);
+		if (std::fabs(m_glide->value() - g) > 1e-9)
+			m_glide->setValue(g);
+	}
+	if (relayout)
+		layoutControls();
+	updateWarning();
 	return moved;
 }
 
@@ -663,76 +648,26 @@ void RcPanel::applyValues(const QJsonObject &values, bool *moved)
 
 void RcPanel::rebuildPresets(const QJsonArray &presets)
 {
-	if (m_preset->view()->isVisible())
-		return; /* never pull the list out from under an open popup */
-	QString sig = m_presetId.isEmpty() ? QStringLiteral("custom|") : QString();
+	QString sig;
 	for (const QJsonValue &pv : presets) {
 		const QJsonObject p = pv.toObject();
 		sig += p.value(QLatin1String("id")).toString() + QLatin1Char('\x1f') + p.value(QLatin1String("name")).toString() +
+		       QLatin1Char('\x1f') + (p.value(QLatin1String("user")).toBool() ? QLatin1Char('u') : QLatin1Char('f')) +
 		       QLatin1Char('\x1e');
 	}
-	if (sig != m_presetSig) {
-		m_presetSig = sig;
-		QSignalBlocker block(m_preset);
-		m_preset->clear();
-		m_presetOrder.clear();
-		m_presetUser.clear();
-		m_presetNames.clear();
-		auto *model = qobject_cast<QStandardItemModel *>(m_preset->model());
-		auto header = [&](const QString &t) {
-			m_preset->addItem(t, QString());
-			if (model) {
-				QStandardItem *it = model->item(m_preset->count() - 1);
-				it->setFlags(it->flags() & ~(Qt::ItemIsSelectable | Qt::ItemIsEnabled));
-				QFont f = m_preset->font();
-				f.setBold(true);
-				it->setFont(f);
-			}
-		};
-		if (m_presetId.isEmpty())
-			m_preset->addItem(T_("Preset.Custom", "(custom)"), QString());
-		bool inUser = false, any = false;
-		for (const QJsonValue &pv : presets) {
-			const QJsonObject p = pv.toObject();
-			const bool user = p.value(QLatin1String("user")).toBool();
-			const QString id = p.value(QLatin1String("id")).toString();
-			if (!any || user != inUser) {
-				if (m_preset->count())
-					m_preset->insertSeparator(m_preset->count());
-				header(user ? T_("Dock.UserPresets", "Your presets") : T_("Dock.FactoryPresets", "Shipped presets"));
-				inUser = user;
-				any = true;
-			}
-			m_preset->addItem(QStringLiteral("  ") + p.value(QLatin1String("name")).toString(), id);
-			m_presetOrder.append(id);
-			m_presetUser.insert(id, user);
-			m_presetNames.insert(id, p.value(QLatin1String("name")).toString());
-		}
+	if (sig == m_presetSig)
+		return;
+	m_presetSig = sig;
+	m_presetOrder.clear();
+	m_presetUser.clear();
+	m_presetNames.clear();
+	for (const QJsonValue &pv : presets) {
+		const QJsonObject p = pv.toObject();
+		const QString id = p.value(QLatin1String("id")).toString();
+		m_presetOrder.append(id);
+		m_presetUser.insert(id, p.value(QLatin1String("user")).toBool());
+		m_presetNames.insert(id, p.value(QLatin1String("name")).toString());
 	}
-	QSignalBlocker block(m_preset);
-	const int i = m_presetId.isEmpty() ? 0 : m_preset->findData(m_presetId);
-	if (i >= 0) {
-		m_preset->setCurrentIndex(i);
-	} else if (!m_presetId.isEmpty()) {
-		/* selected but not listed (e.g. its file vanished): show its name */
-		m_preset->addItem(m_presetName, m_presetId);
-		m_preset->setCurrentIndex(m_preset->count() - 1);
-		m_presetSig.clear();
-	}
-}
-
-void RcPanel::updatePresetBar()
-{
-	const bool hasPreset = !m_presetId.isEmpty();
-	m_editedDot->setVisible(hasPreset && m_edited);
-	/* keep the bar's layout steady: an invisible dot still takes its width */
-	QSizePolicy sp = m_editedDot->sizePolicy();
-	sp.setRetainSizeWhenHidden(true);
-	m_editedDot->setSizePolicy(sp);
-	m_revert->setEnabled(hasPreset && m_edited);
-	m_delete->setVisible(presetIsUser());
-	m_prev->setEnabled(!m_presetOrder.isEmpty());
-	m_next->setEnabled(!m_presetOrder.isEmpty());
 }
 
 void RcPanel::holdPreset(const QString &id)
@@ -753,12 +688,7 @@ void RcPanel::stepPreset(int dir)
 	i = i < 0 ? (dir > 0 ? 0 : n - 1) : ((i + dir) % n + n) % n;
 	const QString id = m_presetOrder[i];
 	holdPreset(id);
-	m_presetSig.clear(); /* drops a "(custom)" row */
-	if (m_preset->findData(id) >= 0) {
-		QSignalBlocker block(m_preset);
-		m_preset->setCurrentIndex(m_preset->findData(id));
-	}
-	updatePresetBar();
+	refreshChrome();
 	if (onPreset)
 		onPreset(id);
 }
@@ -767,54 +697,41 @@ void RcPanel::rebuildPatch(const QJsonArray &uniforms)
 {
 	m_patchRebuilds++;
 	/* the old controls may be mid-event (a turn that led here): hide now, delete later */
-	if (m_patchContent) {
-		for (auto it = m_controls.begin(); it != m_controls.end();)
-			it = it.key().startsWith(QLatin1String("u.")) ? m_controls.erase(it) : std::next(it);
-		m_patchContent->hide();
-		m_patchLayout->removeWidget(m_patchContent);
-		m_patchContent->deleteLater();
-	}
+	for (const QString &key : std::as_const(m_patchKeys))
+		if (RcControl *c = m_controls.take(key)) {
+			c->hide();
+			c->deleteLater();
+		}
+	m_patchKeys.clear();
 	for (auto it = m_defs.begin(); it != m_defs.end();)
 		it = it.key().startsWith(QLatin1String("u.")) ? m_defs.erase(it) : std::next(it);
 
-	m_patchContent = new QWidget(m_patchBody);
-	auto *v = new QVBoxLayout(m_patchContent);
-	v->setContentsMargins(0, 0, 0, 0);
-	v->setSpacing(4);
-
+	/* state order, grouped: each group's controls together, groups in order of first appearance */
 	QStringList groups;
 	for (const QJsonValue &uv : uniforms) {
 		const QString g = uv.toObject().value(QLatin1String("group")).toString();
 		if (!groups.contains(g))
 			groups.append(g);
 	}
-	int gi = 0;
 	for (const QString &g : groups) {
-		const QColor accent = kGroupAccents[gi++ % (sizeof(kGroupAccents) / sizeof(kGroupAccents[0]))];
-		v->addWidget(sectionLabel(g.isEmpty() ? T_("Dock.PatchControls", "Controls") : g, accent, m_patchContent));
-		auto *row = new QWidget(m_patchContent);
-		auto *flow = new FlowLayout(row, 0, 2);
 		for (const QJsonValue &uv : uniforms) {
 			const QJsonObject u = uv.toObject();
 			if (u.value(QLatin1String("group")).toString() != g)
 				continue;
 			const QString key = u.value(QLatin1String("key")).toString();
 			const QString type = u.value(QLatin1String("type")).toString();
-			const QString label = u.value(QLatin1String("label")).toString();
 			const QVector<double> def = jsonNums(u.value(QLatin1String("def")));
 			m_defs[key] = def;
 			RcControl *c = nullptr;
 			if (type == QLatin1String("bool")) {
-				auto *s = new RcSwitch(row);
-				s->setScale(2);
+				auto *s = new RcSwitch(this);
 				s->onChange = [this, key](bool on) {
 					if (onSet)
 						onSet(key, QVariant(on));
 				};
 				c = s;
 			} else if (type == QLatin1String("color")) {
-				auto *w = new RcSwatch(row);
-				w->setScale(2);
+				auto *w = new RcSwatch(this);
 				w->setColor(colorFromNums(def));
 				w->onChange = [this, key](const QColor &col) {
 					if (onSet)
@@ -822,8 +739,7 @@ void RcPanel::rebuildPatch(const QJsonArray &uniforms)
 				};
 				c = w;
 			} else {
-				auto *k = new RcKnob(row);
-				k->setScale(2);
+				auto *k = new RcKnob(this);
 				k->setRange(u.value(QLatin1String("min")).toDouble(), u.value(QLatin1String("max")).toDouble(),
 					    u.value(QLatin1String("step")).toDouble(), type == QLatin1String("int"));
 				if (!def.isEmpty())
@@ -834,19 +750,11 @@ void RcPanel::rebuildPatch(const QJsonArray &uniforms)
 				};
 				c = k;
 			}
-			c->setAccent(accent);
-			c->setLabel(label);
+			c->setLabel(u.value(QLatin1String("label")).toString());
 			m_controls.insert(key, c);
-			flow->addWidget(c);
+			m_patchKeys.append(key);
+			adopt(c);
 		}
-		v->addWidget(row);
 	}
-	if (uniforms.isEmpty()) {
-		auto *none = new QLabel(T_("Dock.NoPatchControls", "This patch plays from the knobs and macros above."), m_patchContent);
-		none->setWordWrap(true);
-		none->setStyleSheet(QStringLiteral("color: #8a8c99;"));
-		v->addWidget(none);
-	}
-	m_patchLayout->addWidget(m_patchContent);
-	m_patchToggle->setText(T_("Dock.Patch", "Patch") + QStringLiteral(": ") + patchDisplayName(m_patch));
+	m_page = std::clamp(m_page, 0, patchPages() - 1);
 }
