@@ -966,14 +966,14 @@ static const rc_undo *rc_undo_match(recur_source *f, const char *want, obs_data_
 	return NULL;
 }
 
-static int rc_preset_apply(recur_source *f, const char *id, int adopt, int instant);
+static int rc_preset_apply(recur_source *f, const char *id, int adopt, int instant, obs_data_t *keep);
 
 /* the settings came back to a remembered state: they rule (patch, code, values), `want` is selected
  * again without applying it; other code than the running one starts as a new patch */
 static void rc_undo_restore(recur_source *f, const char *want, obs_data_t *st)
 {
 	if (*want) {
-		rc_preset_apply(f, want, 1, 0); /* adopt: the selection only */
+		rc_preset_apply(f, want, 1, 0, NULL); /* adopt: the selection only */
 	} else {
 		pthread_mutex_lock(&f->state_mutex);
 		rc_preset_state_set(f, NULL, NULL, NULL, NULL, NULL, NULL);
@@ -1002,9 +1002,10 @@ static void rc_undo_restore(recur_source *f, const char *want, obs_data_t *st)
 /* Loads preset `id` as the selected one. Unless `adopt` (a saved scene keeps its own patch, code and
  * values), writes its patch, code and values to the settings and plays them: other code compiles now as
  * a new patch (snapshot crossfade, cleared buffers); the same code morphs the values over `morph` s, or
- * at once when `instant`. A missing or invalid file keeps everything and reads "(missing)".
- * 0 ok, -1 missing. Video thread (or create). */
-static int rc_preset_apply(recur_source *f, const char *id, int adopt, int instant)
+ * at once when `instant`. With `keep` (a source created with values but no code of its own), the values
+ * `keep` sets play instead of the preset's, so the preset reads as edited. A missing or invalid file keeps
+ * everything and reads "(missing)". 0 ok, -1 missing. Video thread (or create). */
+static int rc_preset_apply(recur_source *f, const char *id, int adopt, int instant, obs_data_t *keep)
 {
 	rc_valueset doc = {0};
 	char *patch = NULL, *code = NULL, *name = NULL;
@@ -1039,13 +1040,27 @@ static int rc_preset_apply(recur_source *f, const char *id, int adopt, int insta
 	rc_valueset target = {0};
 	rc_values_target(&doc, ul, &target, id);
 	rc_valueset_free(&doc);
+	rc_valueset play = {0}; /* what plays: the preset's values, or the ones `keep` sets */
+	rc_valueset_copy(&target, &play);
+	if (keep) {
+		rc_valueset given = {0};
+		rc_values_from_settings(keep, ul, &given);
+		for (size_t i = 0; i < given.count; i++)
+			if (obs_data_has_user_value(keep, given.items[i].key))
+				rc_valueset_set(&play, given.items[i].key, given.items[i].n, given.items[i].v,
+						given.items[i].kind);
+		rc_valueset_free(&given);
+	}
 	rc_settings_task *t = NULL;
 	if (!adopt) {
 		t = bzalloc(sizeof(*t));
 		t->patch = bstrdup(patch);
 		t->code = bstrdup(code);
 		t->vals = obs_data_create();
-		rc_values_to_data(&target, ul, t->vals);
+		rc_values_to_data(&play, ul, t->vals);
+		for (size_t i = 0; keep && i < play.count; i++)
+			if (obs_data_has_user_value(keep, play.items[i].key))
+				obs_data_erase(t->vals, play.items[i].key); /* already set, exactly */
 		t->tok = rc_token_new();
 	}
 	pthread_mutex_lock(&f->state_mutex);
@@ -1054,7 +1069,7 @@ static int rc_preset_apply(recur_source *f, const char *id, int adopt, int insta
 		rc_drop_code_pending(f);
 		f->code_pending = bstrdup(code);
 		f->patch_pending = bstrdup(patch);
-		rc_valueset_copy(&target, &f->vals_pending);
+		rc_valueset_copy(&play, &f->vals_pending);
 		f->code_tok = t->tok;
 		f->code_pending_ns = os_gettime_ns();
 	}
@@ -1076,13 +1091,14 @@ static int rc_preset_apply(recur_source *f, const char *id, int adopt, int insta
 		if (!same || instant || f->morph_s <= 0.0 || !f->effect) {
 			rc_morph_stop(f);
 			obs_enter_graphics();
-			rc_values_apply(f, &target);
+			rc_values_apply(f, &play);
 			obs_leave_graphics();
 		} else {
-			rc_morph_start(f, &target);
+			rc_morph_start(f, &play);
 		}
 		blog(LOG_INFO, "[recur] preset %s", id);
 	}
+	rc_valueset_free(&play);
 	rc_valueset_free(&target);
 	bfree(ul);
 	bfree(patch);
@@ -1125,7 +1141,7 @@ static void rc_update(void *data, obs_data_t *st)
 		for (int i = 0; fresh && i < RC_C_COUNT; i++)
 			fresh = !obs_data_has_user_value(st, rc_control_def_get((rc_control_id)i)->key);
 		rc_note_preset(f, fresh ? RC_DEFAULT_PRESET : "");
-		applied = fresh && rc_preset_apply(f, RC_DEFAULT_PRESET, 0, 1) == 0;
+		applied = fresh && rc_preset_apply(f, RC_DEFAULT_PRESET, 0, 1, NULL) == 0;
 	} else if (want && !f->creating && !cleared && rc_undo_match(f, want, st)) {
 		rc_undo_restore(f, want, st); /* the properties dialog's Cancel */
 		applied = 1;
@@ -1136,7 +1152,8 @@ static void rc_update(void *data, obs_data_t *st)
 			rc_undo_push_live(f, was);
 		else if (!f->creating)
 			rc_undo_push(f, was, st);
-		applied = rc_preset_apply(f, want, adopt, f->creating) == 0 && !adopt;
+		/* created with values but no code: the preset's patch and code, the source's own values */
+		applied = rc_preset_apply(f, want, adopt, f->creating, f->creating && !adopt ? st : NULL) == 0 && !adopt;
 		if (cleared)
 			rc_note_preset(f, want); /* written, so later updates read it as chosen */
 	} else if (want) {
@@ -1146,7 +1163,7 @@ static void rc_update(void *data, obs_data_t *st)
 		rc_preset_state_set(f, NULL, NULL, NULL, NULL, NULL, NULL);
 		pthread_mutex_unlock(&f->state_mutex);
 	} else if (revert) {
-		applied = rc_preset_apply(f, revert, 0, 1) == 0;
+		applied = rc_preset_apply(f, revert, 0, 1, NULL) == 0;
 	}
 	bfree(want);
 	bfree(was);

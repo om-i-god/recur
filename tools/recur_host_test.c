@@ -2260,6 +2260,73 @@ static void case_defaults_cancel(void)
 	printf("PASS %s\n", c);
 }
 
+/* a saved scene that selected a preset and then turned knobs reloads with its edits: the preset is
+ * adopted, its values are not applied over the scene's, and it reads as edited. `with_code`: the scene
+ * as Recur saves it (patch + code); without, only the preset and the edited values */
+static void scene_reload_check(int with_code, char *why, size_t wn)
+{
+	char *text = read_patch("kali.glsl");
+	obs_data_t *s = obs_data_create();
+	obs_data_set_string(s, "preset", "factory/kali");
+	if (with_code) {
+		obs_data_set_string(s, "patch", "kali.glsl");
+		obs_data_set_string(s, "code", text ? text : "");
+	}
+	obs_data_set_double(s, "zoom", 1.03);
+	obs_data_set_double(s, "u.swirl", 0.02);
+	compile_failed = 0;
+	obs_source_t *rs = obs_source_create("recur_source", "scene_reload", s, NULL);
+	obs_data_release(s);
+	if (!rs) {
+		snprintf(why, wn, "obs_source_create returned NULL");
+		bfree(text);
+		return;
+	}
+	int blank = 0;
+	frame f = run_frames_counted(rs, 30, &blank);
+	frame_free(&f);
+	ui_drain();
+	obs_data_t *set = obs_source_get_settings(rs);
+	obs_data_t *st = rstate(rs);
+	double z = 0, sw = 0;
+	const char *what = with_code ? "with code" : "preset + values only";
+	if (!st)
+		snprintf(why, wn, "%s: no recur_state", what);
+	else if (compile_failed)
+		snprintf(why, wn, "%s: compile failed: %s", what, last_fail);
+	else if (blank)
+		snprintf(why, wn, "%s: %d blank frames", what, blank);
+	else if (fabs(obs_data_get_double(set, "zoom") - 1.03) > 1e-9 || fabs(obs_data_get_double(set, "u.swirl") - 0.02) > 1e-9)
+		snprintf(why, wn, "%s: settings zoom %g u.swirl %g, want the scene's 1.03 and 0.02", what,
+			 obs_data_get_double(set, "zoom"), obs_data_get_double(set, "u.swirl"));
+	else if (!st_value(st, "zoom", &z) || !st_value(st, "u.swirl", &sw) || fabs(z - 1.03) > 1e-5 ||
+		 fabs(sw - 0.02) > 1e-5)
+		snprintf(why, wn, "%s: the render uses zoom %g u.swirl %g, want 1.03 and 0.02", what, z, sw);
+	else if (strcmp(st_str(st, "preset"), "factory/kali") != 0 || strcmp(st_str(st, "preset_name"), "Kali") != 0 ||
+		 !obs_data_get_bool(st, "edited"))
+		snprintf(why, wn, "%s: state preset '%s' name '%s' edited %d, want factory/kali, Kali, edited", what,
+			 st_str(st, "preset"), st_str(st, "preset_name"), (int)obs_data_get_bool(st, "edited"));
+	else if (with_code && text && strcmp(obs_data_get_string(set, "code"), text) != 0)
+		snprintf(why, wn, "%s: the scene's code was replaced", what);
+	obs_data_release(st);
+	obs_data_release(set);
+	obs_source_release(rs);
+	bfree(text);
+}
+
+static void case_scene_reload(void)
+{
+	const char *c = "scene_reload";
+	char why[600] = "";
+	scene_reload_check(1, why, sizeof(why));
+	if (!*why)
+		scene_reload_check(0, why, sizeof(why));
+	ui_drain();
+	if (*why)
+		FAILF(c, "%s", why);
+	printf("PASS %s\n", c);
+}
+
 static obs_module_t *load(const char *bin, const char *data)
 {
 	obs_module_t *mod = NULL;
@@ -2372,7 +2439,8 @@ int main(int argc, char **argv)
 		       {"preset_save", case_preset_save},
 		       {"legacy_scene", case_legacy_scene},
 		       {"preset_cancel", case_preset_cancel},
-		       {"defaults_cancel", case_defaults_cancel}};
+		       {"defaults_cancel", case_defaults_cancel},
+		       {"scene_reload", case_scene_reload}};
 	int ran = 0;
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		/* later cases build on default_runs' source */
