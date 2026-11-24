@@ -122,7 +122,10 @@ public:
 		for (const char *sig : {"source_create", "source_destroy", "source_remove", "source_rename"})
 			signal_handler_connect(sh, sig, on_global_source, nullptr);
 		g_dock.store(this);
-		m_poll.start();
+		m_started = true;
+		/* the poll runs only while the dock is on screen (showEvent starts it, hideEvent stops it) */
+		if (isVisible())
+			m_poll.start();
 		followScene();
 		refreshSources();
 	}
@@ -225,6 +228,28 @@ public:
 		dropScene();
 		m_pending.clear();
 		unbind(RcPanel::text("Dock.NoSource", "No Recur source."));
+	}
+
+protected:
+	/* closed, hidden or tabbed away: nothing on screen to keep current, so stop polling recur_state */
+	void hideEvent(QHideEvent *e) override
+	{
+		QWidget::hideEvent(e);
+		m_poll.stop();
+		m_glideUntil = 0;
+		m_poll.setInterval(kPollMs);
+	}
+
+	/* back on screen: catch up at once, then poll again; the lag window starts afresh (the counter
+	 * moved while we were away, which says nothing about now) */
+	void showEvent(QShowEvent *e) override
+	{
+		QWidget::showEvent(e);
+		if (!m_started || m_down || m_poll.isActive())
+			return;
+		m_lagSamples.clear();
+		poll();
+		m_poll.start();
 	}
 
 private:
@@ -697,6 +722,7 @@ private:
 	unsigned m_polls = 0;
 	bool m_recurChanged = false;
 	bool m_shownChecked = false;
+	bool m_started = false; /* start() ran: signals connected, polling allowed */
 	bool m_down = false;
 };
 
