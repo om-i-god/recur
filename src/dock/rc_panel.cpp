@@ -541,6 +541,7 @@ void RcPanel::refreshChrome()
 
 void RcPanel::paintEvent(QPaintEvent *e)
 {
+	m_painted += e->region();
 	QPainter p(this);
 	/* the dock around the handheld: a dark neutral the shell's rounded corners blend into */
 	p.fillRect(e->rect(), QColor::fromRgb(rcpx::kDpad));

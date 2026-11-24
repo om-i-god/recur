@@ -14,6 +14,7 @@
 #include <QtCore/QVariant>
 #include <QtCore/QVector>
 #include <QtGui/QImage>
+#include <QtGui/QRegion>
 #include <QtWidgets/QWidget>
 
 #include <functional>
@@ -104,6 +105,9 @@ public:
 	 * redrew only the bezel strip: readout, LED, source name) */
 	int chromeBuilds() const { return m_chromeBuilds; }
 	int chromeBaseBuilds() const { return m_chromeBaseBuilds; }
+	/* what the panel itself has painted since resetPainted() (a test hook for repaint economy) */
+	QRegion painted() const { return m_painted; }
+	void resetPainted() { m_painted = QRegion(); }
 	/* the bezel readout ("0.7MS", "DROP", "--") and whether the LED is blinking (never while hidden) */
 	QString readoutText() const;
 	bool blinking() const { return m_blink.isActive(); }
@@ -166,6 +170,7 @@ private:
 	QString m_chromeKey, m_chromeBaseKey;
 	int m_chromeBuilds = 0, m_chromeBaseBuilds = 0;
 	int m_scaledFor = -1; /* m_chromeBuilds the scaled copy was made from */
+	QRegion m_painted;
 	int m_pressed = -1;
 	QTimer m_pressTimer, m_blink;
 	bool m_ledOn = true;

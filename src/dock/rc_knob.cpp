@@ -64,7 +64,7 @@ void RcControl::setLabel(const QString &label)
 		m_lines = narrow;
 	else
 		m_lines = rcpx::wrap(rcpx::Font::Small, name, kLabelW, 2);
-	update();
+	refresh();
 }
 
 void RcControl::setAccent(const QColor &c)
@@ -77,7 +77,7 @@ void RcControl::setDimmed(bool dimmed)
 	if (dimmed == m_dimmed)
 		return;
 	m_dimmed = dimmed;
-	update();
+	refresh();
 }
 
 bool RcControl::busy() const
@@ -99,14 +99,28 @@ bool RcControl::showingValue() const
 }
 
 /* the logical 32x40 cell, rebuilt only when something it shows changed */
-const QImage &RcControl::cellImage() const
+QString RcControl::cellKey(QString *valueText) const
 {
 	const bool value = showingValue();
 	const QString text = value ? rcpx::fitWidth(rcpx::Font::Small, valueLabel(), kLabelW, false) : QString();
-	const QString key = QStringLiteral("%1|%2|%3%4%5")
-				    .arg(faceKey(), value ? text : m_label, value ? QStringLiteral("v") : QStringLiteral("l"),
-					 m_dimmed ? QStringLiteral("d") : QStringLiteral("-"),
-					 m_pressed ? QStringLiteral("p") : QStringLiteral("-"));
+	if (valueText)
+		*valueText = text;
+	return QStringLiteral("%1|%2|%3%4%5")
+		.arg(faceKey(), value ? text : m_label, value ? QStringLiteral("v") : QStringLiteral("l"),
+		     m_dimmed ? QStringLiteral("d") : QStringLiteral("-"), m_pressed ? QStringLiteral("p") : QStringLiteral("-"));
+}
+
+void RcControl::refresh()
+{
+	if (m_cell.isNull() || cellKey() != m_cellKey)
+		update();
+}
+
+const QImage &RcControl::cellImage() const
+{
+	const bool value = showingValue();
+	QString text;
+	const QString key = cellKey(&text);
 	if (!m_cell.isNull() && key == m_cellKey)
 		return m_cell;
 	m_cellKey = key;
@@ -132,6 +146,7 @@ const QImage &RcControl::cellImage() const
 
 void RcControl::paintEvent(QPaintEvent *)
 {
+	m_paints++;
 	QPainter p(this);
 	rcpx::blit(p, cellImage(), QPoint(0, 0), m_scale);
 }
@@ -156,12 +171,16 @@ void RcKnob::setRange(double min, double max, double step, bool isInt)
 {
 	if (!(max > min))
 		max = min + 1.0;
+	step = step > 0 ? step : 0;
+	/* every poll restates the core ranges: unchanged, nothing to do */
+	if (min == m_min && max == m_max && step == m_step && isInt == m_int)
+		return;
 	m_min = min;
 	m_max = max;
-	m_step = step > 0 ? step : 0;
+	m_step = step;
 	m_int = isInt;
 	m_value = std::clamp(m_value, m_min, m_max);
-	update();
+	refresh();
 }
 
 double RcKnob::snap(double v) const
@@ -191,7 +210,7 @@ void RcKnob::setValue(double v)
 	if (v == m_value)
 		return;
 	m_value = v;
-	update();
+	refresh(); /* a move within one face step, not showing its value, paints nothing */
 }
 
 void RcKnob::setFromUser(double v)
@@ -308,7 +327,7 @@ void RcSwitch::setChecked(bool on)
 	if (on == m_on)
 		return;
 	m_on = on;
-	update();
+	refresh();
 }
 
 void RcSwitch::setFromUser(bool on)
@@ -411,7 +430,7 @@ void RcSwatch::setColor(const QColor &c)
 	if (!c.isValid() || c == m_color)
 		return;
 	m_color = c;
-	update();
+	refresh();
 }
 
 void RcSwatch::setFromUser(const QColor &c)

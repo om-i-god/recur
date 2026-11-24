@@ -35,6 +35,8 @@ public:
 	/* the logical cell as painted (rebuilt only when what it shows changed) */
 	const QImage &cellImage() const;
 	int cellBuilds() const { return m_builds; }
+	/* paint events received (a test hook: an unchanged poll must not repaint a control) */
+	int paints() const { return m_paints; }
 
 	static constexpr int kCellW = 32;
 	static constexpr int kCellH = 40;
@@ -48,6 +50,8 @@ protected:
 	virtual bool holdsPress() const { return false; }
 	/* marks a user change (busy, value text) */
 	void touched();
+	/* repaint only if the cell would look different from the one last painted (polls call this) */
+	void refresh();
 	bool showingValue() const;
 	/* what the face shows, as a cache key, and the 20x20 sprite for it */
 	virtual QString faceKey() const = 0;
@@ -64,9 +68,11 @@ protected:
 	int m_scale = 1;
 
 private:
+	QString cellKey(QString *valueText = nullptr) const;
 	mutable QImage m_cell;
 	mutable QString m_cellKey;
 	mutable int m_builds = 0;
+	int m_paints = 0;
 };
 
 class RcKnob : public RcControl {

@@ -10,6 +10,7 @@
  * RECUR_STATE_DUMP=1, plus a hand-written one with colour, int and toggle controls).
  * With RECUR_WRITE_DOC_PNG=1 it also writes the README's docs/dock.png (next to the fixtures' tools/ dir).
  */
+#include "dock/rc_handheld.h"
 #include "dock/rc_panel.h"
 #include "dock/rc_pixel.h"
 
@@ -1088,6 +1089,67 @@ void look(const QList<QByteArray> &all, const QByteArray &kali, const QByteArray
 		      QString("%1 base %2 all %3 any %4 inside %5 same %6")
 			      .arg(p.readoutText()).arg(p.chromeBaseBuilds() - base0).arg(p.chromeBuilds() - all0)
 			      .arg(any).arg(inside).arg(same));
+	}
+	/* goal 8: a poll whose only news is the readout (gpu_ms), or a value that moves less than one knob
+	 * step, repaints no control; the panel repaints only the bezel strip */
+	{
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.applyState(kali);
+		QApplication::processEvents();
+		QVector<RcControl *> shown;
+		for (QWidget *w : p.findChildren<QWidget *>())
+			if (auto *c = dynamic_cast<RcControl *>(w); c && c->isVisible())
+				shown.append(c);
+		auto paints = [&] {
+			int n = 0;
+			for (RcControl *c : shown)
+				n += c->paints();
+			return n;
+		};
+		/* the bezel strip exactly, in widget coordinates (the screen's origin places the handheld) */
+		const QPoint org = p.screenRect().topLeft() - rchh::screen().topLeft() * p.scale();
+		const QRect strip(org + rchh::stripRect().topLeft() * p.scale(), rchh::stripRect().size() * p.scale());
+		QJsonObject o = jsonObj(kali);
+		/* readout only */
+		const int c0 = paints();
+		p.resetPainted();
+		o[QLatin1String("gpu_ms")] = 2.5;
+		p.applyState(QJsonDocument(o).toJson());
+		QApplication::processEvents();
+		const int c1 = paints();
+		const QRegion r1 = p.painted();
+		const bool stripOnly1 = !r1.isEmpty() && QRegion(strip).united(r1) == QRegion(strip);
+		/* the zoom knob moves within its face step (and the readout again) */
+		auto *zoom = dynamic_cast<RcKnob *>(p.control(QStringLiteral("zoom")));
+		bool sameStep = false;
+		if (zoom && zoom->isVisible()) {
+			const double span = zoom->maximum() - zoom->minimum();
+			const double v0 = zoom->value();
+			const int step = rcpx::knobStep((v0 - zoom->minimum()) / span);
+			double v1 = v0 + span * 0.004;
+			if (rcpx::knobStep((v1 - zoom->minimum()) / span) != step)
+				v1 = v0 - span * 0.004;
+			sameStep = rcpx::knobStep((v1 - zoom->minimum()) / span) == step;
+			QJsonObject vals = o.value(QLatin1String("values")).toObject();
+			vals[QLatin1String("zoom")] = v1;
+			o[QLatin1String("values")] = vals;
+		}
+		o[QLatin1String("gpu_ms")] = 4.75;
+		p.resetPainted();
+		p.applyState(QJsonDocument(o).toJson());
+		QApplication::processEvents();
+		const int c2 = paints();
+		const QRegion r2 = p.painted();
+		const bool stripOnly2 = !r2.isEmpty() && QRegion(strip).united(r2) == QRegion(strip);
+		const bool moved = zoom && std::fabs(zoom->value() - o.value(QLatin1String("values")).toObject()
+									     .value(QLatin1String("zoom")).toDouble()) < 1e-9;
+		check(!shown.isEmpty() && zoom && sameStep && moved && c1 == c0 && c2 == c0 && stripOnly1 && stripOnly2,
+		      "no_control_repaint_on_readout_or_substep",
+		      QString("shown %1 zoom %2 sameStep %3 moved %4 paints +%5 +%6 strip %7 %8 (%9)")
+			      .arg(shown.size()).arg(zoom != nullptr).arg(sameStep).arg(moved).arg(c1 - c0).arg(c2 - c0)
+			      .arg(stripOnly1).arg(stripOnly2).arg(QString("%1,%2 %3x%4 vs %5,%6 %7x%8").arg(r1.boundingRect().x()).arg(r1.boundingRect().y()).arg(r1.boundingRect().width()).arg(r1.boundingRect().height()).arg(strip.x()).arg(strip.y()).arg(strip.width()).arg(strip.height())));
 	}
 	/* around the handheld the dock is a dark neutral (#2c2c34), so the shell's corners blend */
 	{
