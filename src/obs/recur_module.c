@@ -1,5 +1,6 @@
 /* Recur — OBS module entry: registers the Recur source. */
 #include <obs-module.h>
+#include "obs/recur_presets.h"
 #ifdef RECUR_DOCK
 #include "dock/rc_dock_api.h"
 #endif
@@ -26,4 +27,9 @@ void obs_module_post_load(void)
 #ifdef RECUR_DOCK
 	recur_dock_register(); /* the dock is built on FINISHED_LOADING */
 #endif
+}
+
+void obs_module_unload(void)
+{
+	recur_presets_unload(); /* OBS counts what is left after unload as leaks */
 }

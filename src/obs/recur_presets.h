@@ -18,6 +18,8 @@ typedef struct {
  * a save/delete. Thread-safe. Free with recur_presets_list_free. */
 void recur_presets_list(recur_preset_list *out);
 void recur_presets_list_free(recur_preset_list *l);
+/* Frees the cached list (obs_module_unload). */
+void recur_presets_unload(void);
 /* 1 if `id` is "factory/<stem>" or "user/<stem>" with a stem of [A-Za-z0-9._-] not starting with '.' */
 int recur_preset_id_ok(const char *id, int *user);
 /* Loads a preset. 0 ok: *vals filled (caller frees), *patch and *name bmem, *code bmem or NULL when the

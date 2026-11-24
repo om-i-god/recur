@@ -184,6 +184,14 @@ void recur_presets_list(recur_preset_list *out)
 	pthread_mutex_unlock(&list_mutex);
 }
 
+void recur_presets_unload(void)
+{
+	pthread_mutex_lock(&list_mutex);
+	recur_presets_list_free(&cache);
+	cache_ok = 0;
+	pthread_mutex_unlock(&list_mutex);
+}
+
 static void rc_list_invalidate(void)
 {
 	pthread_mutex_lock(&list_mutex);

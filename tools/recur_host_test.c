@@ -28,6 +28,7 @@
 #define OBS_APP "/Applications/OBS.app/Contents"
 #define CANVAS_W 1280
 #define CANVAS_H 720
+#define HOST_BASE_ALLOCS 2 /* bmem allocations this harness leaves after obs_shutdown without Recur */
 
 static const char *out_dir;
 static char data_dir[1024]; /* the plugin's data folder (holds patches/) */
@@ -2267,6 +2268,13 @@ int main(int argc, char **argv)
 	obs_source_release(src);
 	ui_drain();
 	obs_shutdown();
+	/* what OBS reports as "Number of memory leaks" on quit: the module must free its globals on unload.
+	 * This harness without Recur loaded leaves HOST_BASE_ALLOCS (libobs 33.0.1 + image-source). */
+	long leaks = bnum_allocs();
+	if (leaks > HOST_BASE_ALLOCS) {
+		printf("FAIL shutdown: %ld bmem allocations left after obs_shutdown, want %d\n", leaks, HOST_BASE_ALLOCS);
+		fails++;
+	}
 	printf(fails ? "RECUR HOST TEST FAILED (%d)\n" : "RECUR HOST TEST PASSED\n", fails);
 	return fails ? 1 : 0;
 }
