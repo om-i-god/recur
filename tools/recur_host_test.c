@@ -1644,6 +1644,21 @@ static void case_presets_apply(void)
 			printf("  %s: FAIL %s\n", id, why);
 			bad++;
 		} else {
+			/* settled: the preset's own cost (a warning, not a failure: presets may push a patch) */
+			double total = 0.0;
+			int nt = 30;
+			for (int k = 0; k < nt; k++) {
+				pace();
+				double ms = 0.0;
+				frame tf = render_timed(ps, 1, &ms);
+				frame_free(&tf);
+				total += ms;
+			}
+			double mean = total / nt;
+			if (mean > PATCH_BUDGET_MS)
+				printf("  %s: WARN mean %.2f ms/frame over the %.1f ms budget\n", id, mean, PATCH_BUDGET_MS);
+			else
+				printf("  %s: mean %.2f ms/frame\n", id, mean);
 			char snap[300];
 			snprintf(snap, sizeof(snap), "preset_%.*s", (int)(strlen(base) - 5), base);
 			write_ppm(&f, snap);
