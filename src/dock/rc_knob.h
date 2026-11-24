@@ -10,56 +10,58 @@
 
 #include <functional>
 
-/* What every dock control shares: a label under the face, an accent colour, a dimmed look, and "busy"
- * (the hand is on it, or was a moment ago) so a state poll does not fight the user. */
+/* What every dock control shares: a 32x30 logical pixel cell (a 16x16 face at (8,0), up to two Small
+ * label lines from y=18), drawn into a cached QImage and scaled by an integer. "busy" = the hand is on
+ * it, or was a moment ago, so a state poll does not fight the user. While busy the label shows the value. */
 class RcControl : public QWidget {
 public:
 	explicit RcControl(QWidget *parent = nullptr);
 
 	void setLabel(const QString &label);
 	QString label() const { return m_label; }
-	void setAccent(const QColor &c);
+	void setAccent(const QColor &c); /* API only: the handheld screen has four greens */
 	void setDimmed(bool dimmed);
 	bool dimmed() const { return m_dimmed; }
 	/* true while pressed, or for a short while after the user changed it */
 	bool busy() const;
 
+	void setScale(int s);
+	int scale() const { return m_scale; }
 	QSize sizeHint() const override;
 	QSize minimumSizeHint() const override { return sizeHint(); }
 
-	static constexpr int kWidth = 54;
-	static constexpr int kHeight = 74; /* the least height: room for two label lines */
-	static constexpr int kFace = 42; /* the dial's diameter; the face sits in a kFace-tall box at the top */
+	/* the lines the label is set in (at most two) */
+	QStringList labelLines() const { return m_lines; }
+	/* the logical cell as painted (rebuilt only when what it shows changed) */
+	const QImage &cellImage() const;
+	int cellBuilds() const { return m_builds; }
+
+	static constexpr int kCellW = 32;
+	static constexpr int kCellH = 30;
 
 protected:
-	void enterEvent(QEnterEvent *e) override;
-	void leaveEvent(QEvent *e) override;
+	void paintEvent(QPaintEvent *e) override;
 	/* marks a user change (busy, value text) */
 	void touched();
-	/* the accent, greyed when dimmed */
-	QColor accent() const;
-	/* the label (or `alt` instead, brighter) under the face */
-	void paintLabel(QPainter &p, const QString &alt = QString()) const;
-	QRectF faceRect() const;
 	bool showingValue() const;
-
-	/* the label laid out for the width: a name of up to 2 lines (10 px, else 9 px) and a trailing
-	 * "(explanation)" as up to 4 smaller, dimmer lines; the control grows to fit */
-	struct LabelLines {
-		QStringList main, sub;
-		int mainPx = 10;
-		int mainStretch = 100; /* a long single word is set condensed */
-	};
-	static LabelLines layoutLabel(const QString &label, const QFont &base, int width);
-	static int labelHeight(const LabelLines &l, const QFont &base);
-	LabelLines m_lines;
+	/* what the face shows, as a cache key, and the 16x16 sprite for it */
+	virtual QString faceKey() const = 0;
+	virtual QImage faceImage() const = 0;
+	/* the text that replaces the label while busy */
+	virtual QString valueLabel() const = 0;
 
 	QString m_label;
+	QStringList m_lines;
 	QColor m_accent{0x2e, 0xe6, 0xd6};
 	bool m_dimmed = false;
 	bool m_pressed = false;
-	bool m_hover = false;
 	QElapsedTimer m_lastUser;
+	int m_scale = 1;
+
+private:
+	mutable QImage m_cell;
+	mutable QString m_cellKey;
+	mutable int m_builds = 0;
 };
 
 class RcKnob : public RcControl {
@@ -81,7 +83,9 @@ public:
 	static constexpr int kDragSpan = 200;
 
 protected:
-	void paintEvent(QPaintEvent *e) override;
+	QString faceKey() const override;
+	QImage faceImage() const override;
+	QString valueLabel() const override { return valueText(); }
 	void mousePressEvent(QMouseEvent *e) override;
 	void mouseMoveEvent(QMouseEvent *e) override;
 	void mouseReleaseEvent(QMouseEvent *e) override;
@@ -111,7 +115,9 @@ public:
 	std::function<void(bool)> onChange;
 
 protected:
-	void paintEvent(QPaintEvent *e) override;
+	QString faceKey() const override;
+	QImage faceImage() const override;
+	QString valueLabel() const override;
 	void mousePressEvent(QMouseEvent *e) override;
 	void mouseReleaseEvent(QMouseEvent *e) override;
 	void mouseDoubleClickEvent(QMouseEvent *e) override;
@@ -139,7 +145,9 @@ public:
 	bool pickerOpen() const { return !m_dialog.isNull(); }
 
 protected:
-	void paintEvent(QPaintEvent *e) override;
+	QString faceKey() const override;
+	QImage faceImage() const override;
+	QString valueLabel() const override;
 	void mouseReleaseEvent(QMouseEvent *e) override;
 	void mouseDoubleClickEvent(QMouseEvent *e) override;
 

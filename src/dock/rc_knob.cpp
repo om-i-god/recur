@@ -1,11 +1,12 @@
-/* Recur dock — custom-painted controls (see rc_knob.h). */
+/* Recur dock — pixel-sprite controls (see rc_knob.h). */
 #include "dock/rc_knob.h"
+
+#include "dock/rc_pixel.h"
 
 #include <QtCore/QRegularExpression>
 #include <QtCore/QTimer>
 #include <QtGui/QMouseEvent>
 #include <QtGui/QPainter>
-#include <QtGui/QPainterPath>
 #include <QtGui/QWheelEvent>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QColorDialog>
@@ -15,24 +16,11 @@
 
 namespace {
 
-constexpr int kBusyMs = 700;   /* a poll leaves a control alone this long after the hand moved it */
-constexpr int kValueMs = 900;  /* the value text lingers this long after a turn */
-constexpr double kArcStart = 225.0; /* degrees, Qt's (counter-clockwise from 3 o'clock) */
-constexpr double kArcSpan = 270.0;  /* clockwise sweep */
-
-const QColor kText(0xe6, 0xe7, 0xee);
-const QColor kTextDim(0x76, 0x78, 0x86);
-const QColor kTrack(0x3a, 0x3d, 0x4c);
-const QColor kBodyHi(0x3a, 0x3d, 0x4b);
-const QColor kBodyLo(0x1a, 0x1b, 0x22);
-
-QFont smallFont(const QWidget *w, int px, bool bold = false)
-{
-	QFont f = w->font();
-	f.setPixelSize(px);
-	f.setBold(bold);
-	return f;
-}
+constexpr int kBusyMs = 700;  /* a poll leaves a control alone this long after the hand moved it */
+constexpr int kValueMs = 900; /* the value text lingers this long after a turn */
+constexpr int kFaceX = 8;     /* the 16x16 face sits at the top of the 32x30 cell */
+constexpr int kLabelY = 18;   /* label rows: up to two Small lines of 6 px */
+constexpr int kMaxValueChars = 8;
 
 } // namespace
 
@@ -40,14 +28,24 @@ QFont smallFont(const QWidget *w, int px, bool bold = false)
 
 RcControl::RcControl(QWidget *parent) : QWidget(parent)
 {
-	setFixedSize(kWidth, kHeight);
-	setAttribute(Qt::WA_Hover, true);
+	setFixedSize(kCellW, kCellH);
 	setFocusPolicy(Qt::NoFocus);
+}
+
+void RcControl::setScale(int s)
+{
+	s = std::max(1, s);
+	if (s == m_scale)
+		return;
+	m_scale = s;
+	setFixedSize(kCellW * s, kCellH * s);
+	updateGeometry();
+	update();
 }
 
 QSize RcControl::sizeHint() const
 {
-	return QSize(kWidth, height());
+	return QSize(kCellW * m_scale, kCellH * m_scale);
 }
 
 void RcControl::setLabel(const QString &label)
@@ -56,19 +54,16 @@ void RcControl::setLabel(const QString &label)
 		return;
 	m_label = label;
 	setToolTip(label);
-	m_lines = layoutLabel(label, font(), kWidth);
-	const int h = std::max(kHeight, kFace + 6 + labelHeight(m_lines, font()) + 2);
-	if (h != height()) {
-		setFixedHeight(h);
-		updateGeometry();
-	}
+	/* the name only: a trailing "(explanation)" lives in the tooltip */
+	static const QRegularExpression paren(QStringLiteral("^(.+?)\\s*\\(.+\\)$"));
+	const QRegularExpressionMatch m = paren.match(label.trimmed());
+	m_lines = rcpx::wrap(rcpx::Font::Small, m.hasMatch() ? m.captured(1) : label, kCellW, 2);
 	update();
 }
 
 void RcControl::setAccent(const QColor &c)
 {
-	m_accent = c;
-	update();
+	m_accent = c; /* the handheld palette has no accent; kept for the API */
 }
 
 void RcControl::setDimmed(bool dimmed)
@@ -84,20 +79,6 @@ bool RcControl::busy() const
 	return m_pressed || (m_lastUser.isValid() && m_lastUser.elapsed() < kBusyMs);
 }
 
-void RcControl::enterEvent(QEnterEvent *e)
-{
-	m_hover = true;
-	update();
-	QWidget::enterEvent(e);
-}
-
-void RcControl::leaveEvent(QEvent *e)
-{
-	m_hover = false;
-	update();
-	QWidget::leaveEvent(e);
-}
-
 void RcControl::touched()
 {
 	m_lastUser.start();
@@ -106,159 +87,50 @@ void RcControl::touched()
 	QTimer::singleShot(kValueMs + 20, this, [this] { update(); });
 }
 
-QColor RcControl::accent() const
-{
-	if (!m_dimmed)
-		return m_accent;
-	QColor g = QColor::fromHsvF(m_accent.hsvHueF() < 0 ? 0 : m_accent.hsvHueF(), 0.12f, 0.42f);
-	return g;
-}
-
 bool RcControl::showingValue() const
 {
 	return m_pressed || (m_lastUser.isValid() && m_lastUser.elapsed() < kValueMs);
 }
 
-QRectF RcControl::faceRect() const
+/* the logical 32x30 cell, rebuilt only when something it shows changed */
+const QImage &RcControl::cellImage() const
 {
-	return QRectF((width() - kFace) / 2.0, 3.0, kFace, kFace);
-}
-
-/* greedy word wrap of `text` into lines no wider than `w` (a word wider than `w` gets its own line);
- * a hyphenated word may break after its hyphen */
-static QStringList wrapWords(const QString &text, const QFontMetrics &fm, int w)
-{
-	QStringList lines;
-	QString cur;
-	for (const QString &word : text.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
-		QStringList parts = word.split(QLatin1Char('-'));
-		for (int i = 0; i + 1 < parts.size(); i++)
-			parts[i] += QLatin1Char('-');
-		for (int i = 0; i < parts.size(); i++) {
-			if (parts[i].isEmpty())
-				continue;
-			const QString glue = (i == 0 && !cur.isEmpty()) ? QStringLiteral(" ") : QString();
-			const QString next = cur + glue + parts[i];
-			if (!cur.isEmpty() && fm.horizontalAdvance(next) > w) {
-				lines.append(cur);
-				cur = parts[i];
-			} else {
-				cur = next;
-			}
+	const bool value = showingValue();
+	const QString text = value ? rcpx::fold(valueLabel()).left(kMaxValueChars) : QString();
+	const QString key = QStringLiteral("%1|%2|%3%4%5")
+				    .arg(faceKey(), value ? text : m_label, value ? QStringLiteral("v") : QStringLiteral("l"),
+					 m_dimmed ? QStringLiteral("d") : QStringLiteral("-"),
+					 m_pressed ? QStringLiteral("p") : QStringLiteral("-"));
+	if (!m_cell.isNull() && key == m_cellKey)
+		return m_cell;
+	m_cellKey = key;
+	m_builds++;
+	m_cell = QImage(kCellW, kCellH, QImage::Format_ARGB32);
+	m_cell.fill(rcpx::shade(rcpx::Lightest));
+	QPainter p(&m_cell);
+	p.drawImage(kFaceX, m_pressed ? 1 : 0, faceImage());
+	p.end();
+	const QRgb ink = rcpx::shade(m_dimmed ? rcpx::Dark : rcpx::Darkest);
+	const rcpx::Font f = rcpx::Font::Small;
+	if (value) {
+		rcpx::drawText(m_cell, (kCellW - rcpx::textWidth(f, text)) / 2, kLabelY, f, text, ink);
+	} else {
+		int y = kLabelY;
+		for (const QString &l : m_lines) {
+			rcpx::drawText(m_cell, (kCellW - rcpx::textWidth(f, l)) / 2, y, f, l, ink);
+			y += rcpx::lineHeight(f);
 		}
 	}
-	if (!cur.isEmpty())
-		lines.append(cur);
-	return lines;
+	return m_cell;
 }
 
-namespace {
-constexpr int kSubPx = 8;
-constexpr int kSlack = 3; /* elidedText measures a hair wider than horizontalAdvance */
-
-bool linesFit(const QStringList &lines, const QFontMetrics &fm, int w, int maxLines)
+void RcControl::paintEvent(QPaintEvent *)
 {
-	if (lines.size() > maxLines)
-		return false;
-	for (const QString &l : lines)
-		if (fm.horizontalAdvance(l) > w)
-			return false;
-	return true;
+	QPainter p(this);
+	rcpx::blit(p, cellImage(), QPoint(0, 0), m_scale);
 }
 
-/* at most `maxLines`: the overflow joins the last line, then every line is elided to `w` */
-QStringList clampLines(QStringList lines, const QFontMetrics &fm, int w, int maxLines)
-{
-	if (lines.size() > maxLines) {
-		const QString rest = QStringList(lines.mid(maxLines - 1)).join(QLatin1Char(' '));
-		lines = lines.mid(0, maxLines - 1);
-		lines.append(rest);
-	}
-	for (QString &l : lines)
-		l = fm.elidedText(l, Qt::ElideRight, w + kSlack);
-	return lines;
-}
-} // namespace
 
-RcControl::LabelLines RcControl::layoutLabel(const QString &label, const QFont &base, int width)
-{
-	LabelLines out;
-	const int w = width - kSlack;
-	/* "Name (explanation)": the explanation goes small underneath */
-	QString main = label.trimmed(), sub;
-	static const QRegularExpression paren(QStringLiteral("^(.+?)\\s*\\((.+)\\)$"));
-	const QRegularExpressionMatch m = paren.match(main);
-	if (m.hasMatch()) {
-		main = m.captured(1).trimmed();
-		sub = m.captured(2).trimmed();
-	}
-	static const int tries[][2] = {{10, 100}, {9, 100}, {9, 88}};
-	for (const auto &t : tries) {
-		QFont f = base;
-		f.setPixelSize(t[0]);
-		f.setLetterSpacing(QFont::PercentageSpacing, t[1]);
-		QFontMetrics fm(f);
-		out.mainPx = t[0];
-		out.mainStretch = t[1];
-		out.main = wrapWords(main, fm, w);
-		if (linesFit(out.main, fm, w, 2))
-			break;
-	}
-	QFont mf = base;
-	mf.setPixelSize(out.mainPx);
-	mf.setLetterSpacing(QFont::PercentageSpacing, out.mainStretch);
-	out.main = clampLines(out.main, QFontMetrics(mf), w, 2);
-	if (!sub.isEmpty()) {
-		QFont sf = base;
-		sf.setPixelSize(kSubPx);
-		QFontMetrics fm(sf);
-		out.sub = clampLines(wrapWords(sub, fm, w), fm, w, 4);
-	}
-	return out;
-}
-
-int RcControl::labelHeight(const LabelLines &l, const QFont &base)
-{
-	QFont mf = base, sf = base;
-	mf.setPixelSize(l.mainPx);
-	sf.setPixelSize(kSubPx);
-	return (int)l.main.size() * QFontMetrics(mf).lineSpacing() + (int)l.sub.size() * QFontMetrics(sf).lineSpacing();
-}
-
-void RcControl::paintLabel(QPainter &p, const QString &alt) const
-{
-	const bool value = !alt.isEmpty();
-	QColor c = value ? m_accent.lighter(130) : (m_dimmed ? kTextDim : kText);
-	if (!value && m_hover && !m_dimmed)
-		c = Qt::white;
-	p.setPen(c);
-	QRect r(0, kFace + 6, width(), height() - kFace - 6);
-	if (value) {
-		p.setFont(smallFont(this, 11, true));
-		p.drawText(r, Qt::AlignHCenter | Qt::AlignTop, QFontMetrics(p.font()).elidedText(alt, Qt::ElideRight, r.width()));
-		return;
-	}
-	QFont mf = smallFont(this, m_lines.mainPx);
-	mf.setLetterSpacing(QFont::PercentageSpacing, m_lines.mainStretch);
-	p.setFont(mf);
-	const int ml = QFontMetrics(p.font()).lineSpacing();
-	for (const QString &l : m_lines.main) {
-		p.drawText(QRect(r.x(), r.y(), r.width(), ml), Qt::AlignHCenter | Qt::AlignTop, l);
-		r.setTop(r.top() + ml);
-	}
-	if (m_lines.sub.isEmpty())
-		return;
-	p.setFont(smallFont(this, kSubPx));
-	QColor sc = m_dimmed ? kTextDim : QColor(0xa4, 0xa7, 0xb6);
-	p.setPen(sc);
-	const int sl = QFontMetrics(p.font()).lineSpacing();
-	for (const QString &l : m_lines.sub) {
-		p.drawText(QRect(r.x(), r.y(), r.width(), sl), Qt::AlignHCenter | Qt::AlignTop, l);
-		r.setTop(r.top() + sl);
-	}
-}
-
-/* --------------------------------------------------------------------------------------------- RcKnob */
 
 RcKnob::RcKnob(QWidget *parent) : RcControl(parent)
 {
@@ -331,69 +203,16 @@ QString RcKnob::valueText() const
 	return QString::number(m_value, 'f', digits);
 }
 
-void RcKnob::paintEvent(QPaintEvent *)
+QString RcKnob::faceKey() const
 {
-	QPainter p(this);
-	p.setRenderHint(QPainter::Antialiasing, true);
-	const QRectF face = faceRect();
-	const QColor acc = accent();
-	const double t = (m_value - m_min) / (m_max - m_min);
-	/* bipolar ranges grow the arc from zero */
-	const double zeroT = (m_min < 0 && m_max > 0) ? (0 - m_min) / (m_max - m_min) : 0.0;
-
-	/* hover/turn glow */
-	if ((m_hover || m_pressed) && !m_dimmed) {
-		QRadialGradient g(face.center(), face.width() * 0.62);
-		QColor a = acc;
-		a.setAlpha(m_pressed ? 70 : 40);
-		g.setColorAt(0.6, a);
-		a.setAlpha(0);
-		g.setColorAt(1.0, a);
-		p.setPen(Qt::NoPen);
-		p.setBrush(g);
-		p.drawEllipse(face.adjusted(-5, -5, 5, 5));
-	}
-
-	/* track + value arc */
-	const QRectF arcR = face.adjusted(3, 3, -3, -3);
-	QPen track(kTrack, 4.0, Qt::SolidLine, Qt::RoundCap);
-	p.setPen(track);
-	p.setBrush(Qt::NoBrush);
-	p.drawArc(arcR, (int)(kArcStart * 16), (int)(-kArcSpan * 16));
-	const double a0 = kArcStart - zeroT * kArcSpan;
-	const double a1 = kArcStart - t * kArcSpan;
-	if (std::fabs(a1 - a0) > 0.01) {
-		QPen arc(acc, 4.0, Qt::SolidLine, Qt::FlatCap);
-		p.setPen(arc);
-		p.drawArc(arcR, (int)(a0 * 16), (int)((a1 - a0) * 16));
-	}
-
-	/* body */
-	const QRectF body = face.adjusted(9, 9, -9, -9);
-	QLinearGradient bg(body.topLeft(), body.bottomLeft());
-	bg.setColorAt(0, m_dimmed ? kBodyHi.darker(130) : kBodyHi);
-	bg.setColorAt(1, kBodyLo);
-	p.setPen(QPen(QColor(0, 0, 0, 160), 1.0));
-	p.setBrush(bg);
-	p.drawEllipse(body);
-
-	/* pointer */
-	const double rad = a1 * M_PI / 180.0;
-	const QPointF c = face.center();
-	const double r0 = body.width() * 0.5 * 0.25, r1 = body.width() * 0.5 - 2.0;
-	const QPointF d(std::cos(rad), -std::sin(rad));
-	p.setPen(QPen(m_dimmed ? kTextDim : QColor(Qt::white), 2.2, Qt::SolidLine, Qt::RoundCap));
-	p.drawLine(c + d * r0, c + d * r1);
-	/* the arc's tip */
-	if (!m_dimmed) {
-		const double rt = arcR.width() / 2.0;
-		p.setPen(Qt::NoPen);
-		p.setBrush(acc.lighter(140));
-		p.drawEllipse(c + QPointF(std::cos(rad), -std::sin(rad)) * rt, 2.6, 2.6);
-	}
-
-	paintLabel(p, showingValue() ? valueText() : QString());
+	return QString::number(rcpx::knobStep((m_value - m_min) / (m_max - m_min)));
 }
+
+QImage RcKnob::faceImage() const
+{
+	return rcpx::knobSprite(rcpx::knobStep((m_value - m_min) / (m_max - m_min)), m_dimmed);
+}
+
 
 void RcKnob::mousePressEvent(QMouseEvent *e)
 {
@@ -488,22 +307,21 @@ void RcSwitch::setFromUser(bool on)
 		onChange(m_on);
 }
 
-void RcSwitch::paintEvent(QPaintEvent *)
+QString RcSwitch::faceKey() const
 {
-	QPainter p(this);
-	p.setRenderHint(QPainter::Antialiasing, true);
-	const QRectF face = faceRect();
-	const QRectF pill(face.center().x() - 18, face.center().y() - 10, 36, 20);
-	const QColor acc = accent();
-	p.setPen(QPen(QColor(0, 0, 0, 150), 1.0));
-	p.setBrush(m_on ? acc : kTrack);
-	p.drawRoundedRect(pill, 10, 10);
-	const QRectF thumb = m_on ? QRectF(pill.right() - 18, pill.top() + 2, 16, 16)
-				  : QRectF(pill.left() + 2, pill.top() + 2, 16, 16);
-	p.setBrush(m_on ? QColor(Qt::white) : QColor(0xb8, 0xba, 0xc6));
-	p.drawEllipse(thumb);
-	paintLabel(p, showingValue() ? (m_on ? QStringLiteral("on") : QStringLiteral("off")) : QString());
+	return m_on ? QStringLiteral("1") : QStringLiteral("0");
 }
+
+QImage RcSwitch::faceImage() const
+{
+	return rcpx::switchSprite(m_on, m_dimmed);
+}
+
+QString RcSwitch::valueLabel() const
+{
+	return m_on ? QStringLiteral("on") : QStringLiteral("off");
+}
+
 
 void RcSwitch::mousePressEvent(QMouseEvent *e)
 {
@@ -592,16 +410,27 @@ void RcSwatch::setFromUser(const QColor &c)
 		onChange(m_color);
 }
 
-void RcSwatch::paintEvent(QPaintEvent *)
+QString RcSwatch::faceKey() const
 {
-	QPainter p(this);
-	p.setRenderHint(QPainter::Antialiasing, true);
-	const QRectF face = faceRect().adjusted(7, 7, -7, -7);
-	p.setPen(QPen(m_hover && !m_dimmed ? accent() : kTrack, 3.0));
-	p.setBrush(m_color);
-	p.drawRoundedRect(face, 7, 7);
-	paintLabel(p, showingValue() ? m_color.name() : QString());
+	return QString::number(m_color.rgb(), 16);
 }
+
+/* a 12x12 frame (Darkest, or Dark when dimmed) around the real colour in an 8x8 patch */
+QImage RcSwatch::faceImage() const
+{
+	QImage im(16, 16, QImage::Format_ARGB32);
+	im.fill(Qt::transparent);
+	QPainter p(&im);
+	p.fillRect(2, 2, 12, 12, QColor::fromRgb(rcpx::shade(m_dimmed ? rcpx::Dark : rcpx::Darkest)));
+	p.fillRect(4, 4, 8, 8, QColor(m_color.rgb()));
+	return im;
+}
+
+QString RcSwatch::valueLabel() const
+{
+	return m_color.name();
+}
+
 
 void RcSwatch::mouseReleaseEvent(QMouseEvent *e)
 {

@@ -9,6 +9,7 @@
  * RECUR_STATE_DUMP=1, plus a hand-written one with colour, int and toggle controls).
  */
 #include "dock/rc_panel.h"
+#include "dock/rc_pixel.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QElapsedTimer>
@@ -126,6 +127,98 @@ void wheel(QWidget *w, int angle, Qt::ScrollPhase phase = Qt::NoScrollPhase)
 	const QPointF c(w->width() / 2.0, 20);
 	QWheelEvent e(c, w->mapToGlobal(c), QPoint(), QPoint(0, angle), Qt::NoButton, Qt::NoModifier, phase, false);
 	QApplication::sendEvent(w, &e);
+}
+
+/* Task 2: the pixel controls */
+void pixelControls()
+{
+	RcKnob k;
+	k.setRange(0.0, 1.0, 0.0, false);
+	k.setLabel(QStringLiteral("Zoom"));
+	k.setScale(3);
+	check(k.sizeHint() == QSize(96, 90) && k.size() == QSize(96, 90), "knob_size_scaled",
+	      QString("%1x%2").arg(k.sizeHint().width()).arg(k.sizeHint().height()));
+
+	/* a long label stays inside the 32 px cell: at most two Small lines, each no wider than 32 */
+	RcKnob lab;
+	lab.setScale(1);
+	lab.setLabel(QStringLiteral("Trail Hue Drift (how fast trails change colour)"));
+	const QStringList lines = lab.labelLines();
+	bool fits = !lines.isEmpty() && lines.size() <= 2;
+	for (const QString &l : lines)
+		fits = fits && rcpx::textWidth(rcpx::Font::Small, l) <= RcControl::kCellW;
+	const QImage cell = lab.cellImage();
+	bool ink = false; /* label rows (y >= 18) carry text pixels, none past the cell's edge */
+	for (int y = 18; y < cell.height(); y++)
+		for (int x = 0; x < cell.width(); x++)
+			ink = ink || cell.pixel(x, y) == rcpx::shade(rcpx::Darkest);
+	check(fits && ink && cell.width() == RcControl::kCellW, "label_fits_cell", lines.join(QLatin1Char('|')));
+
+	/* every pixel of a grabbed knob, switch and swatch is one of the four greens */
+	auto palette = [](const QImage &im, QString *bad) {
+		const QRgb ok[4] = {rcpx::shade(rcpx::Darkest), rcpx::shade(rcpx::Dark), rcpx::shade(rcpx::Light),
+				    rcpx::shade(rcpx::Lightest)};
+		for (int y = 0; y < im.height(); y++)
+			for (int x = 0; x < im.width(); x++) {
+				const QRgb c = im.pixel(x, y) | 0xff000000u;
+				if (c != ok[0] && c != ok[1] && c != ok[2] && c != ok[3]) {
+					*bad = QString("%1,%2=%3").arg(x).arg(y).arg(c, 8, 16);
+					return false;
+				}
+			}
+		return true;
+	};
+	RcKnob pk;
+	pk.setRange(0.0, 1.0, 0.0, false);
+	pk.setLabel(QStringLiteral("Hue Drift"));
+	pk.setValue(0.6);
+	pk.setScale(2);
+	pk.setAccent(QColor(255, 0, 0));
+	pk.show();
+	QString bad;
+	check(palette(pk.grab().toImage(), &bad), "knob_pixels_on_palette", bad);
+	RcSwitch psw;
+	psw.setLabel(QStringLiteral("Mirror"));
+	psw.setChecked(true);
+	psw.setScale(2);
+	psw.show();
+	check(palette(psw.grab().toImage(), &bad), "switch_pixels_on_palette", bad);
+	pk.setDimmed(true);
+	check(palette(pk.grab().toImage(), &bad), "dimmed_knob_pixels_on_palette", bad);
+	/* the swatch shows its real colour in an 8x8 patch and nothing else off-palette */
+	RcSwatch sw;
+	sw.setLabel(QStringLiteral("Tint"));
+	sw.setColor(QColor(200, 30, 90));
+	sw.setScale(1);
+	const QImage sc = sw.cellImage();
+	int patch = 0, off = 0;
+	for (int y = 0; y < sc.height(); y++)
+		for (int x = 0; x < sc.width(); x++) {
+			const QRgb c = sc.pixel(x, y) | 0xff000000u;
+			if (c == 0xffc81e5au)
+				patch++;
+			else if (c != rcpx::shade(rcpx::Darkest) && c != rcpx::shade(rcpx::Dark) && c != rcpx::shade(rcpx::Light) &&
+				 c != rcpx::shade(rcpx::Lightest))
+				off++;
+		}
+	check(patch == 64 && off == 0, "swatch_patch_8x8", QString("patch=%1 off=%2").arg(patch).arg(off));
+
+	/* the cell is rebuilt only when what it shows changes: a nudge inside one of 32 steps costs nothing */
+	RcKnob st;
+	st.setRange(0.0, 1.0, 0.0, false);
+	st.setLabel(QStringLiteral("Zoom"));
+	st.setValue(0.5);
+	st.cellImage();
+	const int b0 = st.cellBuilds();
+	st.setValue(0.5 + 1.0 / 400.0);
+	st.cellImage();
+	check(st.cellBuilds() == b0, "knob_repaints_on_step_only", QString::number(st.cellBuilds() - b0));
+	st.setValue(0.9);
+	st.cellImage();
+	check(st.cellBuilds() == b0 + 1, "knob_rebuilds_on_new_step", QString::number(st.cellBuilds() - b0));
+	st.setDimmed(true);
+	st.cellImage();
+	check(st.cellBuilds() == b0 + 2, "knob_rebuilds_on_dim", QString::number(st.cellBuilds() - b0));
 }
 
 void interact(const QByteArray &kali, const QByteArray &plasma, const QByteArray &user)
@@ -306,6 +399,7 @@ int main(int argc, char **argv)
 		QApplication::processEvents();
 		savePng(empty.grab(), out + QStringLiteral("/empty_320.png"));
 	}
+	pixelControls();
 	const QByteArray kali = readFile(fixtures + QStringLiteral("/kali-deep-tunnel.json"));
 	const QByteArray plasma = readFile(fixtures + QStringLiteral("/plasma.json"));
 	const QByteArray user = readFile(fixtures + QStringLiteral("/user-colour.json"));

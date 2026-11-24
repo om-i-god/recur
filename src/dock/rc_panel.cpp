@@ -327,7 +327,7 @@ void RcPanel::buildStatic()
 		(*grid)->setHorizontalSpacing(0);
 		(*grid)->setVerticalSpacing(2);
 		v->addLayout(*grid);
-		box->setFixedWidth(4 * RcControl::kWidth);
+		box->setFixedWidth(4 * RcControl::kCellW * 2);
 		flow->addWidget(box);
 	};
 	makeBox(T_("Dock.Core", "Feedback"), kCoreAccent, &m_coreGrid);
@@ -418,6 +418,7 @@ void RcPanel::setSectionOpen(QToolButton *b, QWidget *body, bool open)
 RcKnob *RcPanel::makeKnob(const QString &key, const QColor &accent, QWidget *parent)
 {
 	auto *k = new RcKnob(parent);
+	k->setScale(2);
 	k->setAccent(accent);
 	k->onChange = [this, key](double v) {
 		if (onSet)
@@ -805,6 +806,7 @@ void RcPanel::rebuildPatch(const QJsonArray &uniforms)
 			RcControl *c = nullptr;
 			if (type == QLatin1String("bool")) {
 				auto *s = new RcSwitch(row);
+				s->setScale(2);
 				s->onChange = [this, key](bool on) {
 					if (onSet)
 						onSet(key, QVariant(on));
@@ -812,6 +814,7 @@ void RcPanel::rebuildPatch(const QJsonArray &uniforms)
 				c = s;
 			} else if (type == QLatin1String("color")) {
 				auto *w = new RcSwatch(row);
+				w->setScale(2);
 				w->setColor(colorFromNums(def));
 				w->onChange = [this, key](const QColor &col) {
 					if (onSet)
@@ -820,6 +823,7 @@ void RcPanel::rebuildPatch(const QJsonArray &uniforms)
 				c = w;
 			} else {
 				auto *k = new RcKnob(row);
+				k->setScale(2);
 				k->setRange(u.value(QLatin1String("min")).toDouble(), u.value(QLatin1String("max")).toDouble(),
 					    u.value(QLatin1String("step")).toDouble(), type == QLatin1String("int"));
 				if (!def.isEmpty())
