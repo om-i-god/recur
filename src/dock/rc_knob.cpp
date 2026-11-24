@@ -130,6 +130,15 @@ void RcControl::paintEvent(QPaintEvent *)
 	rcpx::blit(p, cellImage(), QPoint(0, 0), m_scale);
 }
 
+void RcControl::hideEvent(QHideEvent *e)
+{
+	QWidget::hideEvent(e);
+	if (m_pressed && !holdsPress()) {
+		m_pressed = false;
+		touched(); /* busy a moment longer, as after a release */
+	}
+}
+
 
 
 RcKnob::RcKnob(QWidget *parent) : RcControl(parent)

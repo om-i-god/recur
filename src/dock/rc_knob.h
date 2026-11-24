@@ -41,6 +41,10 @@ public:
 
 protected:
 	void paintEvent(QPaintEvent *e) override;
+	/* hidden mid-drag (a tab change): Qt drops the grab, so the release never comes; let go here */
+	void hideEvent(QHideEvent *e) override;
+	/* true while something other than the hand holds the control pressed (the swatch's open picker) */
+	virtual bool holdsPress() const { return false; }
 	/* marks a user change (busy, value text) */
 	void touched();
 	bool showingValue() const;
@@ -148,6 +152,7 @@ protected:
 	QString faceKey() const override;
 	QImage faceImage() const override;
 	QString valueLabel() const override;
+	bool holdsPress() const override { return pickerOpen(); }
 	void mouseReleaseEvent(QMouseEvent *e) override;
 	void mouseDoubleClickEvent(QMouseEvent *e) override;
 

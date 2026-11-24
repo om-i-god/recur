@@ -22,6 +22,7 @@
 #include <QtGui/QKeyEvent>
 #include <QtGui/QMouseEvent>
 #include <QtGui/QPalette>
+#include <QtGui/QWindow>
 #include <QtGui/QWheelEvent>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QStyleFactory>
@@ -650,6 +651,36 @@ void handheld(const QByteArray &kali, const QByteArray &user)
 		mouse(zoom, QEvent::MouseButtonRelease, c + QPointF(0, -20));
 		check(!picked.isEmpty() && during > 0 && zoomSets == during, "keys_and_drag",
 		      QString("picked=%1 sets %2/%3").arg(picked).arg(during).arg(zoomSets));
+	}
+	{
+		/* through the window (real grab logic): a knob hidden mid-drag by ▼ never gets its release; it
+		 * must not stay busy (polls would skip it forever) */
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.applyState(kali);
+		QApplication::processEvents();
+		QWindow *win = p.windowHandle();
+		RcControl *zoom = p.control("zoom");
+		auto winMouse = [&](QEvent::Type t, QPointF pos, Qt::MouseButton b, Qt::MouseButtons held) {
+			QMouseEvent e(t, pos, win->mapToGlobal(pos), b, held, Qt::NoModifier);
+			QApplication::sendEvent(win, &e);
+			QApplication::processEvents();
+		};
+		const QPointF c = zoom->mapTo(&p, QPointF(zoom->width() / 2.0, 20));
+		winMouse(QEvent::MouseButtonPress, c, Qt::LeftButton, Qt::LeftButton);
+		winMouse(QEvent::MouseMove, c + QPointF(0, -10), Qt::NoButton, Qt::LeftButton);
+		const bool grabbed = zoom->busy();
+		key(&p, Qt::Key_Down);
+		QApplication::processEvents();
+		winMouse(QEvent::MouseButtonRelease, c + QPointF(0, -20), Qt::LeftButton, Qt::NoButton);
+		p.press(P::BtnUp);
+		QElapsedTimer t;
+		t.start();
+		while (t.elapsed() < 800)
+			QApplication::processEvents(QEventLoop::AllEvents, 20);
+		check(grabbed && zoom->isVisible() && !zoom->busy(), "hidden_mid_drag_lets_go",
+		      QString("grabbed %1 visible %2 busy %3").arg(grabbed).arg(zoom->isVisible()).arg(zoom->busy()));
 	}
 }
 
