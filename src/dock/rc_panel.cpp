@@ -362,7 +362,17 @@ void RcPanel::mousePressEvent(QMouseEvent *e)
 		/* a row picks; anywhere else on (or off) the screen does nothing */
 		if (m_menu == MenuConfirmDelete)
 			return;
-		for (int i = 0; i < rchh::menuRows(); i++) {
+		const int n = rchh::menuRows();
+		const bool more = m_menuFirst > 0 || m_menuFirst + n < m_menuRows.size();
+		if (more && lp.x() >= rchh::menuArrowX()) {
+			/* the arrow column: ▲ on the top row, ▼ on the bottom row scroll a row; nothing picks there */
+			const bool top = rchh::menuRow(0).contains(lp), bottom = rchh::menuRow(n - 1).contains(lp);
+			if (top || bottom) {
+				scrollMenuBy(top ? -1 : 1);
+				return;
+			}
+		}
+		for (int i = 0; i < n; i++) {
 			const int row = m_menuFirst + i;
 			if (row < m_menuRows.size() && !m_menuRows[row].header && rchh::menuRow(i).contains(lp)) {
 				m_menuCursor = row;
@@ -1077,6 +1087,29 @@ void RcPanel::moveMenuCursor(int delta)
 	if (i >= 0 && i < rows)
 		m_menuCursor = i;
 	scrollMenuToCursor();
+}
+
+/* scroll the list a row; the cursor, if pushed out of view, moves to the nearest real item still shown */
+void RcPanel::scrollMenuBy(int dir)
+{
+	const int n = rchh::menuRows(), rows = (int)m_menuRows.size();
+	const int first = std::clamp(m_menuFirst + dir, 0, std::max(0, rows - n));
+	if (first == m_menuFirst)
+		return;
+	m_menuFirst = first;
+	const int last = std::min(rows, first + n) - 1;
+	if (m_menuCursor >= 0 && m_menuCursor < first) {
+		int c = first;
+		while (c < last && m_menuRows[c].header)
+			c++;
+		m_menuCursor = c;
+	} else if (m_menuCursor > last) {
+		int c = last;
+		while (c > first && m_menuRows[c].header)
+			c--;
+		m_menuCursor = c;
+	}
+	refreshChrome();
 }
 
 void RcPanel::menuPress(Button b)

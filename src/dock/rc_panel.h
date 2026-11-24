@@ -152,6 +152,7 @@ private:
 	void rebuildMenuRows(); /* the rows for m_menu from the current lists; the cursor keeps its value */
 	void menuPress(Button b);
 	void moveMenuCursor(int delta);
+	void scrollMenuBy(int dir);
 	void menuPick(int row);
 	void menuSelect(); /* SELECT / Delete in the preset list */
 	void scrollMenuToCursor();

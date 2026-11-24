@@ -452,15 +452,15 @@ QString RcSwatch::faceKey() const
 	return QString::number(m_color.rgb(), 16);
 }
 
-/* a 14x14 frame (Darkest, or Dark when dimmed) around the real colour in an 8x8 patch, centred where a
- * knob's disc is */
+/* a 14x14 frame (Darkest, or Dark when dimmed) around the real colour in an 8x8 patch, centred on the
+ * face's centre like a knob's disc (even 20 px face, even patch: whole-pixel margins 6|6) */
 QImage RcSwatch::faceImage() const
 {
 	QImage im(rcpx::kFaceSize, rcpx::kFaceSize, QImage::Format_ARGB32);
 	im.fill(Qt::transparent);
 	QPainter p(&im);
-	p.fillRect(4, 4, 14, 14, QColor::fromRgb(rcpx::shade(m_dimmed ? rcpx::Dark : rcpx::Darkest)));
-	p.fillRect(7, 7, 8, 8, QColor(m_color.rgb()));
+	p.fillRect(3, 3, 14, 14, QColor::fromRgb(rcpx::shade(m_dimmed ? rcpx::Dark : rcpx::Darkest)));
+	p.fillRect(6, 6, 8, 8, QColor(m_color.rgb()));
 	return im;
 }
 

@@ -60,6 +60,7 @@ QRect sourceFieldRect(bool empty = false); /* the empty screen shows it higher *
 QRect inputFieldRect();
 int menuRows(); /* list rows that fit */
 QRect menuRow(int i); /* the i-th shown row */
+int menuArrowX();     /* the left edge of the ▲ ▼ column when a list scrolls */
 QRect buttonRect(int btn);
 
 } // namespace rchh

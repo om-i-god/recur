@@ -204,6 +204,19 @@ void pixelControls()
 				off++;
 		}
 	check(patch == 64 && off == 0, "swatch_patch_8x8", QString("patch=%1 off=%2").arg(patch).arg(off));
+	/* centred where a knob's 20x20 face sits: equal margins left/right and top/bottom inside the face area */
+	{
+		const int fx = (RcControl::kCellW - rcpx::kFaceSize) / 2;
+		int x0 = 999, x1 = -1, y0 = 999, y1 = -1;
+		for (int y = 0; y < rcpx::kFaceSize; y++)
+			for (int x = fx; x < fx + rcpx::kFaceSize; x++)
+				if ((sc.pixel(x, y) | 0xff000000u) == 0xffc81e5au) {
+					x0 = std::min(x0, x - fx), x1 = std::max(x1, x - fx);
+					y0 = std::min(y0, y), y1 = std::max(y1, y);
+				}
+		const int ml = x0, mr = rcpx::kFaceSize - 1 - x1, mt = y0, mb = rcpx::kFaceSize - 1 - y1;
+		check(ml == mr && mt == mb, "swatch_centred", QString("l%1 r%2 t%3 b%4").arg(ml).arg(mr).arg(mt).arg(mb));
+	}
 
 	/* the cell is rebuilt only when what it shows changes: a nudge inside one of 32 steps costs nothing */
 	RcKnob st;
@@ -785,6 +798,30 @@ void menus(const QByteArray &kali, const QByteArray &user)
 		const bool top = p.menuFirstRow() == 0 && p.menuCursor() == 1; /* row 0 is the SHIPPED header */
 		check(inView && atEnd && paged && top && rows >= 6, "menu_scrolls",
 		      why + QString(" end %1 paged %2 top %3 rows %4").arg(atEnd).arg(paged).arg(top).arg(rows));
+
+		/* the arrow column: the top/bottom row there scrolls a row, picks nothing, cursor stays on a real item */
+		{
+			picked.clear();
+			for (int i = 0; i < 20; i++)
+				p.press(P::BtnLeft);
+			for (int i = 0; i < 10; i++)
+				p.press(P::BtnDown);
+			const int f0 = p.menuFirstRow();
+			const QRect topR = p.menuRowRect(p.menuFirstRow());
+			const QRect botR = p.menuRowRect(p.menuFirstRow() + rows - 1);
+			click(p, QPoint(topR.right() - 2, topR.center().y()));
+			const int f1 = p.menuFirstRow();
+			const bool upOk = f0 > 0 && f1 == f0 - 1;
+			const QRect botR2 = p.menuRowRect(p.menuFirstRow() + rows - 1);
+			click(p, QPoint(botR2.right() - 2, botR2.center().y()));
+			const int f2 = p.menuFirstRow();
+			const bool downOk = f2 == f1 + 1;
+			const QString cur = p.menuItems().value(p.menuCursor());
+			const bool real = p.menuCursor() >= f2 && p.menuCursor() < f2 + rows && cur != QLatin1String("SHIPPED") &&
+					  cur != QLatin1String("YOURS");
+			check(upOk && downOk && real && picked.isEmpty() && p.menu() == P::MenuPresets, "menu_arrow_column_scrolls",
+			      QString("f0 %1 f1 %2 f2 %3 cursor '%4' picked '%5' menu %6 bot %7").arg(f0).arg(f1).arg(f2).arg(cur, picked).arg(p.menu()).arg(botR.top()));
+		}
 
 		/* B and Escape close; nothing fires */
 		picked.clear();

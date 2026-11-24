@@ -441,6 +441,7 @@ QPoint glidePos() { return kGlide; }
 QRect sourceFieldRect(bool empty) { return empty ? kSourceField.translated(0, -8) : kSourceField; }
 QRect inputFieldRect() { return kInputField; }
 int menuRows() { return kMenuRows; }
+int menuArrowX() { return kMenuRow.left() + kMenuRowWArrows; }
 QRect menuRow(int i) { return kMenuRow.translated(0, i * kMenuRowH); }
 
 QRect buttonRect(int btn)
