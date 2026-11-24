@@ -101,21 +101,23 @@ label() {
 # tile <snap.ppm> <text> <out.png>: one labelled 320x180 tile (black with the name when the snap is missing)
 tile() {
 	if [ -f "$1" ]; then
-		src="-i $1"
+		set -- "$1" "$2" "$3" -i "$1"
 		base="[0]scale=${TW}:${TH}:flags=area,format=rgb24"
 	else
 		echo "contact.sh: no $1, leaving its tile black" >&2
-		src="-f lavfi -i color=black:s=${TW}x${TH}"
+		set -- "$1" "$2" "$3" -f lavfi -i "color=black:s=${TW}x${TH}"
 		base="[0]format=rgb24"
 	fi
+	# $4.. are the ffmpeg input arguments, kept as separate words so paths with spaces work
+	text=$2
+	dest=$3
+	shift 3
 	if [ -n "$font" ]; then
-		# shellcheck disable=SC2086
-		ffmpeg -loglevel error -y $src -frames:v 1 -vf "${base#\[0\]},drawtext=fontfile='$font':text='$2':x=8:y=h-th-10:fontsize=18:fontcolor=white:box=1:boxcolor=black@0.75:boxborderw=5" "$3"
+		ffmpeg -loglevel error -y "$@" -frames:v 1 -vf "${base#\[0\]},drawtext=fontfile='$font':text='$text':x=8:y=h-th-10:fontsize=18:fontcolor=white:box=1:boxcolor=black@0.75:boxborderw=5" "$dest"
 	else
-		label "$2" "$tmp/label.ppm"
-		# shellcheck disable=SC2086
-		ffmpeg -loglevel error -y $src -i "$tmp/label.ppm" -frames:v 1 \
-			-filter_complex "$base[b];[b][1]overlay=6:H-h-6" "$3"
+		label "$text" "$tmp/label.ppm"
+		ffmpeg -loglevel error -y "$@" -i "$tmp/label.ppm" -frames:v 1 \
+			-filter_complex "$base[b];[b][1]overlay=6:H-h-6" "$dest"
 	fi
 }
 

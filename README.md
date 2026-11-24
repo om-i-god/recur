@@ -84,7 +84,7 @@ wherever the glide has got to.
 
 | Patch | What it looks like |
 |-------|--------------------|
-| `default` | Three soft colour orbs circling through fading trails; the plainest feedback loop. |
+| `default` | The classic video-feedback infinity mirror: a bold frame repeating inward as a twisting rainbow tunnel, with orbs spiralling down it. |
 | `kali` | A kaleidoscopic IFS fractal: glowing filaments on black, pulled outward in a rainbow tunnel. |
 | `warp` | Domain-warped noise drawn as bright marbled bands, bleeding and flowing like ink in water. |
 | `mirror` | A kaleidoscope for the input: mirrored wedges spun and drawn in toward the centre; drifting colour orbs with no input. |
@@ -129,8 +129,7 @@ Recur source is not used as its input.
 
 **Resolution** sets the internal render size, independent of the source's size on the canvas: 540p,
 720p, 1080p, match canvas, or custom (up to 4096 on each side). 720p is the default, and every patch
-is built to render within 8 ms per frame there. Use 1080p for lighter patches (the default patch is the
-lightest).
+is built to render within 8 ms per frame there; lighter patches also run well at 1080p.
 
 **Transparency** is an optional output mode: tick *Transparent dark areas* and set *Threshold* and
 *Softness* to turn dark areas transparent, so the source can be keyed over other scenes. Output is
