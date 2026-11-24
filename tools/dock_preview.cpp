@@ -121,10 +121,10 @@ void drag(QWidget *w, double dy, Qt::KeyboardModifiers mods = Qt::NoModifier)
 	mouse(w, QEvent::MouseButtonRelease, c + QPointF(0, dy), mods);
 }
 
-void wheel(QWidget *w, int angle)
+void wheel(QWidget *w, int angle, Qt::ScrollPhase phase = Qt::NoScrollPhase)
 {
 	const QPointF c(w->width() / 2.0, 20);
-	QWheelEvent e(c, w->mapToGlobal(c), QPoint(), QPoint(0, angle), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+	QWheelEvent e(c, w->mapToGlobal(c), QPoint(), QPoint(0, angle), Qt::NoButton, Qt::NoModifier, phase, false);
 	QApplication::sendEvent(w, &e);
 }
 
@@ -195,6 +195,11 @@ void interact(const QByteArray &kali, const QByteArray &plasma, const QByteArray
 		wheel(tunnel, 40);
 		check(std::fabs(mid - before - 0.001) < 1e-6 && std::fabs(tunnel->value() - before - 0.002) < 1e-6,
 		      "trackpad_wheel_whole_notches", QString::number(tunnel->value() - before));
+		/* the trackpad's coasting after the finger lifts does not turn the knob */
+		const double lifted = tunnel->value();
+		wheel(tunnel, 120, Qt::ScrollMomentum);
+		wheel(tunnel, 120, Qt::ScrollMomentum);
+		check(tunnel->value() == lifted, "trackpad_momentum_ignored", QString::number(tunnel->value() - lifted));
 	}
 
 	const int rebuilds = p.patchRebuilds();

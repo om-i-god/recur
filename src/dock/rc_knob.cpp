@@ -440,6 +440,11 @@ void RcKnob::mouseDoubleClickEvent(QMouseEvent *e)
 
 void RcKnob::wheelEvent(QWheelEvent *e)
 {
+	/* a trackpad keeps scrolling after the finger lifts: that coasting must not turn the knob */
+	if (e->phase() == Qt::ScrollMomentum) {
+		e->accept();
+		return;
+	}
 	/* Shift turns a mouse wheel horizontal on macOS: take whichever axis moved */
 	const QPoint a = e->angleDelta();
 	const int d = a.y() ? a.y() : a.x();
