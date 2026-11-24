@@ -293,6 +293,12 @@ bool RcPanel::handleKey(QKeyEvent *e)
 		menuPress(BtnB);
 		return true;
 	}
+	/* Return in a list picks the row, as A does; in the delete confirm it stays START (ignored): only A deletes */
+	if (m_menu != MenuNone && m_menu != MenuConfirmDelete &&
+	    (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter)) {
+		press(BtnA);
+		return true;
+	}
 	Button b;
 	if (m_menu != MenuNone && e->key() == Qt::Key_Delete) {
 		press(BtnSelect);

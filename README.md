@@ -55,7 +55,7 @@ reads is dimmed.
 | --- | --- | --- |
 | D-pad ◀ ▶ | Left / Right | previous / next preset |
 | D-pad ▲ ▼ | Up / Down | previous / next page |
-| A | X | save into the selected user preset (on a shipped preset: save as) |
+| A | X | save into the selected user preset (on a shipped preset: save as); on SETUP, open the source list |
 | B | Z | revert every knob to the preset |
 | START | Return | save as, under a name you choose (asks before replacing one) |
 | SELECT | Backspace | show the patch code (in the preset menu: delete the current user preset) |
@@ -67,7 +67,7 @@ picker, and integer controls snap.
 
 **Presets.** The name bar shows the current preset, with a dot after it once a knob has moved it.
 Click the name bar for the preset menu, which lists your presets and the shipped ones in separate
-sections. In the menu, ▲ ▼ move, A picks and B closes. With the current user preset highlighted,
+sections. In the menu, ▲ ▼ move, A (or **Return**) picks and B (or **Escape**) closes. With the current user preset highlighted,
 **SELECT** or **Delete** removes it after a confirm (A deletes, B backs out); on another of your
 presets, **SELECT** picks it and leaves the menu open.
 

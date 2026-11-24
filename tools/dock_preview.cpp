@@ -788,6 +788,43 @@ void menus(const QByteArray &kali, const QByteArray &user)
 		QString bad;
 		check(onPalette(p.grab(p.screenRect()).toImage(), &bad), "menu_pixels_on_palette", bad);
 	}
+	/* Return / Enter in an open list picks (as A); in the delete confirm only A confirms, Return does nothing */
+	{
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.applyState(user);
+		QApplication::processEvents();
+		QString picked;
+		int deletes = 0, saveAs = 0, saves = 0;
+		p.onPreset = [&](const QString &id) { picked = id; };
+		p.onDelete = [&] { deletes++; };
+		p.onSaveAs = [&] { saveAs++; };
+		p.onSave = [&] { saves++; };
+		click(p, p.nameBarRect().center());
+		p.press(P::BtnSelect); /* the current user preset: asks */
+		const bool asks = p.menu() == P::MenuConfirmDelete;
+		key(&p, Qt::Key_Return);
+		key(&p, Qt::Key_Enter);
+		const bool stillAsks = p.menu() == P::MenuConfirmDelete && deletes == 0;
+		p.press(P::BtnB);
+		p.press(P::BtnB); /* back to the list, then closed */
+		click(p, p.nameBarRect().center());
+		p.press(P::BtnDown);
+		const QString want = p.menuItems().value(p.menuCursor());
+		key(&p, Qt::Key_Return);
+		const bool byReturn = p.menu() == P::MenuNone && !picked.isEmpty() && p.presetName() == want;
+		const QString first = picked;
+		picked.clear();
+		click(p, p.nameBarRect().center());
+		p.press(P::BtnDown);
+		key(&p, Qt::Key_Enter);
+		const bool byEnter = p.menu() == P::MenuNone && !picked.isEmpty() && picked != first;
+		check(asks && stillAsks && byReturn && byEnter && deletes == 0 && saveAs == 0 && saves == 0,
+		      "menu_return_picks_confirm_ignores",
+		      QString("asks %1 still %2 return %3(%4) enter %5(%6) deletes %7 saveAs %8 saves %9")
+			      .arg(asks).arg(stillAsks).arg(byReturn).arg(first).arg(byEnter).arg(picked).arg(deletes).arg(saveAs).arg(saves));
+	}
 	{
 		RcPanel p;
 		p.resize(320, 520);

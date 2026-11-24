@@ -83,7 +83,7 @@ public:
 	void press(Button b);
 	/* the in-screen menu: the name bar opens the presets (YOURS, SHIPPED), SETUP's fields (or A there) the
 	 * source and input lists. While one is open the buttons drive it: ▲ ▼ (and the wheel) move the cursor,
-	 * ◀ ▶ page, A or a click on a row picks, B / Escape close, SELECT / Delete on the current user preset
+	 * ◀ ▶ page, A, Return or a click on a row picks, B / Escape close, SELECT / Delete on the current user preset
 	 * asks to delete it (A = yes). menuItems() are the rows (section headers included; the cursor skips
 	 * them), menuFirstRow() the top one shown. */
 	int menu() const { return m_menu; }
