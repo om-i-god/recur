@@ -4,12 +4,14 @@
  * user's typing does (onCodeEdited, debounced 250 ms).
  *
  * Echo-safe sync: the dock polls the source's code back into setCode(). While the user typed in the last
- * second every incoming text is ignored (it is either what the editor sent or an older version), and
- * text equal to what is shown is always a no-op, so text, cursor and undo never jump under the hand. */
+ * second, incoming text that the editor itself sent in that burst is ignored, and text equal to what is
+ * shown is always a no-op, so text, cursor and undo never jump under the hand. Any other text (a preset
+ * change, Revert) is applied at once. */
 #pragma once
 
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QString>
+#include <QtCore/QStringList>
 #include <QtCore/QTimer>
 #include <QtWidgets/QWidget>
 
@@ -23,7 +25,9 @@ class RcCodeEditor : public QWidget {
 public:
 	explicit RcCodeEditor(QWidget *parent = nullptr); /* a Qt::Window whether or not a parent is given */
 
-	void setCode(const QString &code); /* from the source; never fires onCodeEdited */
+	/* from the source; never fires onCodeEdited. true = applied or already shown, false = ignored as an echo
+	 * of text this editor sent during the current typing burst */
+	bool setCode(const QString &code);
 	void setError(const QString &err); /* "" = OK */
 	void setTitle(const QString &presetName);
 	void setBound(bool bound); /* false: read-only, status "NO RECUR SOURCE", no writes */
@@ -42,13 +46,14 @@ private:
 	void refreshStatus();
 	void jumpToError();
 	void flushEdit();
+	void resetTyping();
 
 	QPlainTextEdit *m_edit = nullptr;
 	QLabel *m_status = nullptr;
 	QPushButton *m_revert = nullptr, *m_save = nullptr, *m_saveAs = nullptr;
 	QTimer m_debounce;
 	QElapsedTimer m_typed; /* last user keystroke; invalid until the first */
-	QString m_lastEmitted;
+	QStringList m_emitted; /* texts sent since the typing burst began */
 	QString m_error;
 	bool m_bound = true;
 	bool m_applying = false; /* setCode is writing the document */

@@ -24,7 +24,7 @@ const QColor kDarkest(0x0f, 0x38, 0x0f), kDark(0x30, 0x62, 0x30), kLight(0x8b, 0
 const QColor kLed(0xe0, 0x30, 0x4a);
 const QColor kLineBand(0x17, 0x44, 0x15), kErrorBand(0x5e, 0x15, 0x35), kCommentCol(0x6f, 0x8c, 0x0f);
 
-/* Built-ins, read from data/patch/prelude.effect: the engine uniforms and helpers a patch can use, and the
+/* Built-ins, hard-coded from data/patch/prelude.effect (not loaded at runtime): the engine uniforms and helpers a patch can use, and the
  * GLSL aliases the prelude #defines. */
 const char *const kBuiltins[] = {
 	"ViewProj", "prevTex", "genTex", "inputTex", "zoom", "rotate", "decay", "hueShift", "saturation", "inputMix",
@@ -242,6 +242,7 @@ public:
 	}
 
 	int errorLine = 0;
+	std::function<void()> onSave;
 
 protected:
 	void resizeEvent(QResizeEvent *ev) override
@@ -254,6 +255,11 @@ protected:
 	void keyPressEvent(QKeyEvent *ev) override
 	{
 		const bool ctrl = ev->modifiers() & Qt::ControlModifier;
+		if (ctrl && ev->key() == Qt::Key_S) {
+			if (onSave)
+				onSave();
+			return;
+		}
 		if (!isReadOnly()) {
 			if (ctrl && ev->key() == Qt::Key_Slash) {
 				toggleComment();
@@ -299,7 +305,7 @@ private:
 			const QString t = bl.text();
 			if (!t.trimmed().isEmpty()) {
 				any = true;
-				if (!t.startsWith(QStringLiteral("//")))
+				if (!t.trimmed().startsWith(QStringLiteral("//")))
 					allCommented = false;
 			}
 			if (bl == last || !bl.next().isValid())
@@ -311,10 +317,15 @@ private:
 			const QString t = bl.text();
 			QTextCursor e(bl);
 			if (remove) {
-				if (t.startsWith(QStringLiteral("// ")))
-					e.setPosition(bl.position() + 3, QTextCursor::KeepAnchor), e.removeSelectedText();
-				else if (t.startsWith(QStringLiteral("//")))
-					e.setPosition(bl.position() + 2, QTextCursor::KeepAnchor), e.removeSelectedText();
+				int i = 0;
+				while (i < t.size() && (t[i] == QLatin1Char(' ') || t[i] == QLatin1Char('\t')))
+					i++;
+				if (t.mid(i).startsWith(QStringLiteral("//"))) {
+					const int n = t.mid(i).startsWith(QStringLiteral("// ")) ? 3 : 2;
+					e.setPosition(bl.position() + i);
+					e.setPosition(bl.position() + i + n, QTextCursor::KeepAnchor);
+					e.removeSelectedText();
+				}
 			} else if (!t.trimmed().isEmpty()) {
 				e.insertText(QStringLiteral("// "));
 			}
@@ -356,6 +367,12 @@ RcCodeEditor::RcCodeEditor(QWidget *parent) : QWidget(parent, Qt::Window)
 		"#rcCodeRoot { background: #c4c0b8; }"
 		"#rcCodeFrame { background: #4a4a5a; border-radius: 6px; }"
 		"#rcCodeStatus { background: #0f380f; color: #9bbc0f; border: 2px solid #4a4a5a; padding: 3px 8px; }"
+		"QScrollBar { background: #306230; border: none; }"
+		"QScrollBar:vertical { width: 14px; } QScrollBar:horizontal { height: 14px; }"
+		"QScrollBar::handle { background: #8bac0f; border-radius: 3px; min-height: 24px; min-width: 24px; margin: 2px; }"
+		"QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; background: none; }"
+		"QScrollBar::add-page, QScrollBar::sub-page { background: #306230; }"
+		"QAbstractScrollArea::corner { background: #306230; }"
 		"QPushButton { background: #9d988f; color: #2c2c34; border: 2px solid #4a4a5a; border-radius: 4px;"
 		" padding: 4px 14px; font-weight: bold; }"
 		"QPushButton:pressed { background: #4a4a5a; color: #c4c0b8; }"
@@ -371,6 +388,7 @@ RcCodeEditor::RcCodeEditor(QWidget *parent) : QWidget(parent, Qt::Window)
 	fl->setContentsMargins(5, 5, 5, 5);
 	auto *edit = new CodeEdit(frame);
 	m_edit = edit;
+	edit->onSave = [this] { if (m_bound && onSave) onSave(); };
 	new Highlighter(edit->document());
 	fl->addWidget(edit);
 	root->addWidget(frame, 1);
@@ -397,9 +415,9 @@ RcCodeEditor::RcCodeEditor(QWidget *parent) : QWidget(parent, Qt::Window)
 	row->addWidget(m_save);
 	row->addWidget(m_saveAs);
 	root->addLayout(row);
-	QObject::connect(m_revert, &QPushButton::clicked, this, [this] { if (onRevert) onRevert(); });
+	QObject::connect(m_revert, &QPushButton::clicked, this, [this] { resetTyping(); if (onRevert) onRevert(); });
 	QObject::connect(m_save, &QPushButton::clicked, this, [this] { if (onSave) onSave(); });
-	QObject::connect(m_saveAs, &QPushButton::clicked, this, [this] { if (onSaveAs) onSaveAs(); });
+	QObject::connect(m_saveAs, &QPushButton::clicked, this, [this] { resetTyping(); if (onSaveAs) onSaveAs(); });
 
 	m_debounce.setSingleShot(true);
 	m_debounce.setInterval(250);
@@ -415,26 +433,38 @@ RcCodeEditor::RcCodeEditor(QWidget *parent) : QWidget(parent, Qt::Window)
 	refreshStatus();
 }
 
+void RcCodeEditor::resetTyping()
+{
+	m_typed.invalidate();
+	m_emitted.clear();
+}
+
 void RcCodeEditor::flushEdit()
 {
 	if (!m_bound)
 		return;
-	m_lastEmitted = code();
+	const QString t = code();
+	if (!m_emitted.contains(t))
+		m_emitted.append(t);
 	if (onCodeEdited)
-		onCodeEdited(m_lastEmitted);
+		onCodeEdited(t);
 }
 
 QString RcCodeEditor::code() const { return m_edit->toPlainText(); }
 
 int RcCodeEditor::errorLine() const { return static_cast<CodeEdit *>(m_edit)->errorLine; }
 
-void RcCodeEditor::setCode(const QString &t)
+bool RcCodeEditor::setCode(const QString &t)
 {
 	if (t == code())
-		return;
-	/* the user typed a moment ago: whatever comes back is what we sent or older, never newer */
-	if (m_typed.isValid() && m_typed.elapsed() < 1000)
-		return;
+		return true;
+	if (m_typed.isValid() && m_typed.elapsed() >= 1000) {
+		m_typed.invalidate();
+		m_emitted.clear();
+	}
+	/* the user typed a moment ago: text we sent ourselves coming back is an echo, never news */
+	if (m_typed.isValid() && m_emitted.contains(t))
+		return false;
 	QTextCursor cur = m_edit->textCursor();
 	const int line = cur.blockNumber(), col = cur.positionInBlock();
 	const int scroll = m_edit->verticalScrollBar()->value();
@@ -442,12 +472,12 @@ void RcCodeEditor::setCode(const QString &t)
 	m_applying = true;
 	m_edit->setPlainText(t); /* clears undo history */
 	m_applying = false;
-	m_lastEmitted = t;
 	QTextBlock b = m_edit->document()->findBlockByNumber(qMin(line, m_edit->blockCount() - 1));
 	QTextCursor nc(b);
 	nc.setPosition(b.position() + qMin(col, qMax(0, b.length() - 1)));
 	m_edit->setTextCursor(nc);
 	m_edit->verticalScrollBar()->setValue(scroll);
+	return true;
 }
 
 void RcCodeEditor::setError(const QString &err)
@@ -489,9 +519,6 @@ void RcCodeEditor::refreshStatus()
 		col = kLed;
 	}
 	m_status->setText(text);
-	QPalette p = m_status->palette();
-	p.setColor(QPalette::WindowText, col);
-	m_status->setPalette(p);
 	m_status->setStyleSheet(QStringLiteral("color: %1;").arg(col.name()));
 }
 

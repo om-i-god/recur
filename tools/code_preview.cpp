@@ -116,16 +116,29 @@ int main(int argc, char **argv)
 	ed.setCode(edited);
 	check(ed.code() == edited && te->textCursor().position() == curPos && te->document()->isUndoAvailable(),
 	      "echo of own text is a no-op");
-	ed.setCode(QStringLiteral("float a;\nfloat b;"));
-	check(ed.code() == edited && te->textCursor().position() == curPos && te->document()->isUndoAvailable(),
-	      "older text ignored while typing");
+	/* a second burst: the first emitted text is then an older emitted text */
+	typeText(te, "q");
+	pump(400);
+	const QString edited2 = ed.code();
+	check(edits == 2 && edited2 != edited, "second burst emits");
+	check(!ed.setCode(edited) && ed.code() == edited2 && te->document()->isUndoAvailable(),
+	      "older emitted text ignored while typing");
+	check(ed.setCode(edited2), "setCode of shown text returns true");
+	/* a text we never sent (a Revert) is applied at once, even right after typing */
+	typeText(te, "w");
+	check(ed.setCode(QStringLiteral("reverted\ntext")) && ed.code() == QStringLiteral("reverted\ntext") &&
+		      !te->document()->isUndoAvailable(),
+	      "foreign text applied within 1 s, clears undo");
+	pump(400);
+	check(edits == 2, "applied text not re-emitted");
+	ed.setCode(edited2);
 	pump(1100);
 	te->moveCursor(QTextCursor::End);
 	ed.setCode(QStringLiteral("a\nb\nc\nd"));
 	check(ed.code() == QStringLiteral("a\nb\nc\nd") && !te->document()->isUndoAvailable(), "replace after 1 s clears undo");
 	check(te->textCursor().blockNumber() == 1 || te->textCursor().blockNumber() == 3, "replace keeps line (clamped)",
 	      QString::number(te->textCursor().blockNumber()));
-	check(edits == 1, "replace does not emit");
+	check(edits == 2, "replace does not emit");
 
 	/* cursor line kept */
 	ed.setCode(QStringLiteral("1\n2\n3\n4\n5\n6"));
@@ -186,6 +199,22 @@ int main(int argc, char **argv)
 		key(te, Qt::Key_Slash, Qt::ControlModifier, QStringLiteral("/"));
 		check(te->toPlainText() == QStringLiteral("aa\nbb\ncc"), "Ctrl+/ uncomments", te->toPlainText());
 	}
+
+	/* Ctrl+S saves */
+	{
+		int saved = 0;
+		ed.onSave = [&] { saved++; };
+		key(te, Qt::Key_S, Qt::ControlModifier, QStringLiteral("s"));
+		check(saved == 1 && te->toPlainText() == QStringLiteral("aa\nbb\ncc"), "Ctrl+S calls onSave");
+		ed.onSave = nullptr;
+	}
+	/* indented commented line */
+	pump(1100);
+	ed.setCode(QStringLiteral("\t// aa\n\t//bb"));
+	te->selectAll();
+	key(te, Qt::Key_Slash, Qt::ControlModifier, QStringLiteral("/"));
+	check(te->toPlainText() == QStringLiteral("\taa\n\tbb"), "Ctrl+/ uncomments indented lines", te->toPlainText());
+	ed.setCode(QStringLiteral("aa\nbb\ncc"));
 
 	/* unbound */
 	pump(1100);
