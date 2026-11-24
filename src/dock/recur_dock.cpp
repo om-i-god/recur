@@ -869,8 +869,11 @@ private:
 	{
 		m_pending.clear();
 		m_flush.stop();
-		/* the editor must take the reverted code even if the settings hold what it was last fed */
+		/* the editor must take the reverted code even if the settings hold what it was last fed, and its
+		 * typing not yet sent must not go out after the revert (panel B / Z as well as its own Revert) */
 		m_fedCodeValid = false;
+		if (m_editor)
+			m_editor->dropPendingEdit();
 		if (obs_source_t *s = source()) {
 			obs_data_t *st = obs_source_get_settings(s);
 			const char *c = obs_data_get_string(st, "code");

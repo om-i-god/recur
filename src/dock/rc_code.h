@@ -33,6 +33,8 @@ public:
 	void setBound(bool bound); /* false: read-only, status "NO RECUR SOURCE", no writes */
 
 	QString code() const;
+	/* drop typing not yet sent (the debounce) and end the typing burst; for a revert from elsewhere */
+	void dropPendingEdit() { resetTyping(); }
 	int errorLine() const; /* 1-based user line from the error, 0 = none */
 	QPlainTextEdit *textEdit() const { return m_edit; }
 

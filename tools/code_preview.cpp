@@ -249,6 +249,13 @@ int main(int argc, char **argv)
 		br->click();
 		pump(400);
 		check(edits == 0 && rv == 2, "revert drops the pending edit", QString::number(edits));
+		/* a revert from elsewhere (the dock's B): dropPendingEdit cancels the pending debounce */
+		pump(1100);
+		typeText(te, "s");
+		pump(100);
+		ed.dropPendingEdit();
+		pump(400);
+		check(edits == 0, "dropPendingEdit cancels the pending edit", QString::number(edits));
 	}
 
 	/* PNGs */
