@@ -7,7 +7,7 @@ OBS_VERSION="${OBS_VERSION:-33.0.1}"
 mkdir -p deps
 if [ ! -d deps/obs-studio ]; then
   git clone -q --depth 1 --branch "$OBS_VERSION" --filter=blob:none --sparse https://github.com/obsproject/obs-studio.git deps/obs-studio
-  git -C deps/obs-studio sparse-checkout set libobs cmake frontend/api
+  git -C deps/obs-studio sparse-checkout set libobs cmake frontend/api deps/w32-pthreads
 fi
 [ -d deps/simde ] || git clone -q --depth 1 --branch v0.8.2 https://github.com/simd-everywhere/simde.git deps/simde
 # obs-frontend-api headers (added after first fetch: extend an existing sparse checkout)
@@ -21,10 +21,17 @@ if [ ! -f deps/obs-studio/frontend/api/obs-frontend-api.h ]; then
   echo "error: deps/obs-studio lacks frontend/api/obs-frontend-api.h (delete deps/obs-studio and rerun)" >&2
   exit 1
 fi
-# Qt 6 headers for the dock. MUST match the major.minor of OBS.app's bundled Qt (OBS 33.0.1 ships 6.11.1);
+# pthread.h for Windows (libobs's util/threading.h includes it; OBS ships w32-pthreads.dll)
+if [ ! -f deps/obs-studio/deps/w32-pthreads/pthread.h ]; then
+  if ! git -C deps/obs-studio sparse-checkout add deps/w32-pthreads; then
+    echo "error: could not add deps/w32-pthreads to deps/obs-studio (delete deps/obs-studio and rerun)" >&2
+    exit 1
+  fi
+fi
+# Qt 6 headers for the dock (macOS; Windows CI downloads windows-deps-qt6 itself). MUST match the major.minor of OBS.app's bundled Qt (OBS 33.0.1 ships 6.11.1);
 # the obs-deps qt6 build below is Qt 6.11.1. Only headers are used: the dock links OBS.app's own frameworks.
 QT_DEPS_TAG="${QT_DEPS_TAG:-2026-06-25}"
-if [ ! -d deps/qt6/lib/QtCore.framework ]; then
+if [ "$(uname)" = "Darwin" ] && [ ! -d deps/qt6/lib/QtCore.framework ]; then
   QT_URL="https://github.com/obsproject/obs-deps/releases/download/$QT_DEPS_TAG/macos-deps-qt6-$QT_DEPS_TAG-arm64.tar.xz"
   QT_TMP="$(mktemp -d)"
   trap 'rm -rf "$QT_TMP"' EXIT

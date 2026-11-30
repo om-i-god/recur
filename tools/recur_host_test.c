@@ -12,7 +12,8 @@
  * per-frame times; RECUR_PRESET_FRAMES=n renders n frames (default 15) after each preset in presets_apply
  * before its snap (preset_<stem>.ppm); RECUR_PRESET_ONLY=text limits it to the ids containing text;
  * RECUR_STATE_DUMP=1 also writes each preset's raw recur_state JSON to <out_dir>/state_<stem>.json (the dock
- * preview's fixtures).
+ * preview's fixtures). RECUR_NO_BUDGET=1 skips the 8 ms frame budget (a software GPU, or OBS running alongside):
+ * every patch must still compile, render and move.
  */
 #include <obs.h>
 #include <obs-module.h>
@@ -1132,7 +1133,7 @@ static int run_patch(const char *name, const char *input, const char *snap, doub
 		snprintf(why, wn, "blank frame (sum30 %ld, sum120 %ld)", f30.sum, f120.sum);
 	else if (frame_diff_pct(&f30, &f120) <= 1.0)
 		snprintf(why, wn, "frames 30 and 120 barely differ (%.3f%% of max)", frame_diff_pct(&f30, &f120));
-	else if (*mean_ms > PATCH_BUDGET_MS) {
+	else if (*mean_ms > PATCH_BUDGET_MS && !getenv("RECUR_NO_BUDGET")) {
 		snprintf(why, wn, "mean frame %.2f ms (median %.2f) over the %.1f ms budget", *mean_ms, *median_ms,
 			 PATCH_BUDGET_MS);
 		rc = 1;
@@ -1283,7 +1284,10 @@ static void case_all_patches(void)
 	obs_set_output_source(0, src);
 	if (bad)
 		FAILF(c, "%d failures (%d patches found)", bad, n);
-	printf("PASS %s (%d patches within %.1f ms)\n", c, n, PATCH_BUDGET_MS);
+	if (getenv("RECUR_NO_BUDGET"))
+		printf("PASS %s (%d patches; frame budget not checked: RECUR_NO_BUDGET)\n", c, n);
+	else
+		printf("PASS %s (%d patches within %.1f ms)\n", c, n, PATCH_BUDGET_MS);
 }
 
 /* fraction of pixels in columns [x0, x1) whose brightest channel is above `lo` (or, with lo < 0,
@@ -2435,8 +2439,13 @@ int main(int argc, char **argv)
 	char bin[1024], data[1024];
 #ifdef _WIN32
 	/* libobs names a module after the text past the last '/', as OBS's own loader passes it */
-	snprintf(bin, sizeof(bin), "%s/obs-plugins/64bit/image-source.dll", root);
-	snprintf(data, sizeof(data), "%s/data/obs-plugins/image-source", root);
+	/* OBS 33+: core/<module>/<module>.dll + data; older: obs-plugins/64bit + data/obs-plugins/<module> */
+	snprintf(bin, sizeof(bin), "%s/core/image-source/image-source.dll", root);
+	snprintf(data, sizeof(data), "%s/core/image-source/data", root);
+	if (!os_file_exists(bin)) {
+		snprintf(bin, sizeof(bin), "%s/obs-plugins/64bit/image-source.dll", root);
+		snprintf(data, sizeof(data), "%s/data/obs-plugins/image-source", root);
+	}
 	load(bin, data); /* color_source_v3 for input_late */
 	snprintf(bin, sizeof(bin), "%s", plugin);
 	snprintf(data, sizeof(data), "%s", getenv("RECUR_DATA") ? getenv("RECUR_DATA") : "data");

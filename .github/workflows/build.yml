@@ -1,0 +1,142 @@
+name: build
+
+on:
+  push:
+    branches: [main, windows]  # windows: CI iteration on the port branch (drop before merging)
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+env:
+  OBS_VERSION: "33.0.1"
+  QT_DEPS_TAG: "2026-06-25"
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Fetch OBS headers
+        shell: bash
+        run: sh tools/fetch-deps.sh
+
+      - name: Fetch OBS for Windows (obs.dll, obs-frontend-api.dll, w32-pthreads.dll, Qt dlls + runtime for the tests)
+        shell: pwsh
+        run: |
+          $v = $env:OBS_VERSION
+          curl.exe -sSfL -o obs.zip "https://github.com/obsproject/obs-studio/releases/download/$v/OBS-Studio-$v-Windows-x64.zip"
+          Expand-Archive obs.zip -DestinationPath obs
+          $dll = Get-ChildItem -Recurse obs -Filter obs.dll | Where-Object { $_.Directory.Name -eq "64bit" } | Select-Object -First 1
+          if (-not $dll) { throw "obs.dll not found in the OBS zip" }
+          "OBS_ROOT=$($dll.Directory.Parent.Parent.FullName)" | Out-File -Append $env:GITHUB_ENV
+          "OBS_BIN=$($dll.Directory.FullName)" | Out-File -Append $env:GITHUB_ENV
+          foreach ($n in "obs-frontend-api.dll", "w32-pthreads.dll", "Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll") {
+            if (-not (Test-Path (Join-Path $dll.Directory $n))) { throw "$n not found beside obs.dll" }
+          }
+
+      - name: Qt 6 headers + import libraries (obs-deps, same Qt as OBS)
+        shell: pwsh
+        run: |
+          $t = $env:QT_DEPS_TAG
+          curl.exe -sSfL -o qt6.zip "https://github.com/obsproject/obs-deps/releases/download/$t/windows-deps-qt6-$t-x64.zip"
+          Expand-Archive qt6.zip -DestinationPath deps\qt6-win
+          $lib = Get-ChildItem -Recurse deps\qt6-win -Filter Qt6Widgets.lib | Select-Object -First 1
+          if (-not $lib) { throw "Qt6Widgets.lib not found in windows-deps-qt6" }
+          $root = $lib.Directory.Parent.FullName
+          if (-not (Test-Path "$root\include\QtWidgets\QWidget")) { throw "Qt include/ not beside lib/ in $root" }
+          "QT_DIR=$root" | Out-File -Append $env:GITHUB_ENV
+          $off = Get-ChildItem -Recurse deps\qt6-win -Filter qoffscreen.dll | Select-Object -First 1
+          if ($off) { "QT_OFFSCREEN=$($off.Directory.FullName)" | Out-File -Append $env:GITHUB_ENV }
+          else { Write-Host "no qoffscreen.dll in windows-deps-qt6" }
+
+      - name: Import libraries for obs.dll, obs-frontend-api.dll and w32-pthreads.dll
+        shell: pwsh
+        run: |
+          tools/make-obs-lib.ps1 -Dll "$env:OBS_BIN\obs.dll" -Out deps\obs.lib
+          tools/make-obs-lib.ps1 -Dll "$env:OBS_BIN\obs-frontend-api.dll" -Out deps\obs-frontend-api.lib -Library obs-frontend-api
+          tools/make-obs-lib.ps1 -Dll "$env:OBS_BIN\w32-pthreads.dll" -Out deps\w32-pthreads.lib -Library w32-pthreads
+
+      - name: Build (MSVC, dock required)
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DOBS_LIB="$PWD\deps\obs.lib" `
+            -DPTHREADS_LIB="$PWD\deps\w32-pthreads.lib" -DFRONTEND_LIB="$PWD\deps\obs-frontend-api.lib" `
+            -DQT_DIR="$env:QT_DIR" -DRECUR_BUILD_DOCK=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build --config Release -- /m
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dumpbin /nologo /dependents build\stage\recur\recur.dll
+
+      - name: Core tests
+        shell: pwsh
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Dock, code editor and pixel kit offscreen (OBS's Qt)
+        shell: pwsh
+        run: |
+          $ws = $env:GITHUB_WORKSPACE
+          foreach ($t in "dock_preview", "code_preview", "pixel_test") { Copy-Item build\Release\$t.exe $env:OBS_BIN\ }
+          $env:QT_QPA_PLATFORM = "offscreen"
+          if ($env:QT_OFFSCREEN) { $env:QT_QPA_PLATFORM_PLUGIN_PATH = $env:QT_OFFSCREEN }
+          Push-Location $env:OBS_BIN
+          $bad = 0
+          .\dock_preview.exe "$ws\tools\dock_fixtures" "$ws\out\dock_preview_png"; if ($LASTEXITCODE -ne 0) { $bad++ }
+          .\code_preview.exe "$ws\data\patches\cells.glsl" "$ws\out\code_preview_png"; if ($LASTEXITCODE -ne 0) { $bad++ }
+          .\pixel_test.exe "$ws\out\pixel_test_png"; if ($LASTEXITCODE -ne 0) { $bad++ }
+          Pop-Location
+          if ($bad) { throw "$bad offscreen Qt test(s) failed" }
+
+      - name: Every patch and preset in real OBS (D3D11 compiles each effect; headless, software GPU)
+        shell: pwsh
+        env:
+          RECUR_NO_BUDGET: "1"
+        run: |
+          $ws = $env:GITHUB_WORKSPACE
+          $env:RECUR_DATA = "$ws\build\stage\recur\data"
+          Copy-Item build\Release\recur_host_test.exe $env:OBS_BIN\
+          New-Item -ItemType Directory -Force "$ws\out\host" | Out-Null
+          Push-Location $env:OBS_BIN
+          .\recur_host_test.exe "$ws\build\stage\recur\recur.dll" "$ws\out\host"
+          $code = $LASTEXITCODE
+          Pop-Location
+          exit $code
+
+      - name: Package
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force pkg | Out-Null
+          Copy-Item -Recurse build\stage\recur pkg\
+          Copy-Item tools\install.ps1 pkg\
+          Copy-Item README.md pkg\
+          Compress-Archive -Path pkg\* -DestinationPath recur-windows-x64.zip
+
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: recur-windows-x64
+          path: recur-windows-x64.zip
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frames-windows
+          path: |
+            out/
+            !out/host/obs-config/
+          if-no-files-found: ignore
+
+      - name: Attach to release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: recur-windows-x64.zip
