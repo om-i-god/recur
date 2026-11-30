@@ -218,26 +218,33 @@ static frame run_frames(obs_source_t *src, int n)
 	return run_frames_counted(src, n, NULL);
 }
 
-/* Waits `sec` of wall time with no render of the source (OBS's video thread keeps ticking it), running
+/* OBS's video clock (ns): what the source's ticks are timed by. While the video thread lags (a software GPU)
+ * it falls behind wall time, so timing windows are measured on it, not on os_gettime_ns(). */
+static uint64_t obs_now(void)
+{
+	return obs_get_video_frame_time();
+}
+
+/* Waits `sec` of OBS's clock with no render of the source (OBS's video thread keeps ticking it), running
  * queued UI tasks: for timing windows a slow GPU would overshoot if they were counted in frames. */
 static void wait_s(double sec)
 {
-	uint64_t end = os_gettime_ns() + (uint64_t)(sec * 1e9);
-	while (os_gettime_ns() < end)
+	uint64_t end = obs_now() + (uint64_t)(sec * 1e9);
+	while (obs_now() < end)
 		pace();
 }
 
-/* Renders frames for `sec` of wall time (at least one); returns the last one kept. Frame counts assume
- * 60 fps; on a software GPU a frame can take a few hundred ms, and the source's clocks are wall time. */
+/* Renders frames for `sec` of OBS's clock (at least one); returns the last one kept. Frame counts assume
+ * 60 fps; on a software GPU a frame can take a few hundred ms, and the source's clocks are OBS's. */
 static frame run_for(obs_source_t *src, double sec)
 {
-	uint64_t end = os_gettime_ns() + (uint64_t)(sec * 1e9);
+	uint64_t end = obs_now() + (uint64_t)(sec * 1e9);
 	frame last = {0};
 	do {
 		pace();
 		frame_free(&last);
 		last = render(src, 1);
-	} while (os_gettime_ns() < end);
+	} while (obs_now() < end);
 	return last;
 }
 
@@ -831,7 +838,7 @@ static void case_hue_phase(void)
 	else if (still < 0.0 || still > 0.01)
 		snprintf(why, sizeof(why), "iHuePhase %.3f at Hue Shift 0, want 0", still);
 	/* Hue Shift 0.003 is 0.003 turns per 60 fps frame: 0.18 turns a second (under one 8-bit step a frame
-	 * at 60 fps). The phase follows wall time, so the expectation is built from each frame's own duration:
+	 * at 60 fps). The phase follows OBS's clock, so the expectation is built from each frame's own duration on it:
 	 * a slow (software) GPU takes bigger steps per frame but turns at the same rate. */
 	double prev = -1.0, maxstep = 0.0, moved = 0.0, want = 0.0, rate = 0.18;
 	if (!*why) {
@@ -840,7 +847,7 @@ static void case_hue_phase(void)
 		obs_source_update(hs, d);
 		obs_data_release(d);
 		prev = hue_red(hs);
-		uint64_t t = os_gettime_ns();
+		uint64_t t = obs_now();
 		for (int i = 0; i < 90; i++) {
 			if (i == 45) {
 				d = obs_data_create();
@@ -849,7 +856,7 @@ static void case_hue_phase(void)
 				obs_data_release(d);
 			}
 			double r = hue_red(hs);
-			uint64_t now = os_gettime_ns();
+			uint64_t now = obs_now();
 			double dt = (double)(now - t) / 1e9;
 			t = now;
 			want += (i < 45 ? 0.18 : 0.09) * dt;
@@ -866,8 +873,7 @@ static void case_hue_phase(void)
 		/* at 60 fps: 45 frames at 0.18 turns/s + 45 at 0.09, about 0.2 turns */
 		if (maxstep > 0.03)
 			snprintf(why, sizeof(why), "iHuePhase jumped %.3f turns past its rate in one frame", maxstep);
-		/* OBS's own clock can fall behind wall time while its video thread lags (a software GPU) */
-		else if (fabs(moved - want) > 0.4 * want + 0.02)
+		else if (fabs(moved - want) > 0.3 * want + 0.02)
 			snprintf(why, sizeof(why), "iHuePhase moved %.3f turns over 90 frames, want about %.3f", moved, want);
 	}
 	obs_source_release(hs);
@@ -1363,11 +1369,11 @@ static void case_dark_input(void)
 		obs_data_set_double(s, "inputMix", 0.0);
 		obs_source_t *ps = obs_source_create("recur_source", "dark_under_test", s, NULL);
 		obs_data_release(s);
-		/* frame 3, then the frame at 2 s of wall time (120 frames at 60 fps): the smear moves by the
+		/* frame 3, then the frame at 2 s of OBS's clock (120 frames at 60 fps): the smear moves by the
 		 * frame delta and the keyframes by the clock, so a slow GPU's frames are judged at the same time */
 		frame f3 = {0}, f120 = {0};
-		uint64_t end = os_gettime_ns() + 2000000000ull;
-		for (int i = 1; ps && (i <= 3 || os_gettime_ns() < end); i++) {
+		uint64_t end = obs_now() + 2000000000ull;
+		for (int i = 1; ps && (i <= 3 || obs_now() < end); i++) {
 			pace();
 			frame_free(&f120);
 			frame f = render(ps, 1);
