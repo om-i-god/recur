@@ -225,6 +225,18 @@ static uint64_t obs_now(void)
 	return obs_get_video_frame_time();
 }
 
+/* The source's time for one feedback step: OBS's clock since the last step, clamped to 0.1 s as the source
+ * clamps it (so a stall never jumps the picture). On a software GPU every frame is a clamped step, so
+ * time-based motion runs slower than the clock; checks of that motion count step time, not clock time. */
+#define RC_STEP_MAX_S 0.1
+static double step_s(uint64_t *t)
+{
+	uint64_t now = obs_now();
+	double dt = (double)(now - *t) / 1e9;
+	*t = now;
+	return dt > RC_STEP_MAX_S ? RC_STEP_MAX_S : dt;
+}
+
 /* Waits `sec` of OBS's clock with no render of the source (OBS's video thread keeps ticking it), running
  * queued UI tasks: for timing windows a slow GPU would overshoot if they were counted in frames. */
 static void wait_s(double sec)
@@ -838,7 +850,7 @@ static void case_hue_phase(void)
 	else if (still < 0.0 || still > 0.01)
 		snprintf(why, sizeof(why), "iHuePhase %.3f at Hue Shift 0, want 0", still);
 	/* Hue Shift 0.003 is 0.003 turns per 60 fps frame: 0.18 turns a second (under one 8-bit step a frame
-	 * at 60 fps). The phase follows OBS's clock, so the expectation is built from each frame's own duration on it:
+	 * at 60 fps). The phase follows the source's step time, so the expectation is built from each frame's own step:
 	 * a slow (software) GPU takes bigger steps per frame but turns at the same rate. */
 	double prev = -1.0, maxstep = 0.0, moved = 0.0, want = 0.0, rate = 0.18;
 	if (!*why) {
@@ -856,9 +868,7 @@ static void case_hue_phase(void)
 				obs_data_release(d);
 			}
 			double r = hue_red(hs);
-			uint64_t now = obs_now();
-			double dt = (double)(now - t) / 1e9;
-			t = now;
+			double dt = step_s(&t);
 			want += (i < 45 ? 0.18 : 0.09) * dt;
 			double step = r - prev;
 			step -= floor(step + 0.5); /* wrapped into [-0.5, 0.5) */
@@ -1369,14 +1379,16 @@ static void case_dark_input(void)
 		obs_data_set_double(s, "inputMix", 0.0);
 		obs_source_t *ps = obs_source_create("recur_source", "dark_under_test", s, NULL);
 		obs_data_release(s);
-		/* frame 3, then the frame at 2 s of OBS's clock (120 frames at 60 fps): the smear moves by the
-		 * frame delta and the keyframes by the clock, so a slow GPU's frames are judged at the same time */
+		/* frame 3, then the frame at 2 s of the source's step time (120 frames at 60 fps): the smear moves
+		 * by the step's delta, so a slow GPU's frames are judged after the same travel */
 		frame f3 = {0}, f120 = {0};
-		uint64_t end = obs_now() + 2000000000ull;
-		for (int i = 1; ps && (i <= 3 || obs_now() < end); i++) {
+		uint64_t t = obs_now();
+		double stepped = 0.0;
+		for (int i = 1; ps && (i <= 3 || stepped < 2.0); i++) {
 			pace();
 			frame_free(&f120);
 			frame f = render(ps, 1);
+			stepped += step_s(&t);
 			if (i == 3)
 				f3 = f;
 			else
@@ -1395,7 +1407,7 @@ static void case_dark_input(void)
 									   : "bright smear into the black band";
 			/* the old empty test scored 15% (slitscan) and 1.5% (datamosh); fixed, 100% and ~9% */
 			int ok = seeded > 0.5 && kept > (!strcmp(patches[k], "slitscan") ? 0.5 : 0.04);
-			printf("  %s: %s seeded %.1f%% bright at frame 3, %s %.1f%% at 2 s\n", file,
+			printf("  %s: %s seeded %.1f%% bright at frame 3, %s %.1f%% after 2 s of steps\n", file,
 			       ok ? "ok" : "FAIL", seeded * 100.0, what, kept * 100.0);
 			bad += !ok;
 			write_ppm(&f120, snap);
