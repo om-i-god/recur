@@ -21,10 +21,13 @@ the dock opens by itself the first time (afterwards from **Docks > Recur**).
 
 ## Install (Windows x64)
 
-Download `recur-windows-x64.zip` from the latest build (the repository's Actions page, or a release),
-unzip it, and run `install.ps1` in an administrator PowerShell:
+Download `recur-windows-x64.zip` from the [latest release](https://github.com/om-i-god/recur/releases/latest), unzip it,
+and run `install.ps1` in an administrator PowerShell. With the GitHub CLI that is:
 
 ```powershell
+gh release download -R om-i-god/recur -p recur-windows-x64.zip
+Expand-Archive recur-windows-x64.zip -DestinationPath recur-windows-x64
+cd recur-windows-x64
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 

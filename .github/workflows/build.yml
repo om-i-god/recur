@@ -2,7 +2,7 @@ name: build
 
 on:
   push:
-    branches: [main, windows]  # windows: CI iteration on the port branch (drop before merging)
+    branches: [main]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
