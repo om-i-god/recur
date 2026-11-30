@@ -79,27 +79,41 @@ jobs:
         shell: pwsh
         run: ctest --test-dir build -C Release --output-on-failure
 
-      - name: Dock, code editor and pixel kit offscreen (OBS's Qt)
+      - name: Dock, code editor and pixel kit (OBS's Qt, windows platform; widgets are rendered off screen)
         shell: pwsh
+        timeout-minutes: 15
         run: |
           $ws = $env:GITHUB_WORKSPACE
           foreach ($t in "dock_preview", "code_preview", "pixel_test") { Copy-Item build\Release\$t.exe $env:OBS_BIN\ }
-          $env:QT_QPA_PLATFORM = "offscreen"
-          if ($env:QT_OFFSCREEN) { $env:QT_QPA_PLATFORM_PLUGIN_PATH = $env:QT_OFFSCREEN }
-          Push-Location $env:OBS_BIN
+          # OBS ships only qwindows.dll (no offscreen plugin); keep crash/missing-dll dialogs from hanging the job
+          Add-Type -Namespace W -Name E -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint m);'
+          [W.E]::SetErrorMode(0x8003) | Out-Null
+          $env:QT_QPA_PLATFORM = "windows"
           $bad = 0
-          .\dock_preview.exe "$ws\tools\dock_fixtures" "$ws\out\dock_preview_png"; if ($LASTEXITCODE -ne 0) { $bad++ }
-          .\code_preview.exe "$ws\data\patches\cells.glsl" "$ws\out\code_preview_png"; if ($LASTEXITCODE -ne 0) { $bad++ }
-          .\pixel_test.exe "$ws\out\pixel_test_png"; if ($LASTEXITCODE -ne 0) { $bad++ }
-          Pop-Location
-          if ($bad) { throw "$bad offscreen Qt test(s) failed" }
+          $runs = @(
+            @("dock_preview", "`"$ws\tools\dock_fixtures`" `"$ws\out\dock_preview_png`""),
+            @("code_preview", "`"$ws\data\patches\cells.glsl`" `"$ws\out\code_preview_png`""),
+            @("pixel_test", "`"$ws\out\pixel_test_png`""))
+          foreach ($r in $runs) {
+            $p = Start-Process -FilePath "$env:OBS_BIN\$($r[0]).exe" -ArgumentList $r[1] -WorkingDirectory $env:OBS_BIN `
+              -NoNewWindow -PassThru -RedirectStandardOutput "$ws\$($r[0]).out" -RedirectStandardError "$ws\$($r[0]).err"
+            $null = $p.Handle  # keeps ExitCode readable after exit
+            if (-not $p.WaitForExit(240000)) { $p.Kill(); Write-Host "$($r[0]): TIMED OUT"; $bad++ }
+            elseif ($p.ExitCode -ne 0) { Write-Host "$($r[0]): exit $($p.ExitCode)"; $bad++ }
+            Get-Content "$ws\$($r[0]).out", "$ws\$($r[0]).err" -ErrorAction SilentlyContinue
+          }
+          if ($bad) { throw "$bad Qt test(s) failed" }
 
       - name: Every patch and preset in real OBS (D3D11 compiles each effect; headless, software GPU)
+        if: success() || failure()
         shell: pwsh
+        timeout-minutes: 60
         env:
           RECUR_NO_BUDGET: "1"
         run: |
           $ws = $env:GITHUB_WORKSPACE
+          Add-Type -Namespace W -Name E -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint m);'
+          [W.E]::SetErrorMode(0x8003) | Out-Null
           $env:RECUR_DATA = "$ws\build\stage\recur\data"
           Copy-Item build\Release\recur_host_test.exe $env:OBS_BIN\
           New-Item -ItemType Directory -Force "$ws\out\host" | Out-Null

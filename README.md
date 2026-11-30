@@ -19,6 +19,20 @@ The script fetches the OBS headers on first run, builds the plugin and copies `r
 `~/Library/Application Support/obs-studio/plugins`. Restart OBS, then **Sources > + > Recur**, and
 the dock opens by itself the first time (afterwards from **Docks > Recur**).
 
+## Install (Windows x64)
+
+Download `recur-windows-x64.zip` from the latest build (the repository's Actions page, or a release),
+unzip it, and run `install.ps1` in an administrator PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+It copies `recur\` (the plugin and its patches and presets) into
+`C:\ProgramData\obs-studio\plugins\recur`. Restart OBS, then **Sources > + > Recur**; the dock opens
+by itself the first time (afterwards from **Docks > Recur**). The build targets OBS 33 and uses the
+Qt that OBS ships.
+
 ## How it works
 
 Every frame runs three stages on the GPU:
@@ -97,7 +111,8 @@ them, at least two per patch, and every patch's defaults are its first preset.
 
 - **Shipped presets** come inside the plugin (`data/presets/` in this repository).
 - **Your presets** are saved as JSON files in OBS's plugin config folder, on macOS
-  `~/Library/Application Support/obs-studio/plugin_config/recur/presets`. They survive restarts and
+  `~/Library/Application Support/obs-studio/plugin_config/recur/presets`, on Windows
+  `%APPDATA%\obs-studio\plugin_config\recur\presets`. They survive restarts and
   plugin updates. A user preset made from edited patch code carries its code with it.
 
 **Morph.** Picking a preset glides to it over the **GLIDE** time on the dock's SETUP page (2 s by default, 0 for instant).
@@ -247,9 +262,37 @@ build/recur_host_test build/recur.plugin out/host   # renders every patch and pr
 sh tools/contact.sh out/host docs/contact.png        # the contact sheet above, from those snaps
 ```
 
-On macOS the build stops with an error when the dock's Qt or obs-frontend-api headers are missing:
-the dock holds the knobs, so run `tools/fetch-deps.sh` first. `-DRECUR_BUILD_DOCK=OFF` builds the
-plugin without the dock.
+The build stops with an error when the dock's Qt or obs-frontend-api headers are missing: the dock
+holds the knobs, so run `tools/fetch-deps.sh` first. `-DRECUR_BUILD_DOCK=OFF` builds the plugin
+without the dock. `RECUR_NO_BUDGET=1 build/recur_host_test ...` skips the 8 ms frame-time check, for a
+machine where OBS or another GPU-heavy app is running.
+
+### Building on Windows
+
+Windows builds use MSVC (Visual Studio 2022, x64) against an installed OBS 33 and the obs-deps Qt
+that matches it. From a Developer PowerShell, with Git Bash on the path:
+
+```powershell
+sh tools/fetch-deps.sh    # OBS headers (with w32-pthreads) and simde
+# Qt 6 headers + import libraries: windows-deps-qt6-2026-06-25-x64.zip from github.com/obsproject/obs-deps
+# releases, unzipped to deps\qt6-win (QT_DIR is the folder holding include\ and lib\)
+$bin = "C:\Program Files\obs-studio\bin\64bit"
+tools/make-obs-lib.ps1 -Dll "$bin\obs.dll" -Out deps\obs.lib
+tools/make-obs-lib.ps1 -Dll "$bin\obs-frontend-api.dll" -Out deps\obs-frontend-api.lib -Library obs-frontend-api
+tools/make-obs-lib.ps1 -Dll "$bin\w32-pthreads.dll" -Out deps\w32-pthreads.lib -Library w32-pthreads
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DOBS_LIB="$PWD\deps\obs.lib" `
+  -DPTHREADS_LIB="$PWD\deps\w32-pthreads.lib" -DFRONTEND_LIB="$PWD\deps\obs-frontend-api.lib" `
+  -DQT_DIR="$PWD\deps\qt6-win"
+cmake --build build --config Release
+ctest --test-dir build -C Release   # core unit tests
+.\tools\install.ps1                  # installs build\stage\recur (administrator PowerShell)
+```
+
+`build\stage\recur` is the installable folder (`recur.dll` and `data\`). The host test and the
+offscreen Qt tools load OBS's own dlls, so they run from OBS's `bin\64bit` folder; set `OBS_ROOT` to the
+OBS folder and `RECUR_DATA` to `build\stage\recur\data` for the host test, as
+`.github/workflows/build.yml` does. CI builds every push and pull request on Windows, renders every
+patch and preset under Direct3D 11, and uploads the zip and the rendered frames.
 
 ## Roadmap
 

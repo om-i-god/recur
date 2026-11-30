@@ -1,0 +1,4 @@
+# shipped patches, presets and fixtures stay LF everywhere (Windows checkouts too): code is compared as text
+data/** text eol=lf
+tools/dock_fixtures/** text eol=lf
+*.ps1 text eol=crlf
