@@ -613,6 +613,8 @@ void handheld(const QByteArray &kali, const QByteArray &user)
 			auto *d = new RcPanel;
 			d->applyState(user);
 			QWidget *wrap = rc_panel_wrap(d);
+			/* not mapped by a real window system (Windows CI), which clamps a top-level to the screen */
+			wrap->setAttribute(Qt::WA_DontShowOnScreen);
 			wrap->resize(cs.size);
 			wrap->show();
 			QApplication::processEvents();

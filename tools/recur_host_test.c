@@ -218,6 +218,29 @@ static frame run_frames(obs_source_t *src, int n)
 	return run_frames_counted(src, n, NULL);
 }
 
+/* Waits `sec` of wall time with no render of the source (OBS's video thread keeps ticking it), running
+ * queued UI tasks: for timing windows a slow GPU would overshoot if they were counted in frames. */
+static void wait_s(double sec)
+{
+	uint64_t end = os_gettime_ns() + (uint64_t)(sec * 1e9);
+	while (os_gettime_ns() < end)
+		pace();
+}
+
+/* Renders frames for `sec` of wall time (at least one); returns the last one kept. Frame counts assume
+ * 60 fps; on a software GPU a frame can take a few hundred ms, and the source's clocks are wall time. */
+static frame run_for(obs_source_t *src, double sec)
+{
+	uint64_t end = os_gettime_ns() + (uint64_t)(sec * 1e9);
+	frame last = {0};
+	do {
+		pace();
+		frame_free(&last);
+		last = render(src, 1);
+	} while (os_gettime_ns() < end);
+	return last;
+}
+
 static int fails;
 #define FAILF(c, ...)                         \
 	do {                                  \
@@ -402,17 +425,15 @@ static void case_broken_code(void)
 	obs_data_t *e = obs_data_create();
 	obs_data_set_string(e, "code", b4);
 	obs_source_update(src, e);
-	f = run_frames(src, 6); /* 0.1 s */
-	frame_free(&f);
+	wait_s(0.1);
 	obs_data_set_string(e, "code", b5);
 	obs_source_update(src, e);
 	obs_data_release(e);
 	free(b4);
 	free(b5);
-	f = run_frames(src, 12); /* 0.2 s: still inside the window */
-	frame_free(&f);
+	wait_s(0.2); /* still inside the window */
 	long early = prop_refreshes;
-	f = run_frames(src, 48); /* 1.0 s after the last edit */
+	f = run_for(src, 1.0); /* 1.0 s after the last edit */
 	frame_free(&f);
 	long total = prop_refreshes;
 	int compiles = compile_fail_count;
@@ -1783,14 +1804,14 @@ static void case_morph_same_patch(void)
 	frame f = run_frames(ps, 20);
 	frame_free(&f);
 	set_preset(ps, "factory/kali-deep-tunnel");
-	f = run_frames(ps, 60);
+	f = run_for(ps, 1.0);
 	frame_free(&f);
 	obs_data_t *st = rstate(ps);
 	double mid = 0;
 	int has = st && st_value(st, key, &mid);
 	int edited = st ? obs_data_get_bool(st, "edited") : -1;
 	obs_data_release(st);
-	f = run_frames(ps, 75);
+	f = run_for(ps, 1.25);
 	frame_free(&f);
 	st = rstate(ps);
 	double end = 0;
