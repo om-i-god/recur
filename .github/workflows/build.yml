@@ -109,7 +109,8 @@ jobs:
         shell: pwsh
         timeout-minutes: 60
         env:
-          RECUR_NO_BUDGET: "1"
+          RECUR_NO_BUDGET: "1"      # WARP renders at 60-500 ms/frame: no 8 ms budget
+          RECUR_SOFTWARE_GPU: "1"   # frame-rate-dependent motion checks print SKIP (also detected from the adapter)
         run: |
           $ws = $env:GITHUB_WORKSPACE
           Add-Type -Namespace W -Name E -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint m);'

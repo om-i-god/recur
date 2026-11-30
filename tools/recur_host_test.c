@@ -13,7 +13,9 @@
  * before its snap (preset_<stem>.ppm); RECUR_PRESET_ONLY=text limits it to the ids containing text;
  * RECUR_STATE_DUMP=1 also writes each preset's raw recur_state JSON to <out_dir>/state_<stem>.json (the dock
  * preview's fixtures). RECUR_NO_BUDGET=1 skips the 8 ms frame budget (a software GPU, or OBS running alongside):
- * every patch must still compile, render and move.
+ * every patch must still compile, render and move. On a software GPU (D3D11 on the Microsoft Basic Render
+ * Driver / WARP, or RECUR_SOFTWARE_GPU=1) the frame-rate-dependent checks print SKIP: hue_phase, and
+ * dark_input's datamosh smear and slitscan history (its seeding is still checked).
  */
 #include <obs.h>
 #include <obs-module.h>
@@ -39,11 +41,17 @@ static int compiled_ok;
 static int compile_fail_count;
 static char last_fail[4096];
 
+/* 1 on a software GPU (D3D11's Microsoft Basic Render Driver, i.e. WARP, or RECUR_SOFTWARE_GPU=1): frames
+ * take hundreds of ms there, so checks of frame-rate-dependent motion are skipped (see software_gpu()) */
+static int warp_adapter;
+
 static void log_handler(int lvl, const char *fmt, va_list args, void *p)
 {
 	(void)p;
 	char buf[8192];
 	vsnprintf(buf, sizeof(buf), fmt, args);
+	if (strstr(buf, "Microsoft Basic Render Driver"))
+		warp_adapter = 1;
 	if (strstr(buf, "contains this Recur source"))
 		cycle_refused++;
 	if (strstr(buf, "[recur] compiled "))
@@ -259,6 +267,13 @@ static frame run_for(obs_source_t *src, double sec)
 	} while (obs_now() < end);
 	return last;
 }
+
+static int software_gpu(void)
+{
+	const char *e = getenv("RECUR_SOFTWARE_GPU");
+	return warp_adapter || (e && *e && strcmp(e, "0") != 0);
+}
+#define SOFTWARE_GPU_SKIP "software GPU (WARP), frame timing not representative"
 
 static int fails;
 #define FAILF(c, ...)                         \
@@ -833,6 +848,10 @@ static double hue_red(obs_source_t *s)
 static void case_hue_phase(void)
 {
 	const char *c = "hue_phase";
+	if (software_gpu()) {
+		printf("SKIP %s: %s\n", c, SOFTWARE_GPU_SKIP);
+		return;
+	}
 	compile_failed = 0;
 	obs_data_t *s = obs_data_create();
 	obs_data_set_string(s, "code", hue_patch);
@@ -1406,9 +1425,14 @@ static void case_dark_input(void)
 			const char *what = !strcmp(patches[k], "slitscan") ? "black history over the bright edge"
 									   : "bright smear into the black band";
 			/* the old empty test scored 15% (slitscan) and 1.5% (datamosh); fixed, 100% and ~9% */
-			int ok = seeded > 0.5 && kept > (!strcmp(patches[k], "slitscan") ? 0.5 : 0.04);
-			printf("  %s: %s seeded %.1f%% bright at frame 3, %s %.1f%% after 2 s of steps\n", file,
-			       ok ? "ok" : "FAIL", seeded * 100.0, what, kept * 100.0);
+			/* the seeding is checked everywhere; the smear / history at 2 s depends on frame timing */
+			int timed_ok = kept > (!strcmp(patches[k], "slitscan") ? 0.5 : 0.04);
+			int ok = seeded > 0.5 && (timed_ok || software_gpu());
+			printf("  %s: %s seeded %.1f%% bright at frame 3, %s %.1f%% after 2 s of steps%s\n", file,
+			       ok ? "ok" : "FAIL", seeded * 100.0, what, kept * 100.0,
+			       software_gpu() && !timed_ok ? " (not judged: " SOFTWARE_GPU_SKIP ")" : "");
+			if (software_gpu())
+				printf("SKIP dark_input %s: %s\n", what, SOFTWARE_GPU_SKIP);
 			bad += !ok;
 			write_ppm(&f120, snap);
 		}
@@ -2484,6 +2508,9 @@ int main(int argc, char **argv)
 		printf("FAIL obs_reset_video\n");
 		return 1;
 	}
+	if (software_gpu())
+		printf("software GPU (%s): frame-rate-dependent checks are skipped\n",
+		       warp_adapter ? "D3D11 adapter is the Microsoft Basic Render Driver" : "RECUR_SOFTWARE_GPU");
 	char bin[1024], data[1024];
 #ifdef _WIN32
 	/* libobs names a module after the text past the last '/', as OBS's own loader passes it */
