@@ -830,15 +830,17 @@ static void case_hue_phase(void)
 		snprintf(why, sizeof(why), "hue patch did not compile: %s", last_fail);
 	else if (still < 0.0 || still > 0.01)
 		snprintf(why, sizeof(why), "iHuePhase %.3f at Hue Shift 0, want 0", still);
-	/* 0.003 per frame: 0.18 turns a second, about 0.003 (under one 8-bit step) per frame */
-	double prev = -1.0, start = 0.0, maxstep = 0.0;
+	/* Hue Shift 0.003 is 0.003 turns per 60 fps frame: 0.18 turns a second (under one 8-bit step a frame
+	 * at 60 fps). The phase follows wall time, so the expectation is built from each frame's own duration:
+	 * a slow (software) GPU takes bigger steps per frame but turns at the same rate. */
+	double prev = -1.0, maxstep = 0.0, moved = 0.0, want = 0.0, rate = 0.18;
 	if (!*why) {
 		obs_data_t *d = obs_data_create();
 		obs_data_set_double(d, "hueShift", 0.003);
 		obs_source_update(hs, d);
 		obs_data_release(d);
-		start = hue_red(hs);
-		prev = start;
+		prev = hue_red(hs);
+		uint64_t t = os_gettime_ns();
 		for (int i = 0; i < 90; i++) {
 			if (i == 45) {
 				d = obs_data_create();
@@ -847,26 +849,30 @@ static void case_hue_phase(void)
 				obs_data_release(d);
 			}
 			double r = hue_red(hs);
-			double step = fabs(r - prev);
-			if (step > 0.5)
-				step = 1.0 - step; /* wrapped */
-			if (step > maxstep)
-				maxstep = step;
+			uint64_t now = os_gettime_ns();
+			double dt = (double)(now - t) / 1e9;
+			t = now;
+			want += (i < 45 ? 0.18 : 0.09) * dt;
+			double step = r - prev;
+			step -= floor(step + 0.5); /* wrapped into [-0.5, 0.5) */
+			moved += step;
+			/* one frame may not jump further than twice what its own duration accounts for */
+			double over = fabs(step) - 2.0 * rate * dt;
+			if (over > maxstep)
+				maxstep = over;
+			rate = i < 44 ? 0.18 : 0.09;
 			prev = r;
 		}
-		double moved = prev - start;
-		if (moved < 0.0)
-			moved += 1.0;
-		/* 45 frames at 0.18 turns/s + 45 at 0.09: about 0.2 turns at 60 fps */
+		/* at 60 fps: 45 frames at 0.18 turns/s + 45 at 0.09, about 0.2 turns */
 		if (maxstep > 0.03)
-			snprintf(why, sizeof(why), "iHuePhase jumped %.3f turns in one frame", maxstep);
-		else if (moved < 0.1 || moved > 0.4)
-			snprintf(why, sizeof(why), "iHuePhase moved %.3f turns over 90 frames, want about 0.2", moved);
+			snprintf(why, sizeof(why), "iHuePhase jumped %.3f turns past its rate in one frame", maxstep);
+		else if (fabs(moved - want) > 0.3 * want + 0.02)
+			snprintf(why, sizeof(why), "iHuePhase moved %.3f turns over 90 frames, want about %.3f", moved, want);
 	}
 	obs_source_release(hs);
 	if (*why)
 		FAILF(c, "%s", why);
-	printf("PASS %s (max step %.4f)\n", c, maxstep);
+	printf("PASS %s (moved %.3f turns, want %.3f; max step past its rate %.4f)\n", c, moved, want, maxstep);
 }
 
 static obs_source_t *in_src;
