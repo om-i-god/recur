@@ -1,0 +1,28 @@
+{
+  "name": "Ink — Turning Tide",
+  "patch": "ink.glsl",
+  "values": {
+    "macro1": 0.15,
+    "macro2": 1.0,
+    "macro3": 0.3,
+    "macro4": 0.17,
+    "macro5": 0.05,
+    "macro6": 0.7,
+    "u.waterHue": 0.48,
+    "u.inkSpread": 0.55,
+    "u.diffuse": 1.0,
+    "u.rimDark": 0.0,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.03,
+    "lfo1.sync": 0,
+    "lfo3.shape": 4,
+    "lfo3.rate": 0.04,
+    "lfo3.sync": 0,
+    "mod.1.macro3": 0.5,
+    "mod.3.macro4": 0.25
+  },
+  "tags": [
+    "fluid",
+    "drift"
+  ]
+}

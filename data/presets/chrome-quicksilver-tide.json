@@ -1,0 +1,26 @@
+{
+  "name": "Chrome — Quicksilver Tide",
+  "patch": "chrome.glsl",
+  "values": {
+    "macro1": 0.75,
+    "macro2": 0.7,
+    "macro3": 0.9,
+    "macro4": 0.3,
+    "macro5": 0.5,
+    "macro6": 0.0,
+    "u.bands": 1.0,
+    "u.glint": 1.6,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.03,
+    "lfo1.sync": 0,
+    "lfo3.shape": 4,
+    "lfo3.rate": 0.04,
+    "lfo3.sync": 0,
+    "mod.1.macro2": 0.5,
+    "mod.3.macro4": 0.4
+  },
+  "tags": [
+    "liquid",
+    "drift"
+  ]
+}

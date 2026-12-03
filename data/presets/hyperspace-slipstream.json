@@ -1,0 +1,32 @@
+{
+  "name": "Hyperspace — Slipstream",
+  "patch": "hyperspace.glsl",
+  "values": {
+    "macro1": 0.6,
+    "macro2": 0.3,
+    "macro3": 1.0,
+    "macro4": 0.3,
+    "macro5": 1.0,
+    "macro6": 0.6,
+    "u.starHueSpread": 0.6,
+    "u.starSize": 1.6,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.04,
+    "lfo1.sync": 0,
+    "lfo2.shape": 1,
+    "lfo2.rate": 0.1,
+    "lfo2.sync": 1,
+    "lfo2.div": 2,
+    "lfo3.shape": 4,
+    "lfo3.rate": 0.05,
+    "lfo3.sync": 0,
+    "bpm": 120,
+    "mod.1.macro1": 0.5,
+    "mod.3.macro6": 0.4,
+    "mod.2.hueShift": 0.1
+  },
+  "tags": [
+    "space",
+    "drift"
+  ]
+}

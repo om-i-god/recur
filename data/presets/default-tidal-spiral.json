@@ -1,0 +1,34 @@
+{
+  "name": "Default — Tidal Spiral",
+  "patch": "default.glsl",
+  "values": {
+    "macro1": 0.85,
+    "macro2": 0.7,
+    "macro3": 0.75,
+    "macro4": 0.2,
+    "macro5": 1.0,
+    "macro6": 0.6,
+    "rotate": 0.01,
+    "decay": 0.985,
+    "u.framePalette": 0.62,
+    "u.orbSize": 0.06,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.04,
+    "lfo1.sync": 0,
+    "lfo2.shape": 0,
+    "lfo2.rate": 0.1,
+    "lfo2.sync": 1,
+    "lfo2.div": 3,
+    "lfo3.shape": 4,
+    "lfo3.rate": 0.06,
+    "lfo3.sync": 0,
+    "bpm": 120,
+    "mod.1.macro2": 0.5,
+    "mod.3.macro3": 0.3,
+    "mod.2.zoom": 0.06
+  },
+  "tags": [
+    "basic",
+    "drift"
+  ]
+}
