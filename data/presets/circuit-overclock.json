@@ -1,0 +1,27 @@
+{
+  "name": "Circuit — Overclock",
+  "patch": "circuit.glsl",
+  "values": {
+    "macro1": 0.85,
+    "macro2": 0.5,
+    "macro3": 0.8,
+    "macro4": 0.8,
+    "macro5": 0.9,
+    "macro6": 0.2,
+    "macro7": 0.5,
+    "macro8": 0.5,
+    "bpm": 120,
+    "lfo1.shape": 3,
+    "lfo1.sync": 1,
+    "lfo1.div": 3,
+    "mod.1.macro5": 0.3,
+    "lfo2.shape": 0,
+    "lfo2.rate": 0.03,
+    "mod.2.macro4": 0.25
+  },
+  "tags": [
+    "tech",
+    "grid",
+    "moving"
+  ]
+}
