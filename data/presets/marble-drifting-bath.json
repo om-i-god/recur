@@ -1,0 +1,27 @@
+{
+  "name": "Marble — Drifting Bath",
+  "patch": "marble.glsl",
+  "values": {
+    "macro1": 0.45,
+    "macro2": 0.9,
+    "macro3": 0.7,
+    "macro4": 0.1,
+    "macro5": 0.1,
+    "u.drag": 0.95,
+    "zoom": 1.0,
+    "rotate": 0.004,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.03,
+    "lfo1.sync": 0,
+    "lfo3.shape": 4,
+    "lfo3.rate": 0.02,
+    "lfo3.sync": 0,
+    "mod.1.macro1": 0.5,
+    "mod.3.macro4": 0.2
+  },
+  "tags": [
+    "fluid",
+    "texture",
+    "drift"
+  ]
+}

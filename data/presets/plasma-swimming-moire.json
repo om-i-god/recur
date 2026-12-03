@@ -1,0 +1,32 @@
+{
+  "name": "Plasma — Swimming Moiré",
+  "patch": "plasma.glsl",
+  "values": {
+    "macro1": 0.7,
+    "macro2": 0.4,
+    "macro3": 0.35,
+    "macro4": 0.15,
+    "macro5": 0.0,
+    "macro6": 1.0,
+    "u.orbit": 0.9,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.03,
+    "lfo1.sync": 0,
+    "lfo2.shape": 1,
+    "lfo2.rate": 0.1,
+    "lfo2.sync": 1,
+    "lfo2.div": 2,
+    "lfo3.shape": 4,
+    "lfo3.rate": 0.05,
+    "lfo3.sync": 0,
+    "bpm": 120,
+    "mod.1.macro1": 0.3,
+    "mod.3.macro2": 0.4,
+    "mod.2.hueShift": 0.1
+  },
+  "tags": [
+    "pattern",
+    "retro",
+    "drift"
+  ]
+}

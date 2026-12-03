@@ -1,0 +1,26 @@
+{
+  "name": "Cells — Shifting Glass",
+  "patch": "cells.glsl",
+  "values": {
+    "macro1": 0.3,
+    "macro2": 0.6,
+    "macro3": 0.5,
+    "macro4": 0.48,
+    "macro5": 0.6,
+    "u.hueSpread": 0.22,
+    "u.dripSag": 0.8,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.04,
+    "lfo1.sync": 0,
+    "lfo3.shape": 4,
+    "lfo3.rate": 0.05,
+    "lfo3.sync": 0,
+    "mod.1.macro1": 0.3,
+    "mod.3.macro4": 0.3
+  },
+  "tags": [
+    "organic",
+    "glass",
+    "drift"
+  ]
+}

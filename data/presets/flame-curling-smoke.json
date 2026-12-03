@@ -1,0 +1,27 @@
+{
+  "name": "Flame — Curling Smoke",
+  "patch": "flame.glsl",
+  "values": {
+    "macro1": 0.4,
+    "macro2": 0.7,
+    "macro3": 0.35,
+    "macro4": 0.2,
+    "macro5": 0.2,
+    "macro6": 0.9,
+    "decay": 0.99,
+    "u.hueRange": 0.85,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.03,
+    "lfo1.sync": 0,
+    "lfo3.shape": 4,
+    "lfo3.rate": 0.04,
+    "lfo3.sync": 0,
+    "mod.1.macro1": 0.5,
+    "mod.3.macro2": 0.4
+  },
+  "tags": [
+    "fractal",
+    "glow",
+    "drift"
+  ]
+}

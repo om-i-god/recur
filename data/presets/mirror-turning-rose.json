@@ -1,0 +1,28 @@
+{
+  "name": "Mirror — Turning Rose",
+  "patch": "mirror.glsl",
+  "values": {
+    "macro1": 0.7,
+    "macro2": 0.2,
+    "macro3": 0.9,
+    "macro4": 0.8,
+    "u.orbSize": 0.09,
+    "u.orbLevel": 1.6,
+    "u.pull": 0.97,
+    "u.twist": -0.015,
+    "u.trailHue": 0.012,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.05,
+    "lfo1.sync": 0,
+    "lfo3.shape": 4,
+    "lfo3.rate": 0.03,
+    "lfo3.sync": 0,
+    "mod.1.macro2": 0.6,
+    "mod.3.macro1": 0.4
+  },
+  "tags": [
+    "input",
+    "kaleidoscope",
+    "drift"
+  ]
+}

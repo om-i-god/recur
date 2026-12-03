@@ -1,0 +1,27 @@
+{
+  "name": "Warp — Slow Tide",
+  "patch": "warp.glsl",
+  "values": {
+    "saturation": 1.5,
+    "hueShift": 0.004,
+    "macro1": 0.75,
+    "macro2": 0.3,
+    "macro3": 0.2,
+    "macro4": 0.9,
+    "u.bands": 3.0,
+    "u.bandWidth": 0.6,
+    "u.trailHue": 0.012,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.025,
+    "lfo1.sync": 0,
+    "lfo3.shape": 4,
+    "lfo3.rate": 0.04,
+    "lfo3.sync": 0,
+    "mod.1.macro1": 0.4,
+    "mod.3.macro2": 0.4
+  },
+  "tags": [
+    "fluid",
+    "drift"
+  ]
+}

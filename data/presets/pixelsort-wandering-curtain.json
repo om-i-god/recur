@@ -1,0 +1,26 @@
+{
+  "name": "Pixelsort — Wandering Curtain",
+  "patch": "pixelsort.glsl",
+  "values": {
+    "macro1": 0.2,
+    "macro2": 1.0,
+    "macro3": 0.75,
+    "macro4": 0.2,
+    "macro5": 0.15,
+    "macro6": 1.0,
+    "u.lineWidth": 5.0,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.03,
+    "lfo1.sync": 0,
+    "lfo3.shape": 4,
+    "lfo3.rate": 0.06,
+    "lfo3.sync": 0,
+    "mod.1.macro3": 0.3,
+    "mod.3.macro1": 0.3
+  },
+  "tags": [
+    "glitch",
+    "input",
+    "drift"
+  ]
+}

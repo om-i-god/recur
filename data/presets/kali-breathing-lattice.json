@@ -1,0 +1,36 @@
+{
+  "name": "Kali — Breathing Lattice",
+  "patch": "kali.glsl",
+  "values": {
+    "zoom": 1.012,
+    "decay": 0.96,
+    "hueShift": 0.012,
+    "saturation": 1.6,
+    "macro1": 0.7,
+    "macro2": 0.35,
+    "macro3": 1.0,
+    "macro4": 0.0,
+    "u.tunnel": 1.025,
+    "u.swirl": 0.02,
+    "u.trailHue": 0.02,
+    "u.trailKeep": 0.98,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.03,
+    "lfo1.sync": 0,
+    "lfo2.shape": 0,
+    "lfo2.rate": 0.1,
+    "lfo2.sync": 1,
+    "lfo2.div": 3,
+    "lfo3.shape": 4,
+    "lfo3.rate": 0.05,
+    "lfo3.sync": 0,
+    "bpm": 120,
+    "mod.1.macro1": 0.3,
+    "mod.3.macro2": 0.4,
+    "mod.2.brightness": 0.08
+  },
+  "tags": [
+    "fractal",
+    "drift"
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "name": "Tunnel — Serpent Flight",
+  "patch": "tunnel.glsl",
+  "values": {
+    "macro1": 0.85,
+    "macro2": 0.7,
+    "macro3": 0.3,
+    "macro4": 0.6,
+    "macro5": 0.15,
+    "macro6": 0.45,
+    "rotate": 0.01,
+    "u.grout": 0.05,
+    "u.ribs": 2.0,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.04,
+    "lfo1.sync": 0,
+    "lfo2.shape": 0,
+    "lfo2.rate": 0.1,
+    "lfo2.sync": 1,
+    "lfo2.div": 3,
+    "lfo3.shape": 4,
+    "lfo3.rate": 0.05,
+    "lfo3.sync": 0,
+    "bpm": 120,
+    "mod.1.macro2": 0.6,
+    "mod.3.macro3": 0.6,
+    "mod.2.zoom": 0.06
+  },
+  "tags": [
+    "tunnel",
+    "motion",
+    "drift"
+  ]
+}

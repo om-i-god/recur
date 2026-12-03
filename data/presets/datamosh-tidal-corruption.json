@@ -1,0 +1,33 @@
+{
+  "name": "Datamosh — Tidal Corruption",
+  "patch": "datamosh.glsl",
+  "values": {
+    "macro1": 1.0,
+    "macro2": 0.6,
+    "macro3": 0.05,
+    "macro4": 0.2,
+    "macro5": 0.15,
+    "macro6": 0.4,
+    "u.melt": 0.9,
+    "u.vectorRate": 2.0,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.05,
+    "lfo1.sync": 0,
+    "lfo2.shape": 0,
+    "lfo2.rate": 0.1,
+    "lfo2.sync": 1,
+    "lfo2.div": 3,
+    "lfo3.shape": 4,
+    "lfo3.rate": 0.08,
+    "lfo3.sync": 0,
+    "bpm": 120,
+    "mod.1.macro6": 0.8,
+    "mod.3.macro2": 0.5,
+    "mod.2.macro3": 0.3
+  },
+  "tags": [
+    "glitch",
+    "input",
+    "drift"
+  ]
+}

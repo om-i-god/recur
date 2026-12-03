@@ -1,0 +1,26 @@
+{
+  "name": "Reaction — Shifting Culture",
+  "patch": "reaction.glsl",
+  "values": {
+    "macro1": 0.6,
+    "macro2": 0.3,
+    "macro3": 0.3,
+    "macro4": 0.82,
+    "u.ground": 0.8,
+    "u.relief": 1.4,
+    "decay": 0.99,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.02,
+    "lfo1.sync": 0,
+    "lfo3.shape": 4,
+    "lfo3.rate": 0.04,
+    "lfo3.sync": 0,
+    "mod.1.macro1": 0.6,
+    "mod.3.macro4": 0.3
+  },
+  "tags": [
+    "organic",
+    "simulation",
+    "drift"
+  ]
+}
