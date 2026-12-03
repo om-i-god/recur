@@ -1,0 +1,19 @@
+{
+  "name": "Rain — Drizzle",
+  "patch": "rain.glsl",
+  "values": {
+    "macro1": 0.15,
+    "macro2": 0.2,
+    "macro3": 0.25,
+    "macro4": 0.3,
+    "macro5": 0.2,
+    "macro6": 0.5,
+    "macro7": 0.85,
+    "macro8": 0.8
+  },
+  "tags": [
+    "weather",
+    "input",
+    "calm"
+  ]
+}
