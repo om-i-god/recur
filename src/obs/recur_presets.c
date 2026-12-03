@@ -86,14 +86,16 @@ int recur_preset_load(const char *id, rc_valueset *vals, char **patch, char **co
 	return r;
 }
 
-/* the `name` of a preset file, bmem; NULL when unreadable */
-static char *rc_preset_file_name(const char *path)
+/* the `name` (returned) and `patch` (*patch) of a preset file, bmem; NULL when unreadable */
+static char *rc_preset_file_name(const char *path, char **patch)
 {
 	char *text = os_quick_read_utf8_file(path);
 	char *name = NULL;
 	rc_preset_doc d;
+	*patch = NULL;
 	if (text && rc_preset_parse(text, &d, NULL, 0) == 0) {
 		name = bstrdup(d.name);
+		*patch = bstrdup(d.patch ? d.patch : "");
 		rc_preset_doc_free(&d);
 	}
 	bfree(text);
@@ -124,14 +126,16 @@ static void rc_scan_dir(const char *dir, int user, recur_preset_entry **items, s
 			const char *base = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
 			struct dstr id = {0};
 			dstr_printf(&id, "%s/%.*s", user ? "user" : "factory", (int)(strlen(base) - 5), base);
-			char *name = recur_preset_id_ok(id.array, NULL) ? rc_preset_file_name(path) : NULL;
+			char *patch = NULL;
+			char *name = recur_preset_id_ok(id.array, NULL) ? rc_preset_file_name(path, &patch) : NULL;
 			if (name) {
 				if (*n == *cap) {
 					*cap = *cap ? *cap * 2 : 64;
 					*items = brealloc(*items, *cap * sizeof(**items));
 				}
-				(*items)[(*n)++] = (recur_preset_entry){bstrdup(id.array), name, user};
+				(*items)[(*n)++] = (recur_preset_entry){bstrdup(id.array), name, patch, user};
 			} else {
+				bfree(patch);
 				blog(LOG_WARNING, "[recur] preset file %s is not a valid preset", path);
 			}
 			dstr_free(&id);
@@ -147,7 +151,7 @@ static void rc_list_copy(const recur_preset_list *from, recur_preset_list *to)
 	to->items = from->count ? bzalloc(from->count * sizeof(*to->items)) : NULL;
 	for (size_t i = 0; i < from->count; i++)
 		to->items[i] = (recur_preset_entry){bstrdup(from->items[i].id), bstrdup(from->items[i].name),
-						    from->items[i].user};
+						    bstrdup(from->items[i].patch), from->items[i].user};
 }
 
 void recur_presets_list_free(recur_preset_list *l)
@@ -155,6 +159,7 @@ void recur_presets_list_free(recur_preset_list *l)
 	for (size_t i = 0; l && i < l->count; i++) {
 		bfree(l->items[i].id);
 		bfree(l->items[i].name);
+		bfree(l->items[i].patch);
 	}
 	if (l) {
 		bfree(l->items);
@@ -237,7 +242,9 @@ int recur_preset_save(const char *name, const char *patch, const rc_valueset *va
 		return -1;
 	}
 	if (!overwrite && os_file_exists(path)) {
-		char *other = rc_preset_file_name(path);
+		char *other_patch = NULL;
+		char *other = rc_preset_file_name(path, &other_patch);
+		bfree(other_patch);
 		if (other && strcmp(other, name) != 0)
 			snprintf(err, errn, "\"%s\" would replace the user preset \"%s\"", name, other);
 		else

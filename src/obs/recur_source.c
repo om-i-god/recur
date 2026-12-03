@@ -3,7 +3,9 @@
  * code and values: same code morphs the values, other code crossfades from a snapshot of the last frame
  * while the new patch starts from cleared buffers. The Recur dock plays it through procs (recur_state,
  * recur_save, recur_delete, recur_revert, recur_tap) and obs_source_update. Four LFOs move routed controls
- * on the render path only: modulation never writes the settings.
+ * on the render path only: modulation never writes the settings. A game controller plays it through
+ * recur_pad (stick bends, SMEAR/FLASH holds: transient, after the LFOs), recur_keep, recur_freeze,
+ * recur_shuffle, recur_hue_kick and recur_step.
  *
  * Threads: update, tick and render run on the video thread (create runs update on the UI thread); procs
  * run on the dock's (UI) thread. Settings are written on the UI thread only (rc_queue_settings). What the
@@ -23,6 +25,7 @@
 #include "core/rc_annot.h"
 #include "core/rc_controls.h"
 #include "core/rc_lfo.h"
+#include "core/rc_pad.h"
 #include "core/rc_patch.h"
 #include "core/rc_preset.h"
 #include "core/rc_str.h"
@@ -73,6 +76,16 @@ typedef struct {
 	rc_valueset vals;
 	rc_uniform_list *ul; /* the uniforms `vals` were read over */
 } rc_undo;
+
+/* controller: the stick axes of recur_pad and what they bend */
+enum { RC_PAD_LX, RC_PAD_LY, RC_PAD_RX, RC_PAD_RY, RC_PAD_IN };
+#define RC_PAD_KEEP_LEFT 1
+#define RC_PAD_KEEP_RIGHT 2
+#define RC_PAD_FLASH_AMOUNT 0.6f
+#define RC_PAD_SHUFFLE_S 1.0
+typedef struct {
+	char *patch, *id;
+} rc_pad_last;
 
 typedef struct recur_source {
 	obs_source_t *self;
@@ -185,6 +198,33 @@ typedef struct recur_source {
 	/* tap tempo (state_mutex): recur_tap's taps; tap_ns = a tap the tick has yet to put on a bar start */
 	rc_tap tap;
 	uint64_t tap_ns;
+
+	/* knob edits the source makes itself (controller keep/shuffle; state_mutex): pending until the UI
+	 * task has written them, like vals_pending, but partial (core controls only, no routes) */
+	rc_valueset edit_pending;
+	struct rc_token *edit_tok;
+	uint64_t edit_pending_ns;
+
+	/* game controller, from the procs (state_mutex): the latest recur_pad payload and button requests */
+	float pad_in[RC_PAD_IN];  /* lx, ly, rx, ry: shaped, -1..1 */
+	int pad_smear, pad_flash, pad_pair;
+	int pad_keep_req;         /* RC_PAD_KEEP_* bits */
+	int pad_kick_req;         /* kicks not yet added */
+	int pad_shuffle_req;
+	rc_pad_last *pad_last;    /* the preset last picked per patch this session */
+	size_t pad_nlast;
+	unsigned pad_rng;
+	/* video thread: bends (-1..1 per stick axis), hold envelopes, the hue kick, re-arm after keep */
+	float pad_bend[RC_PAD_IN];
+	float pad_smear_env, pad_flash_env;
+	int pad_armed[2];         /* left, right: 0 after a keep or a preset change until the stick recentres */
+	int pad_rpair;            /* the macro pair the right stick bends (follows pad_pair while at rest) */
+	float hue_kick;           /* turns */
+	volatile long frozen;     /* generate + feedback hold (set by recur_freeze, ended by a preset change) */
+	/* published by tick (state_mutex) */
+	rc_valueset pub_bend;
+	float pub_kick;
+	int pub_pair;
 } recur_source;
 
 /* ------------------------------------------------------------------------------------------- helpers */
@@ -658,6 +698,13 @@ static void rc_values_overlay(rc_valueset *vals, const rc_valueset *pending)
 	*vals = keep;
 }
 
+/* `vals` with the source's own knob edits (keep, shuffle) over them: partial, so nothing else changes */
+static void rc_edit_overlay(rc_valueset *vals, const rc_valueset *edit)
+{
+	for (size_t i = 0; i < edit->count; i++)
+		rc_valueset_set(vals, edit->items[i].key, edit->items[i].n, edit->items[i].v, edit->items[i].kind);
+}
+
 /* a settings write for the UI thread; NULL fields are left as they are */
 typedef struct {
 	obs_weak_source_t *weak;
@@ -794,11 +841,21 @@ static void rc_drop_code_pending(recur_source *f)
 	f->code_tok = NULL;
 }
 
+/* drops the source's own pending knob edits (state_mutex held) */
+static void rc_drop_edit_pending(recur_source *f)
+{
+	rc_valueset_free(&f->edit_pending);
+	rc_token_release(f->edit_tok);
+	f->edit_tok = NULL;
+}
+
 /* settles the pending writes whose tasks have run (state_mutex held) */
 static void rc_settle_all(recur_source *f)
 {
 	if (f->code_tok && os_atomic_load_long(&f->code_tok->done))
 		rc_drop_code_pending(f);
+	if (f->edit_tok && os_atomic_load_long(&f->edit_tok->done))
+		rc_drop_edit_pending(f);
 	rc_settle_pending(&f->preset_pending, &f->preset_tok);
 }
 
@@ -1038,11 +1095,12 @@ static void rc_morph_start(recur_source *f, const rc_valueset *target)
 }
 
 /* A knob turned mid-morph (settings + pending differ from the morph target) takes its value at once. */
-static void rc_morph_follow(recur_source *f, obs_data_t *st, const rc_valueset *pending)
+static void rc_morph_follow(recur_source *f, obs_data_t *st, const rc_valueset *pending, const rc_valueset *edit)
 {
 	rc_valueset cur = {0};
 	rc_values_from_settings(st, f->ulist, &cur);
 	rc_values_overlay(&cur, pending);
+	rc_edit_overlay(&cur, edit);
 	for (size_t i = 0; i < f->morph_to.count; i++) {
 		rc_value *to = &f->morph_to.items[i];
 		const rc_value *c = rc_valueset_get(&cur, to->key);
@@ -1105,6 +1163,7 @@ static void rc_undo_push(recur_source *f, const char *seen, obs_data_t *st)
 	u->patch = bstrdup(f->patch_pending ? f->patch_pending : obs_data_get_string(st, "patch"));
 	u->code = bstrdup(f->code_pending ? f->code_pending : obs_data_get_string(st, "code"));
 	rc_values_overlay(&u->vals, &f->vals_pending);
+	rc_edit_overlay(&u->vals, &f->edit_pending);
 	pthread_mutex_unlock(&f->state_mutex);
 }
 
@@ -1126,6 +1185,7 @@ static void rc_undo_push_live(recur_source *f, const char *seen)
 	u->patch = bstrdup(f->patch_pending ? f->patch_pending : f->patch_name ? f->patch_name : RC_DEFAULT_PATCH);
 	u->code = bstrdup(f->code_pending ? f->code_pending : f->code_want ? f->code_want : "");
 	rc_values_overlay(&u->vals, &f->vals_pending);
+	rc_edit_overlay(&u->vals, &f->edit_pending);
 	pthread_mutex_unlock(&f->state_mutex);
 }
 
@@ -1149,7 +1209,175 @@ static const rc_undo *rc_undo_match(recur_source *f, const char *want, obs_data_
 
 static int rc_preset_apply(recur_source *f, const char *id, int adopt, int instant, obs_data_t *keep);
 
-/* the settings came back to a remembered state: they rule (patch, code, values), `want` is selected
+/* ------------------------------------------------------------------------------------------- controller */
+
+/* remembers `id` as the preset last picked for `patch` (state_mutex held) */
+static void rc_pad_remember(recur_source *f, const char *patch, const char *id)
+{
+	if (!patch || !id)
+		return;
+	for (size_t i = 0; i < f->pad_nlast; i++)
+		if (!strcmp(f->pad_last[i].patch, patch)) {
+			bfree(f->pad_last[i].id);
+			f->pad_last[i].id = bstrdup(id);
+			return;
+		}
+	f->pad_last = brealloc(f->pad_last, (f->pad_nlast + 1) * sizeof(*f->pad_last));
+	f->pad_last[f->pad_nlast++] = (rc_pad_last){bstrdup(patch), bstrdup(id)};
+}
+
+/* the preset last picked for `patch` this session (state_mutex held), or NULL */
+static const char *rc_pad_recall(const recur_source *f, const char *patch)
+{
+	for (size_t i = 0; patch && i < f->pad_nlast; i++)
+		if (!strcmp(f->pad_last[i].patch, patch))
+			return f->pad_last[i].id;
+	return NULL;
+}
+
+/* A preset change (video thread): the freeze ends and the bends reset; a stick still pushed bends the
+ * new preset only once it has recentred. */
+static void rc_pad_preset_changed(recur_source *f)
+{
+	os_atomic_set_long(&f->frozen, 0);
+	memset(f->pad_bend, 0, sizeof(f->pad_bend));
+	f->pad_smear_env = f->pad_flash_env = 0.0f;
+	f->pad_armed[0] = f->pad_armed[1] = 0;
+}
+
+/* the settings write of the source's own knob edit `vals` (core controls), pending until written; a
+ * morph under way takes the edited values as its target too, so it does not undo them (video thread) */
+static void rc_edit_write(recur_source *f, const rc_valueset *vals)
+{
+	if (!vals->count)
+		return;
+	rc_settings_task *t = bzalloc(sizeof(*t));
+	t->vals = obs_data_create();
+	rc_values_to_data(vals, NULL, t->vals);
+	t->tok = rc_token_new();
+	pthread_mutex_lock(&f->state_mutex);
+	rc_edit_overlay(&f->edit_pending, vals);
+	rc_token_release(f->edit_tok); /* an older edit task runs first (UI tasks keep their order) */
+	f->edit_tok = t->tok;
+	f->edit_pending_ns = os_gettime_ns();
+	pthread_mutex_unlock(&f->state_mutex);
+	rc_queue_task(f, t);
+}
+
+/* the core control a stick axis bends: left = Rotate (x) and Zoom (y); right = the current macro pair,
+ * y the first of it, x the second */
+static int rc_pad_target(const recur_source *f, int ax)
+{
+	switch (ax) {
+	case RC_PAD_LX: return RC_C_ROTATE;
+	case RC_PAD_LY: return RC_C_ZOOM;
+	case RC_PAD_RY: return RC_C_MACRO1 + 2 * f->pad_rpair;
+	default: return RC_C_MACRO1 + 2 * f->pad_rpair + 1;
+	}
+}
+
+/* 0..1 from the source's own xorshift (a zero state is nudged) */
+static float rc_pad_rand(recur_source *f)
+{
+	unsigned x = f->pad_rng ? f->pad_rng : 0x9E3779B9u;
+	x ^= x << 13;
+	x ^= x >> 17;
+	x ^= x << 5;
+	f->pad_rng = x;
+	return (float)((double)x / 4294967295.0);
+}
+
+/* SELECT: the macros the patch uses (a macro-bound uniform or code that reads it, as recur_state's
+ * `used`) take random values, gliding there over 1 s; written to the settings like a knob edit */
+static void rc_pad_shuffle(recur_source *f)
+{
+	unsigned usage = rc_core_usage(f->code_want ? f->code_want : "");
+	rc_valueset target = {0}, edit = {0};
+	obs_data_t *st = obs_source_get_settings(f->self);
+	rc_values_from_settings(st, f->ulist, &target);
+	obs_data_release(st);
+	pthread_mutex_lock(&f->state_mutex);
+	rc_values_overlay(&target, &f->vals_pending);
+	rc_edit_overlay(&target, &f->edit_pending);
+	pthread_mutex_unlock(&f->state_mutex);
+	for (int m = 1; m <= 8; m++) {
+		int used = (usage >> (RC_C_MACRO1 + m - 1)) & 1u;
+		for (int i = 0; !used && f->ulist && i < f->ulist->count; i++)
+			used = f->ulist->u[i].macro == m;
+		if (!used)
+			continue;
+		const rc_control_def *d = rc_control_def_get((rc_control_id)(RC_C_MACRO1 + m - 1));
+		float v = d->min + rc_pad_rand(f) * (d->max - d->min);
+		rc_valueset_set(&target, d->key, 1, &v, RC_LERP_FLOAT);
+		rc_valueset_set(&edit, d->key, 1, &v, RC_LERP_FLOAT);
+	}
+	if (edit.count) {
+		rc_morph_start(f, &target);
+		f->morph_dur = RC_PAD_SHUFFLE_S;
+		rc_edit_write(f, &edit);
+	}
+	rc_valueset_free(&target);
+	rc_valueset_free(&edit);
+}
+
+/* controller requests and envelopes, once per tick (video thread) */
+static void rc_pad_step(recur_source *f, float dt)
+{
+	float in[RC_PAD_IN];
+	pthread_mutex_lock(&f->state_mutex);
+	memcpy(in, f->pad_in, sizeof(in));
+	int smear = f->pad_smear, flash = f->pad_flash, pair = f->pad_pair;
+	int keep = f->pad_keep_req, kicks = f->pad_kick_req, shuffle = f->pad_shuffle_req;
+	f->pad_keep_req = f->pad_kick_req = f->pad_shuffle_req = 0;
+	pthread_mutex_unlock(&f->state_mutex);
+
+	/* keep: the bend becomes the knob's value, and that bend is gone in the same tick (no jump) */
+	if (keep) {
+		rc_valueset kept = {0};
+		obs_enter_graphics();
+		for (int s = 0; s < 2; s++) {
+			if (!(keep & (s ? RC_PAD_KEEP_RIGHT : RC_PAD_KEEP_LEFT)))
+				continue;
+			for (int a = 0; a < 2; a++) {
+				int ax = s * 2 + a;
+				int c = rc_pad_target(f, ax);
+				if (f->pad_bend[ax] != 0.0f) {
+					const rc_control_def *d = rc_control_def_get((rc_control_id)c);
+					f->base[c] = rc_pad_keep(f->base[c], f->pad_bend[ax], d->min, d->max, 0);
+					rc_valueset_set(&kept, d->key, 1, &f->base[c], RC_LERP_FLOAT);
+				}
+				f->pad_bend[ax] = 0.0f;
+			}
+			f->pad_armed[s] = 0;
+		}
+		obs_leave_graphics();
+		if (f->morphing)
+			for (size_t i = 0; i < kept.count; i++) {
+				rc_valueset_set(&f->morph_to, kept.items[i].key, 1, kept.items[i].v, RC_LERP_FLOAT);
+				rc_valueset_set(&f->morph_from, kept.items[i].key, 1, kept.items[i].v, RC_LERP_FLOAT);
+			}
+		rc_edit_write(f, &kept);
+		rc_valueset_free(&kept);
+	}
+	if (shuffle)
+		rc_pad_shuffle(f);
+
+	/* the right stick's pair changes only while its bends are at rest */
+	if (f->pad_bend[RC_PAD_RX] == 0.0f && f->pad_bend[RC_PAD_RY] == 0.0f)
+		f->pad_rpair = pair;
+	for (int s = 0; s < 2; s++)
+		if (!f->pad_armed[s] && rc_pad_recentred(in[s * 2], in[s * 2 + 1]))
+			f->pad_armed[s] = 1;
+	for (int ax = 0; ax < RC_PAD_IN; ax++)
+		f->pad_bend[ax] = rc_pad_follow(f->pad_bend[ax], f->pad_armed[ax / 2] ? in[ax] : 0.0f, dt);
+	f->pad_smear_env = rc_pad_env(f->pad_smear_env, smear, dt);
+	f->pad_flash_env = rc_pad_env(f->pad_flash_env, flash, dt);
+	f->hue_kick = rc_pad_kick_decay(f->hue_kick, dt);
+	for (int i = 0; i < kicks; i++)
+		f->hue_kick = rc_pad_kick(f->hue_kick);
+}
+
+/* the undo state to a remembered state: they rule (patch, code, values), `want` is selected
  * again without applying it; other code than the running one starts as a new patch */
 static void rc_undo_restore(recur_source *f, const char *want, obs_data_t *st)
 {
@@ -1162,6 +1390,7 @@ static void rc_undo_restore(recur_source *f, const char *want, obs_data_t *st)
 	}
 	pthread_mutex_lock(&f->state_mutex);
 	rc_drop_code_pending(f);
+	rc_drop_edit_pending(f);
 	pthread_mutex_unlock(&f->state_mutex);
 	rc_morph_stop(f);
 	const char *patch = obs_data_get_string(st, "patch");
@@ -1248,8 +1477,10 @@ static int rc_preset_apply(recur_source *f, const char *id, int adopt, int insta
 	}
 	pthread_mutex_lock(&f->state_mutex);
 	rc_preset_state_set(f, id, name, patch, code, &target, ul);
+	rc_pad_remember(f, patch, id);
 	if (t) {
 		rc_drop_code_pending(f);
+		rc_drop_edit_pending(f); /* written before this task: the preset's values replace them */
 		f->code_pending = bstrdup(code);
 		f->patch_pending = bstrdup(patch);
 		rc_valueset_copy(&play, &f->vals_pending);
@@ -1259,6 +1490,7 @@ static int rc_preset_apply(recur_source *f, const char *id, int adopt, int insta
 	pthread_mutex_unlock(&f->state_mutex);
 	if (t) {
 		rc_queue_task(f, t);
+		rc_pad_preset_changed(f);
 		int same = f->code_want && !strcmp(f->code_want, code);
 		bfree(f->patch_name);
 		f->patch_name = bstrdup(patch);
@@ -1412,17 +1644,25 @@ static void rc_update(void *data, obs_data_t *st)
 	rc_read_values(f, st);
 	/* values a preset has queued for the settings rule until written */
 	pthread_mutex_lock(&f->state_mutex);
-	rc_valueset pend = {0};
+	rc_valueset pend = {0}, edit = {0};
 	rc_valueset_copy(&f->vals_pending, &pend);
+	rc_valueset_copy(&f->edit_pending, &edit);
 	pthread_mutex_unlock(&f->state_mutex);
-	if (pend.count) {
+	if (pend.count || edit.count) {
 		obs_enter_graphics();
-		rc_values_apply(f, &pend);
+		if (pend.count)
+			rc_values_apply(f, &pend);
+		for (size_t i = 0; i < edit.count; i++) { /* core controls only */
+			int c = rc_core_index(edit.items[i].key);
+			if (c >= 0)
+				f->base[c] = edit.items[i].v[0];
+		}
 		obs_leave_graphics();
 	}
 	if (f->morphing && !applied)
-		rc_morph_follow(f, st, &pend);
+		rc_morph_follow(f, st, &pend, &edit);
 	rc_valueset_free(&pend);
+	rc_valueset_free(&edit);
 
 	pthread_mutex_lock(&f->input_mutex);
 	rc_settle_pending(&f->input_pending, &f->input_tok);
@@ -1700,6 +1940,7 @@ static void rc_now_get(recur_source *f, rc_now *n)
 	n->patch = bstrdup(f->patch_pending ? f->patch_pending : obs_data_get_string(st, "patch"));
 	n->code = bstrdup(f->code_pending ? f->code_pending : obs_data_get_string(st, "code"));
 	rc_values_overlay(&n->vals, &f->vals_pending);
+	rc_edit_overlay(&n->vals, &f->edit_pending);
 	pthread_mutex_unlock(&f->state_mutex);
 	obs_data_release(st);
 }
@@ -1737,6 +1978,10 @@ static void rc_proc_state(void *data, calldata_t *cd)
 	double beat = f->pub_beat, bt = f->pub_t;
 	float bpm = f->pub_bpm;
 	int lpub = f->pub_ok;
+	rc_valueset pbend = {0};
+	rc_valueset_copy(&f->pub_bend, &pbend);
+	float pkick = f->pub_kick;
+	int ppair = lpub ? f->pub_pair : f->pad_pair;
 	pthread_mutex_unlock(&f->state_mutex);
 	if (!lpub) {
 		/* before the first tick: the params the source holds, the clock at zero */
@@ -1823,6 +2068,18 @@ static void rc_proc_state(void *data, calldata_t *cd)
 	}
 	dstr_cat(&j, "}");
 	rc_valueset_free(&eff);
+	/* "pad": the controller's bends per core control (-1..1, non-zero only), freeze, macro pair, hue kick */
+	dstr_cat(&j, ",\"pad\":{\"bend\":{");
+	for (size_t i = 0; i < pbend.count; i++) {
+		if (i)
+			dstr_cat(&j, ",");
+		rc_json_key(&j, pbend.items[i].key);
+		rc_json_num(&j, pbend.items[i].v[0]);
+	}
+	dstr_catf(&j, "},\"frozen\":%s,\"pair\":%d,\"kick\":", os_atomic_load_long(&f->frozen) ? "true" : "false", ppair);
+	rc_json_num(&j, pkick);
+	dstr_cat(&j, "}");
+	rc_valueset_free(&pbend);
 
 	dstr_cat(&j, ",\"core\":[");
 	for (int i = 0; i < RC_C_MACRO1; i++) {
@@ -1934,6 +2191,9 @@ static void rc_proc_state(void *data, calldata_t *cd)
 		dstr_cat(&j, ",");
 		rc_json_key(&j, "name");
 		rc_json_str(&j, l.items[i].name);
+		dstr_cat(&j, ",");
+		rc_json_key(&j, "patch");
+		rc_json_str(&j, l.items[i].patch ? l.items[i].patch : "");
 		dstr_cat(&j, l.items[i].user ? ",\"user\":true}" : ",\"user\":false}");
 	}
 	recur_presets_list_free(&l);
@@ -2032,6 +2292,147 @@ static void rc_proc_tap(void *data, calldata_t *cd)
 	}
 }
 
+/* ------------------------------------------------------------------------------------------- controller procs */
+/* Called by the dock's controller glue on the UI thread. Bends and holds are transient (never settings);
+ * keep, shuffle and step write the settings like the dock does. */
+
+static float rc_pad_num(obs_data_t *d, const char *k)
+{
+	obs_data_item_t *it = obs_data_item_byname(d, k);
+	float v = 0.0f;
+	if (it && obs_data_item_has_user_value(it)) {
+		if (obs_data_item_gettype(it) == OBS_DATA_BOOLEAN)
+			v = obs_data_item_get_bool(it) ? 1.0f : 0.0f;
+		else if (obs_data_item_gettype(it) == OBS_DATA_NUMBER)
+			v = (float)obs_data_item_get_double(it);
+	}
+	obs_data_item_release(&it);
+	return isfinite(v) ? v : 0.0f;
+}
+
+/* recur_pad(in string json): {"lx","ly","rx","ry": shaped -1..1 (y up), "smear","flash": 0|1, "pair": 0..3};
+ * a missing key is 0, so {} (or a disconnect) releases everything and the bends glide home */
+static void rc_proc_pad(void *data, calldata_t *cd)
+{
+	recur_source *f = data;
+	const char *json = calldata_string(cd, "json");
+	obs_data_t *d = json && *json ? obs_data_create_from_json(json) : NULL;
+	float in[RC_PAD_IN] = {0, 0, 0, 0};
+	int smear = 0, flash = 0, pair = 0;
+	if (d) {
+		static const char *const keys[RC_PAD_IN] = {"lx", "ly", "rx", "ry"};
+		for (int i = 0; i < RC_PAD_IN; i++)
+			in[i] = rc_clampf(rc_pad_num(d, keys[i]), -1.0f, 1.0f);
+		smear = rc_pad_num(d, "smear") != 0.0f;
+		flash = rc_pad_num(d, "flash") != 0.0f;
+		pair = rc_pad_pair_step((int)rc_pad_num(d, "pair"), 0);
+		obs_data_release(d);
+	}
+	pthread_mutex_lock(&f->state_mutex);
+	memcpy(f->pad_in, in, sizeof(in));
+	f->pad_smear = smear;
+	f->pad_flash = flash;
+	f->pad_pair = pair;
+	pthread_mutex_unlock(&f->state_mutex);
+}
+
+/* recur_keep(in string which): "left" | "right" | "all" — that stick's bend becomes the knobs' values
+ * (settings, like a knob edit) and the bend resets in the same tick; it bends again once recentred */
+static void rc_proc_keep(void *data, calldata_t *cd)
+{
+	recur_source *f = data;
+	const char *w = calldata_string(cd, "which");
+	int bits = !w ? 0
+		   : !strcmp(w, "left")  ? RC_PAD_KEEP_LEFT
+		   : !strcmp(w, "right") ? RC_PAD_KEEP_RIGHT
+		   : !strcmp(w, "all")   ? RC_PAD_KEEP_LEFT | RC_PAD_KEEP_RIGHT
+					 : 0;
+	pthread_mutex_lock(&f->state_mutex);
+	f->pad_keep_req |= bits;
+	pthread_mutex_unlock(&f->state_mutex);
+}
+
+/* recur_freeze(in bool on): generate + feedback hold; the output pass keeps playing. A preset change ends it. */
+static void rc_proc_freeze(void *data, calldata_t *cd)
+{
+	recur_source *f = data;
+	os_atomic_set_long(&f->frozen, calldata_bool(cd, "on") ? 1 : 0);
+}
+
+/* recur_shuffle(): the patch's used macros glide to random values over 1 s (an edit) */
+static void rc_proc_shuffle(void *data, calldata_t *cd)
+{
+	(void)cd;
+	recur_source *f = data;
+	pthread_mutex_lock(&f->state_mutex);
+	f->pad_shuffle_req = 1;
+	pthread_mutex_unlock(&f->state_mutex);
+}
+
+/* recur_hue_kick(): a quarter turn of hue on the output, easing back over ~1 s (kicks add, capped at 1 turn) */
+static void rc_proc_hue_kick(void *data, calldata_t *cd)
+{
+	(void)cd;
+	recur_source *f = data;
+	pthread_mutex_lock(&f->state_mutex);
+	f->pad_kick_req++;
+	pthread_mutex_unlock(&f->state_mutex);
+}
+
+/* recur_step(in int dpatch, in int dpreset): dpreset steps the presets of the current patch (list order,
+ * wrapping; from "(custom)" or an edit, its first); dpatch steps patches alphabetically (those with a
+ * preset), landing on the preset last picked there this session, else its first. Applied as a preset
+ * pick (the `preset` setting), so it glides like one; picking the selected preset while edited reverts it. */
+static void rc_proc_step(void *data, calldata_t *cd)
+{
+	recur_source *f = data;
+	int dpatch = (int)calldata_int(cd, "dpatch"), dpreset = (int)calldata_int(cd, "dpreset");
+	if (!dpatch && !dpreset)
+		return;
+	rc_now now;
+	rc_now_get(f, &now);
+	recur_preset_list l;
+	recur_presets_list(&l);
+	rc_pad_preset *pl = l.count ? bzalloc(l.count * sizeof(*pl)) : NULL;
+	for (size_t i = 0; i < l.count; i++)
+		pl[i] = (rc_pad_preset){l.items[i].id, l.items[i].patch};
+	pthread_mutex_lock(&f->state_mutex);
+	int edited = !f->ps_id || !f->ps_name || rc_valueset_differs(&f->ps_vals, &now.vals, RC_VALUE_EPS) ||
+		     !f->ps_code || strcmp(f->ps_code, now.code) != 0;
+	char *cur = f->ps_id && !edited ? bstrdup(f->ps_id) : NULL;
+	char *sel = f->ps_id ? bstrdup(f->ps_id) : NULL;
+	const char *want = NULL;
+	if (dpatch) {
+		const char *patch = rc_pad_step_patch(pl, (int)l.count, now.patch, dpatch);
+		const char *last = rc_pad_recall(f, patch);
+		int listed = 0;
+		for (size_t i = 0; last && i < l.count; i++)
+			listed |= !strcmp(l.items[i].id, last) && l.items[i].patch && !strcmp(l.items[i].patch, patch);
+		want = listed ? last : rc_pad_step_preset(pl, (int)l.count, patch, NULL, 1);
+	} else {
+		want = rc_pad_step_preset(pl, (int)l.count, now.patch, cur, dpreset);
+	}
+	char *pick = want ? bstrdup(want) : NULL;
+	pthread_mutex_unlock(&f->state_mutex);
+	if (pick && sel && !strcmp(pick, sel)) {
+		if (edited) {
+			os_atomic_set_long(&f->revert_req, 1);
+			obs_source_update(f->self, NULL);
+		}
+	} else if (pick) {
+		obs_data_t *d = obs_data_create();
+		obs_data_set_string(d, "preset", pick);
+		obs_source_update(f->self, d);
+		obs_data_release(d);
+	}
+	bfree(pick);
+	bfree(cur);
+	bfree(sel);
+	bfree(pl);
+	recur_presets_list_free(&l);
+	rc_now_free(&now);
+}
+
 static void *rc_create(obs_data_t *settings, obs_source_t *source)
 {
 	recur_source *f = bzalloc(sizeof(*f));
@@ -2049,6 +2450,8 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 	f->res = 720;
 	rc_compute_size(f);
 	rc_lfo_init(&f->lfo, (unsigned)(os_gettime_ns() ^ (uintptr_t)f));
+	f->pad_rng = (unsigned)(os_gettime_ns() ^ ((uintptr_t)f >> 4)) | 1u;
+	f->pad_armed[0] = f->pad_armed[1] = 1;
 	for (int i = 0; i < RC_LFO_KEYS; i++)
 		rc_lfo_param_set(f, i, rc_lfo_key_get(i)->def);
 	f->creating = 1;
@@ -2062,6 +2465,12 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 	proc_handler_add(ph, "void recur_delete(in string id, out bool ok)", rc_proc_delete, f);
 	proc_handler_add(ph, "void recur_revert()", rc_proc_revert, f);
 	proc_handler_add(ph, "void recur_tap()", rc_proc_tap, f);
+	proc_handler_add(ph, "void recur_pad(in string json)", rc_proc_pad, f);
+	proc_handler_add(ph, "void recur_keep(in string which)", rc_proc_keep, f);
+	proc_handler_add(ph, "void recur_freeze(in bool on)", rc_proc_freeze, f);
+	proc_handler_add(ph, "void recur_shuffle()", rc_proc_shuffle, f);
+	proc_handler_add(ph, "void recur_hue_kick()", rc_proc_hue_kick, f);
+	proc_handler_add(ph, "void recur_step(in int dpatch, in int dpreset)", rc_proc_step, f);
 	return f;
 }
 
@@ -2109,6 +2518,14 @@ static void rc_destroy(void *data)
 	bfree(f->preset_pending);
 	bfree(f->preset_seen);
 	rc_valueset_free(&f->vals_pending);
+	rc_valueset_free(&f->edit_pending);
+	rc_token_release(f->edit_tok);
+	rc_valueset_free(&f->pub_bend);
+	for (size_t i = 0; i < f->pad_nlast; i++) {
+		bfree(f->pad_last[i].patch);
+		bfree(f->pad_last[i].id);
+	}
+	bfree(f->pad_last);
 	rc_valueset_free(&f->pub_live);
 	rc_valueset_free(&f->pub_eff);
 	rc_valueset_free(&f->mod_routes);
@@ -2221,6 +2638,10 @@ static void rc_check_ui(recur_source *f)
 	int stale = f->code_pending && now - f->code_pending_ns > RC_UI_WAIT_NS;
 	if (stale)
 		rc_drop_code_pending(f);
+	if (f->edit_tok && now - f->edit_pending_ns > RC_UI_WAIT_NS) {
+		stale = 1;
+		rc_drop_edit_pending(f);
+	}
 	if (f->preset_pending && now - f->preset_pending_ns > RC_UI_WAIT_NS) {
 		stale = 1;
 		bfree(f->preset_pending);
@@ -2250,6 +2671,17 @@ static void rc_check_ui(recur_source *f)
 static int rc_route_cmp(const void *a, const void *b)
 {
 	return strcmp((*(const rc_value *const *)a)->key, (*(const rc_value *const *)b)->key);
+}
+
+/* the controller's bend per core control (-1..1 each, summed per control): sticks, SMEAR on Decay, FLASH
+ * on Brightness */
+static void rc_pad_bends(const recur_source *f, float bend[RC_C_COUNT])
+{
+	memset(bend, 0, sizeof(float) * RC_C_COUNT);
+	for (int ax = 0; ax < RC_PAD_IN; ax++)
+		bend[rc_pad_target(f, ax)] += f->pad_bend[ax];
+	bend[RC_C_DECAY] += f->pad_smear_env;
+	bend[RC_C_BRIGHTNESS] += RC_PAD_FLASH_AMOUNT * f->pad_flash_env;
 }
 
 static void rc_modulated(const recur_source *f, float mb[RC_C_COUNT], float mu[RC_MAX_UNIFORMS],
@@ -2305,6 +2737,18 @@ static void rc_modulated(const recur_source *f, float mb[RC_C_COUNT], float mu[R
 		if (routed)
 			routed[t] = 1;
 	}
+	/* the controller's bends, after the LFOs: + bend x half the range, clamped (rc_mod_apply's rule).
+	 * Core controls only; a macro-bound @int uniform is rounded from its macro as always. */
+	float bend[RC_C_COUNT];
+	rc_pad_bends(f, bend);
+	for (int t = 0; t < RC_C_COUNT; t++) {
+		if (bend[t] == 0.0f)
+			continue;
+		const rc_control_def *d = rc_control_def_get((rc_control_id)t);
+		mb[t] = rc_pad_keep(mb[t], bend[t], d->min, d->max, 0);
+		if (routed)
+			routed[t] = 1;
+	}
 }
 
 /* (tick) what recur_state reads: the values rendered now and the running uniforms. This thread is the
@@ -2328,7 +2772,17 @@ static void rc_publish(recur_source *f)
 		}
 	}
 	dstr_free(&k);
+	rc_valueset pb = {0};
+	float bend[RC_C_COUNT];
+	rc_pad_bends(f, bend);
+	for (int t = 0; t < RC_C_COUNT; t++)
+		if (bend[t] != 0.0f)
+			rc_valueset_set(&pb, rc_control_def_get((rc_control_id)t)->key, 1, &bend[t], RC_LERP_FLOAT);
 	pthread_mutex_lock(&f->state_mutex);
+	rc_valueset_free(&f->pub_bend);
+	f->pub_bend = pb;
+	f->pub_kick = f->hue_kick;
+	f->pub_pair = f->pad_pair;
 	rc_valueset_free(&f->pub_live);
 	f->pub_live = live;
 	rc_valueset_free(&f->pub_eff);
@@ -2392,6 +2846,7 @@ static void rc_tick(void *data, float seconds)
 		if (t >= 1.0)
 			rc_morph_stop(f);
 	}
+	rc_pad_step(f, seconds);
 	/* the LFOs, after the morph (it may change their params): a tap puts the beat on a bar start, so
 	 * the tap is beat 1 (the beat at the tap moves up to the next whole bar) */
 	pthread_mutex_lock(&f->state_mutex);
@@ -2496,6 +2951,7 @@ static void rc_set_uniforms(recur_source *f, gs_effect_t *e, int w, int h, gs_te
 	set_f(e, "rcAlpha", f->alpha);
 	set_f(e, "rcAlphaThreshold", f->alpha_threshold);
 	set_f(e, "rcAlphaSoftness", f->alpha_softness < 0.01f ? 0.01f : f->alpha_softness);
+	set_f(e, "rcHueKick", f->hue_kick); /* the controller's hue kick, a final rotation in turns */
 
 	if (!f->ulist)
 		return;
@@ -2750,7 +3206,13 @@ static void rc_render(void *data, gs_effect_t *unused)
 
 	/* one feedback step per OBS frame, however many times the source is drawn; a first draw before the
 	 * first tick steps too, so it does not show the empty buffer */
-	if (f->stepped_seq != f->tick_seq || f->frame_no == 0.0) {
+	int frozen = os_atomic_load_long(&f->frozen) && f->frame_no != 0.0;
+	if (frozen) {
+		/* FREEZE: generate and feedback hold (hue phase too); the output pass below keeps playing */
+		f->stepped_seq = f->tick_seq;
+		f->pending_dt = 0.0;
+	}
+	if (!frozen && (f->stepped_seq != f->tick_seq || f->frame_no == 0.0)) {
 		f->stepped_seq = f->tick_seq;
 		float dt = (float)f->pending_dt;
 		f->pending_dt = 0.0;

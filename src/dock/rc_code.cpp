@@ -30,7 +30,7 @@ const char *const kBuiltins[] = {
 	"ViewProj", "prevTex", "genTex", "inputTex", "zoom", "rotate", "decay", "hueShift", "saturation", "inputMix",
 	"brightness", "macro1", "macro2", "macro3", "macro4", "macro5", "macro6", "macro7", "macro8", "iTime", "iDelta",
 	"iHuePhase", "iResolution", "iFrame", "iLevel", "iBass", "iMid", "iHigh", "iOnset", "lfo1", "lfo2", "lfo3", "lfo4",
-	"rcAlpha", "rcAlphaThreshold", "rcAlphaSoftness", "rcSampler", "VertData", "VSDefault", "prev", "gen", "rc_input",
+	"rcAlpha", "rcAlphaThreshold", "rcAlphaSoftness", "rcHueKick", "rcSampler", "VertData", "VSDefault", "prev", "gen", "rc_input",
 	"luma", "rot", "hsv2rgb", "rgb2hsv", "hue_rotate", "rc_hash", "rc_mod", "noise", "palette", "mix", "fract",
 	"inversesqrt", "dFdx", "dFdy",
 };

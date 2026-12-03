@@ -11,6 +11,7 @@ float4 PSFeedback(VertData v_in) : TARGET
 float4 PSOutput(VertData v_in) : TARGET
 {
 	float3 rgb = rc_output(v_in.uv).rgb;
+	rgb = rcHueKick != 0.0 ? hue_rotate(rgb, rcHueKick) : rgb;
 	float a = lerp(1.0, smoothstep(rcAlphaThreshold, rcAlphaThreshold + rcAlphaSoftness, luma(rgb)), rcAlpha);
 	return float4(rgb, a);
 }

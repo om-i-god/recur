@@ -49,6 +49,7 @@ uniform float lfo4;
 uniform float rcAlpha;
 uniform float rcAlphaThreshold;
 uniform float rcAlphaSoftness;
+uniform float rcHueKick; // the controller's hue kick (turns), applied by the host in PSOutput
 
 sampler_state rcSampler {
 	Filter    = Linear;

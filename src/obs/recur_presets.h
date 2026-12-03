@@ -5,7 +5,7 @@
 #include "core/rc_presetio.h"
 
 typedef struct {
-	char *id, *name; /* bmem */
+	char *id, *name, *patch; /* bmem; patch = the file's `patch` (its group for controller stepping) */
 	int user;
 } recur_preset_entry;
 

@@ -4,7 +4,7 @@
  *   recur_host_test <recur.plugin | recur.dll> <out_dir> [case]
  * Cases (all, in order, when none is given): default_runs broken_code broken_from_start resize input_late
  * uniforms_exposed uniform_kinds input_used input_removed input_renamed alpha_mode input_cycle all_patches dark_input
- * presets_apply preset_edited morph_same_patch morph_retarget preset_save legacy_scene preset_cancel lfo_routes.
+ * presets_apply preset_edited morph_same_patch morph_retarget preset_save legacy_scene preset_cancel lfo_routes pad_bends.
  * Each prints
  * "PASS <case>" or "FAIL <case>: why"; exits non-zero on any FAIL. Snapped frames go to <out_dir> as .ppm files.
  * macOS uses /Applications/OBS.app. Windows: run from OBS's bin/64bit with OBS_ROOT=<obs dir> and
@@ -2339,6 +2339,323 @@ static void case_lfo_routes(void)
 	printf("PASS %s (zoom spread %.4f)\n", c, spread);
 }
 
+/* ------------------------------------------------------------------------------------------ controller */
+
+static int rcall_str(obs_source_t *s, const char *proc, const char *arg, const char *val)
+{
+	calldata_t cd = {0};
+	if (arg)
+		calldata_set_string(&cd, arg, val);
+	int ok = proc_handler_call(obs_source_get_proc_handler(s), proc, &cd);
+	calldata_free(&cd);
+	return ok;
+}
+
+static int rpad(obs_source_t *s, const char *json)
+{
+	return rcall_str(s, "recur_pad", "json", json);
+}
+
+static int rfreeze(obs_source_t *s, bool on)
+{
+	calldata_t cd = {0};
+	calldata_set_bool(&cd, "on", on);
+	int ok = proc_handler_call(obs_source_get_proc_handler(s), "recur_freeze", &cd);
+	calldata_free(&cd);
+	return ok;
+}
+
+static int rstep(obs_source_t *s, int dpatch, int dpreset)
+{
+	calldata_t cd = {0};
+	calldata_set_int(&cd, "dpatch", dpatch);
+	calldata_set_int(&cd, "dpreset", dpreset);
+	int ok = proc_handler_call(obs_source_get_proc_handler(s), "recur_step", &cd);
+	calldata_free(&cd);
+	return ok;
+}
+
+/* the rendered value of a core control: its modulated value when moved, else the live one */
+static double st_rendered(obs_source_t *s, const char *key)
+{
+	double v = NAN;
+	if (st_effective(s, key, &v))
+		return v;
+	obs_data_t *st = rstate(s);
+	if (!st || !st_value(st, key, &v))
+		v = NAN;
+	obs_data_release(st);
+	return v;
+}
+
+static double settings_dbl(obs_source_t *s, const char *key)
+{
+	obs_data_t *set = obs_source_get_settings(s);
+	double v = obs_data_get_double(set, key);
+	obs_data_release(set);
+	return v;
+}
+
+/* recur_state's "pad" object (NULL when missing) */
+static obs_data_t *st_pad(obs_source_t *s)
+{
+	obs_data_t *st = rstate(s);
+	obs_data_t *pad = st ? obs_data_get_obj(st, "pad") : NULL;
+	obs_data_release(st);
+	return pad;
+}
+
+static void frames(obs_source_t *s, int n)
+{
+	frame f = run_frames(s, n);
+	frame_free(&f);
+	ui_drain();
+}
+
+/* The controller procs: a stick bends Zoom (rendered value moves, the setting never does); keep writes the
+ * bent value into the setting with no jump and the held push does not re-apply until the stick recentres;
+ * released (or disconnected) bends glide home; SMEAR bends Decay; freeze holds the frame and any preset
+ * change ends it; shuffle is an edit; the hue kick eases out; presets list their patch. */
+static void case_pad_bends(void)
+{
+	const char *c = "pad_bends";
+	obs_source_t *ps = preset_source("pad_test", "factory/default", 0.0);
+	if (!ps)
+		FAILF(c, "obs_source_create returned NULL");
+	char why[600] = "";
+	frames(ps, 5);
+	double base = settings_dbl(ps, "zoom");
+	if (!rpad(ps, "{\"ly\":0.5}")) {
+		obs_source_release(ps);
+		FAILF(c, "no recur_pad proc");
+	}
+	frames(ps, 20);
+	double bent = st_rendered(ps, "zoom");
+	double want = base + 0.5 * (1.05 - 0.95) / 2.0;
+	if (!(fabs(bent - want) < 2e-3))
+		snprintf(why, sizeof(why), "zoom bent to %g, want ~%g (base %g)", bent, want, base);
+	else if (fabs(settings_dbl(ps, "zoom") - base) > 1e-9)
+		snprintf(why, sizeof(why), "a bend wrote the zoom setting (%g -> %g)", base, settings_dbl(ps, "zoom"));
+	else if (st_edited(ps) != 0)
+		snprintf(why, sizeof(why), "a bend reads as an edit");
+	/* the bend shows in the state */
+	if (!*why) {
+		obs_data_t *pad = st_pad(ps);
+		obs_data_t *bend = pad ? obs_data_get_obj(pad, "bend") : NULL;
+		double b = bend ? obs_data_get_double(bend, "zoom") : 0.0;
+		if (!pad)
+			snprintf(why, sizeof(why), "recur_state has no pad");
+		else if (!(fabs(b - 0.5) < 0.01))
+			snprintf(why, sizeof(why), "state pad.bend.zoom %g, want 0.5", b);
+		obs_data_release(bend);
+		obs_data_release(pad);
+	}
+	/* keep: the setting takes the bent value, the picture does not jump */
+	if (!*why) {
+		bent = st_rendered(ps, "zoom");
+		rcall_str(ps, "recur_keep", "which", "left");
+		frames(ps, 3);
+		double kept = settings_dbl(ps, "zoom"), after = st_rendered(ps, "zoom");
+		if (!(fabs(kept - bent) < 1e-3))
+			snprintf(why, sizeof(why), "keep wrote zoom %g, want the bent %g", kept, bent);
+		else if (!(fabs(after - bent) < 1e-3))
+			snprintf(why, sizeof(why), "keep jumped the rendered zoom %g -> %g", bent, after);
+		else if (st_edited(ps) != 1)
+			snprintf(why, sizeof(why), "keep is not an edit");
+		base = kept;
+	}
+	/* still held: no new bend until the stick recentres */
+	if (!*why) {
+		rpad(ps, "{\"ly\":0.5}");
+		frames(ps, 20);
+		double v = st_rendered(ps, "zoom");
+		if (!(fabs(v - base) < 1e-3))
+			snprintf(why, sizeof(why), "the held push re-applied after keep: zoom %g, base %g", v, base);
+	}
+	if (!*why) {
+		rpad(ps, "{}");
+		frames(ps, 3);
+		rpad(ps, "{\"ly\":0.5}");
+		frames(ps, 20);
+		double v = st_rendered(ps, "zoom");
+		if (!(v > base + 0.01))
+			snprintf(why, sizeof(why), "recentred stick does not bend again: zoom %g, base %g", v, base);
+	}
+	/* released: back to base within 30 frames */
+	if (!*why) {
+		rpad(ps, "{}");
+		frames(ps, 30);
+		double v = st_rendered(ps, "zoom");
+		if (!(fabs(v - base) < 1e-3))
+			snprintf(why, sizeof(why), "released bend not home after 30 frames: zoom %g, base %g", v, base);
+	}
+	/* disconnect mid-bend and mid-SMEAR: both glide home within 0.5 s */
+	if (!*why) {
+		double decay0 = settings_dbl(ps, "decay");
+		rpad(ps, "{\"lx\":-1,\"smear\":1}");
+		frames(ps, 20);
+		double rot = st_rendered(ps, "rotate"), dec = st_rendered(ps, "decay");
+		double dwant = decay0 + 0.1 > 1.0 ? 1.0 : decay0 + 0.1; /* +1 x half of 0.8..1, clamped */
+		if (!(rot < -0.03) || !(fabs(dec - dwant) < 2e-3))
+			snprintf(why, sizeof(why), "lx -1 + smear: rotate %g, decay %g (base %g, want %g)", rot, dec, decay0,
+				 dwant);
+		rpad(ps, "{\"connected\":false}");
+		frame f = run_for(ps, 0.5);
+		frame_free(&f);
+		ui_drain();
+		rot = st_rendered(ps, "rotate");
+		dec = st_rendered(ps, "decay");
+		if (!*why && (!(fabs(rot - settings_dbl(ps, "rotate")) < 1e-3) || !(fabs(dec - decay0) < 1e-3)))
+			snprintf(why, sizeof(why), "disconnect: rotate %g, decay %g not home after 0.5 s", rot, dec);
+	}
+	/* the right stick bends the current pair (pair 1 = macros 3 and 4): a macro near its edge clamps, and
+	 * keep writes the clamped value */
+	if (!*why) {
+		obs_data_t *d = obs_data_create();
+		obs_data_set_double(d, "macro3", 0.9);
+		obs_source_update(ps, d);
+		obs_data_release(d);
+		frames(ps, 3);
+		rpad(ps, "{\"ry\":1,\"rx\":-0.5,\"pair\":1}");
+		frames(ps, 20);
+		double m3 = st_rendered(ps, "macro3"), m4 = st_rendered(ps, "macro4"), m4s = settings_dbl(ps, "macro4");
+		if (!(fabs(m3 - 1.0) < 1e-4) || !(fabs(m4 - (m4s - 0.25)) < 2e-3))
+			snprintf(why, sizeof(why), "pair 1 bends: macro3 %g (want 1), macro4 %g (want %g)", m3, m4, m4s - 0.25);
+		rcall_str(ps, "recur_keep", "which", "right");
+		frames(ps, 3);
+		if (!*why && !(fabs(settings_dbl(ps, "macro3") - 1.0) < 1e-6))
+			snprintf(why, sizeof(why), "kept macro3 %g, want 1 (clamped)", settings_dbl(ps, "macro3"));
+		rpad(ps, "{}");
+		frames(ps, 3);
+	}
+	/* back to the unedited preset (from an edited one, ◀▶ land on the patch's first preset, which here is
+	 * the selected one: that step would be a revert) */
+	if (!*why) {
+		rrevert(ps);
+		frames(ps, 5);
+		if (st_edited(ps) != 0)
+			snprintf(why, sizeof(why), "still edited after revert");
+	}
+	/* freeze: with nothing moving, the picture holds */
+	if (!*why) {
+		frames(ps, 10);
+		rfreeze(ps, true);
+		frame a = run_frames(ps, 3);
+		frame b = run_frames(ps, 10);
+		obs_data_t *pad = st_pad(ps);
+		int frozen = pad && obs_data_get_bool(pad, "frozen");
+		obs_data_release(pad);
+		if (!a.rgb || !b.rgb)
+			snprintf(why, sizeof(why), "frozen frames not read back");
+		else if (frame_diff_pct(&a, &b) != 0.0)
+			snprintf(why, sizeof(why), "frozen snaps differ by %.4f%%", frame_diff_pct(&a, &b));
+		else if (!frozen)
+			snprintf(why, sizeof(why), "state pad.frozen false while frozen");
+		write_ppm(&b, "pad_frozen");
+		frame_free(&a);
+		frame_free(&b);
+	}
+	/* a preset step within the patch ends the freeze */
+	char was[256] = "";
+	if (!*why) {
+		obs_data_t *st = rstate(ps);
+		snprintf(was, sizeof(was), "%s", st_str(st, "preset"));
+		obs_data_release(st);
+		rstep(ps, 0, 1);
+		frames(ps, 5);
+		st = rstate(ps);
+		const char *now = st_str(st, "preset");
+		obs_data_t *pad = st ? obs_data_get_obj(st, "pad") : NULL;
+		int frozen = pad && obs_data_get_bool(pad, "frozen");
+		if (!strcmp(now, was))
+			snprintf(why, sizeof(why), "recur_step 0 1 stayed on %s", now);
+		else if (strcmp(st_str(st, "patch"), "default.glsl") != 0)
+			snprintf(why, sizeof(why), "recur_step 0 1 left the patch: %s -> %s", was, now);
+		else if (frozen)
+			snprintf(why, sizeof(why), "a preset change did not end the freeze");
+		obs_data_release(pad);
+		obs_data_release(st);
+		frame a = run_frames(ps, 3);
+		frame b = run_frames(ps, 10);
+		if (!*why && a.rgb && b.rgb && frame_diff_pct(&a, &b) == 0.0)
+			snprintf(why, sizeof(why), "the picture stays frozen after a preset step");
+		frame_free(&a);
+		frame_free(&b);
+	}
+	/* shuffle: an edit, written to the settings */
+	if (!*why) {
+		if (st_edited(ps) != 0)
+			snprintf(why, sizeof(why), "stepped preset edited before shuffle");
+		rcall_str(ps, "recur_shuffle", NULL, NULL);
+		frames(ps, 3);
+		obs_data_t *set = obs_source_get_settings(ps);
+		int written = obs_data_has_user_value(set, "macro1");
+		obs_data_release(set);
+		if (!*why && st_edited(ps) != 1)
+			snprintf(why, sizeof(why), "shuffle is not an edit");
+		else if (!*why && !written)
+			snprintf(why, sizeof(why), "shuffle wrote no macro1 setting");
+	}
+	/* hue kick: up at once, eased out after 1.5 s */
+	if (!*why) {
+		rcall_str(ps, "recur_hue_kick", NULL, NULL);
+		frames(ps, 2);
+		obs_data_t *pad = st_pad(ps);
+		double k0 = pad ? obs_data_get_double(pad, "kick") : 0;
+		obs_data_release(pad);
+		frame f = run_for(ps, 1.5);
+		frame_free(&f);
+		pad = st_pad(ps);
+		double k1 = pad ? obs_data_get_double(pad, "kick") : 1;
+		obs_data_release(pad);
+		if (!(k0 > 0.1) || !(k1 < 0.02))
+			snprintf(why, sizeof(why), "hue kick %g then %g after 1.5 s, want > 0.1 then < 0.02", k0, k1);
+	}
+	/* freeze, then the next patch: freeze ends, the new patch renders and moves */
+	if (!*why) {
+		rfreeze(ps, true);
+		frames(ps, 3);
+		rstep(ps, 1, 0);
+		frames(ps, 5);
+		obs_data_t *st = rstate(ps);
+		obs_data_t *pad = st ? obs_data_get_obj(st, "pad") : NULL;
+		if (!strcmp(st_str(st, "patch"), "default.glsl"))
+			snprintf(why, sizeof(why), "recur_step 1 0 stayed on default.glsl");
+		else if (pad && obs_data_get_bool(pad, "frozen"))
+			snprintf(why, sizeof(why), "a patch change did not end the freeze");
+		obs_data_release(pad);
+		obs_data_release(st);
+		frame a = run_frames(ps, 10);
+		frame b = run_frames(ps, 20);
+		if (!*why && (!a.rgb || !b.rgb || frame_diff_pct(&a, &b) == 0.0))
+			snprintf(why, sizeof(why), "the next patch does not move after a frozen step");
+		if (b.rgb)
+			write_ppm(&b, "pad_next_patch");
+		frame_free(&a);
+		frame_free(&b);
+	}
+	/* every preset entry carries its patch */
+	if (!*why) {
+		obs_data_t *st = rstate(ps);
+		obs_data_array_t *pl = st ? obs_data_get_array(st, "presets") : NULL;
+		size_t n = pl ? obs_data_array_count(pl) : 0, missing = 0;
+		for (size_t i = 0; i < n; i++) {
+			obs_data_t *e = obs_data_array_item(pl, i);
+			if (!*obs_data_get_string(e, "patch"))
+				missing++;
+			obs_data_release(e);
+		}
+		obs_data_array_release(pl);
+		obs_data_release(st);
+		if (!n || missing)
+			snprintf(why, sizeof(why), "%zu of %zu presets[] entries lack a patch", missing, n);
+	}
+	obs_source_release(ps);
+	if (*why)
+		FAILF(c, "%s", why);
+	printf("PASS %s\n", c);
+}
+
 /* the properties dialog's Cancel replays the settings from before it opened (clear + update): edits
  * made before then survive, through a chain of preset changes, from a preset and from "(custom)" */
 static void case_preset_cancel(void)
@@ -2787,7 +3104,8 @@ int main(int argc, char **argv)
 		       {"defaults_cancel", case_defaults_cancel},
 		       {"scene_reload", case_scene_reload},
 		       {"properties_open_dock", case_properties_open_dock},
-		       {"lfo_routes", case_lfo_routes}};
+		       {"lfo_routes", case_lfo_routes},
+		       {"pad_bends", case_pad_bends}};
 	int ran = 0;
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		/* later cases build on default_runs' source */
