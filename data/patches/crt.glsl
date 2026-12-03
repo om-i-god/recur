@@ -5,8 +5,11 @@
 // so the picture rolls with a hum bar running through it and the lines tear sideways.
 // With an input selected the input is what the tube shows: Input Feed (1 by default) puts it in
 // fully, by its own alpha, so a camera is on the tube as soon as it is picked. Input Mix lays the
-// clean input over the tube. With no input the tube plays a neon sunset: a striped sun over a
-// scrolling perspective grid.
+// clean input over the tube. With no input the tube shows a broadcast test card: a white grid on
+// grey with a border of colour blocks, and a big circle holding full colour bars, a clock whose
+// hand sweeps round a colour trail between bursts of fine stripes, a ticker of blocky marks
+// scrolling past, grey and spectrum ramps and a row of reversed bars, while a bright square
+// bounces about the screen. Palette turns the card's colours; Scene Speed sets how fast it moves.
 // Core controls: Decay (scaled by Persistence) sets how long the phosphor trails glow, Hue Shift
 // turns their colour, Zoom and Rotate are not used.
 // Macros: 1 scanlines, 2 curvature, 3 colour bleed, 4 roll and tracking, 5 phosphor glow,
@@ -38,43 +41,96 @@ float crt_hash(vec2 p)
 	return fract((p3.x + p3.y) * p3.z);
 }
 
-// no input: neon sunset, a striped sun over a scrolling perspective grid
+// the seven colour bars, white first; h0 turns their hues
+vec3 crt_bar(float i, float h0)
+{
+	if (i < 0.5)
+		return vec3(1.0);
+	float hue = i < 1.5 ? 0.1667 : (i < 2.5 ? 0.5 : (i < 3.5 ? 0.3333 : (i < 4.5 ? 0.8333 : (i < 5.5 ? 0.0 : 0.6667))));
+	return hsv2rgb(vec3(fract(hue + h0), 1.0, 1.0));
+}
+
+// no input: a broadcast test card
 vec4 generate(vec2 uv)
 {
-	vec2 p = (uv - 0.5) * vec2(iResolution.x / iResolution.y, 1.0);
-	float y = -p.y;
+	float asp = iResolution.x / iResolution.y;
+	vec2 p = (uv - 0.5) * vec2(asp, 1.0); // y runs down the screen
 	float t = iTime * (0.2 + 1.6 * shapeSpeed);
-	float hz = -0.06;
 	float h0 = crtPalette - 0.5;
-	vec3 c;
-	if (y > hz) {
-		float k = clamp((y - hz) / 0.56, 0.0, 1.0);
-		c = mix(hsv2rgb(vec3(fract(h0 + 0.93), 0.85, 1.0)), hsv2rgb(vec3(fract(h0 + 0.75), 0.9, 0.55)), k);
-		// the sun: yellow to pink, cut by stripes that widen toward its foot
-		vec2 sc = vec2(0.0, 0.1);
-		float r = length(vec2(p.x, y) - sc);
-		float sy = (y - sc.y) / 0.24;
-		vec3 sunTop = hsv2rgb(vec3(fract(h0 + 0.12), 0.85, 1.0));
-		vec3 sunFoot = hsv2rgb(vec3(fract(h0 + 0.95), 0.8, 1.0));
-		vec3 sunCol = mix(sunTop, sunFoot, clamp(0.5 - sy * 0.6, 0.0, 1.0));
-		float cut = step(0.5 + 0.45 * clamp(-sy, 0.0, 1.0), fract(sy * 6.0 - t * 0.4));
-		float inSun = smoothstep(0.245, 0.235, r) * (sy > 0.0 ? 1.0 : 1.0 - cut);
-		c = mix(c, sunCol, inSun);
-		c += hsv2rgb(vec3(fract(h0 + 0.98), 0.7, 1.0)) * 0.35 * exp(-max(r - 0.24, 0.0) * 9.0) * (1.0 - inSun);
-	} else {
-		// the grid, lines thickening toward the viewer
-		float dz = max(hz - y, 1e-3);
-		float z = 0.12 / dz;
-		float gx = abs(fract(p.x * z * 7.0) - 0.5);
-		float gz = abs(fract(z * 2.5 + t * 0.8) - 0.5);
-		float lw = 0.07;
-		float ln = max(smoothstep(lw, lw * 0.3, 0.5 - gx), smoothstep(lw, lw * 0.3, 0.5 - gz));
-		vec3 ground = hsv2rgb(vec3(fract(h0 + 0.72), 0.9, 0.28));
-		vec3 neon = hsv2rgb(vec3(fract(h0 + 0.88 + 0.08 * clamp(dz * 2.0, 0.0, 1.0)), 0.8, 1.0));
-		c = mix(ground, neon, ln * clamp(dz * 14.0, 0.0, 1.0));
-		c += neon * 0.5 * exp(-dz * 20.0);
+	float aa = 1.5 / iResolution.y;
+	const float R = 0.42;
+	// background: a white grid on grey, the outer cells a border of colour blocks
+	vec2 g = p * 14.0;
+	vec2 cell = floor(g);
+	vec2 gd = abs(fract(g) - 0.5);
+	float gl = smoothstep(0.5 - 0.035 - aa * 14.0, 0.5 - 0.035, max(gd.x, gd.y));
+	vec3 c = vec3(0.16) + gl * 0.6;
+	vec2 cells = vec2(floor(asp * 7.0), 7.0);
+	if (cell.x < -cells.x + 0.5 || cell.x > cells.x - 1.5 || cell.y < -6.5 || cell.y > 5.5) {
+		float k = fract((cell.x + cell.y) * 0.5) * 2.0; // alternate colour and black
+		vec3 blk = crt_bar(1.0 + mod(floor((cell.x - cell.y) * 0.5) + 70.0, 6.0), h0);
+		c = mix(blk, vec3(0.03), k) * (0.9 + 0.1 * gl);
 	}
-	return vec4(c, 1.0);
+	float r = length(p);
+	if (r < R) {
+		if (p.y < -0.17) {
+			// colour bars
+			c = crt_bar(floor((p.x + R) / (2.0 * R) * 7.0), h0);
+		} else if (p.y < 0.11) {
+			// the middle: bursts of fine stripes either side of a clock
+			c = vec3(0.02);
+			float ax = abs(p.x);
+			if (ax > 0.14) {
+				float seg = floor((ax - 0.14) / 0.07);
+				float f = 28.0 + 18.0 * seg;
+				float on = step(0.5, fract(ax * f));
+				c = mix(crt_bar(2.0 + seg + step(0.0, p.x) * 2.0, h0), vec3(0.03), on);
+			}
+			vec2 q = p - vec2(0.0, -0.03);
+			float rq = length(q);
+			if (rq < 0.125) {
+				float ang = atan(q.x, -q.y); // 0 at the top, clockwise
+				float a = fract(t * 0.25) * 6.28318;
+				float behind = fract((a - ang) / 6.28318);
+				vec3 sw = hsv2rgb(vec3(fract(h0 + 0.5 + 0.25 * behind), 1.0, 1.0));
+				c = mix(vec3(0.02, 0.02, 0.08), sw, exp(-behind * 4.0) * step(rq, 0.11));
+				vec2 dv = vec2(sin(a), -cos(a));
+				float along = dot(q, dv);
+				float perp = abs(q.x * dv.y - q.y * dv.x);
+				float hand = (1.0 - smoothstep(0.004, 0.004 + aa, perp)) * step(0.0, along) * step(along, 0.1);
+				float tk = abs(fract(ang / 6.28318 * 12.0 + 0.5) - 0.5) * rq * 0.5236;
+				float tick = (1.0 - smoothstep(0.004, 0.004 + aa, tk)) * step(0.088, rq) * step(rq, 0.104);
+				float ring = 1.0 - smoothstep(0.005, 0.005 + aa, abs(rq - 0.115));
+				c = mix(c, vec3(1.0), max(max(hand, tick), ring));
+				c = mix(c, vec3(1.0), 1.0 - smoothstep(0.008, 0.008 + aa, rq));
+			}
+		} else if (p.y < 0.19) {
+			// a ticker of blocky marks scrolling past on blue
+			c = hsv2rgb(vec3(fract(h0 + 0.65), 1.0, 0.6));
+			float xs = (p.x + t * 0.12) * 24.0;
+			float ch = floor(xs);
+			float gx = floor(fract(xs) * 4.0);
+			float gy = floor((p.y - 0.11) / 0.08 * 7.0);
+			float lit = step(0.5, crt_hash(vec2(ch * 4.0 + gx, gy + 11.0))) * step(gx, 2.5) *
+				    step(0.5, gy) * step(gy, 5.5) * step(0.2, crt_hash(vec2(ch, 3.0)));
+			c = mix(c, hsv2rgb(vec3(fract(h0 + 0.15), 0.9, 1.0)), lit);
+		} else if (p.y < 0.29) {
+			// a grey ramp in steps, then the spectrum
+			c = p.x < 0.0 ? vec3(floor((p.x + R) / R * 6.0) / 5.0) : hsv2rgb(vec3(fract(p.x / R + h0), 1.0, 1.0));
+		} else {
+			// the bars reversed
+			c = crt_bar(6.0 - floor((p.x + R) / (2.0 * R) * 7.0), h0);
+		}
+	}
+	c = mix(c, vec3(1.0), 1.0 - smoothstep(0.004, 0.004 + aa, abs(r - R)));
+	// a bright square bouncing about the screen
+	vec2 bp = vec2((asp * 0.5 - 0.06) * (abs(fract(t * 0.07) * 2.0 - 1.0) * 2.0 - 1.0),
+		       0.44 * (abs(fract(t * 0.11 + 0.3) * 2.0 - 1.0) * 2.0 - 1.0));
+	vec2 bd = abs(p - bp);
+	float bm = max(bd.x, bd.y);
+	c = mix(c, vec3(0.0), 1.0 - smoothstep(0.05, 0.05 + aa, bm));
+	c = mix(c, hsv2rgb(vec3(fract(t * 0.05 + h0), 1.0, 1.0)), 1.0 - smoothstep(0.04, 0.04 + aa, bm));
+	return vec4(c * 0.85, 1.0);
 }
 
 vec3 crt_source(vec2 uv)
