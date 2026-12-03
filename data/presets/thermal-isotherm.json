@@ -1,0 +1,19 @@
+{
+  "name": "Thermal — Isotherm",
+  "patch": "thermal.glsl",
+  "values": {
+    "macro1": 0.7,
+    "macro2": 0.5,
+    "macro3": 0.3,
+    "macro4": 0.0,
+    "macro5": 0.5,
+    "macro6": 0.5,
+    "macro7": 0.5,
+    "macro8": 0.5,
+    "u.bands": 10
+  },
+  "tags": [
+    "input",
+    "camera"
+  ]
+}
