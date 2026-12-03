@@ -5,8 +5,11 @@
 // rainbow fire along them, and the slipping shards drag ghost copies of themselves behind. A
 // moment later the next impact lands somewhere else and the glass breaks again.
 // With an input selected the input is what shatters: Input Feed (1 by default) puts it in fully,
-// by its own alpha. Input Mix lays the clean, unbroken input back over the result. With no input
-// a bold pop-art sunburst of rainbow rays, a striped sun and bouncing discs is shattered instead.
+// by its own alpha. Input Mix lays the clean, unbroken input back over the result on a
+// square-law curve, so halfway still reads as broken glass. An input's shards slip further, tilt
+// harder and each catches its own light and tint, so even a smooth picture plainly breaks. With
+// no input a bold pop-art sunburst of rainbow rays, a striped sun and bouncing discs is
+// shattered instead.
 // The feedback buffer holds the ghosts: each frame the shattered picture is laid over the last
 // one drifted along the shards' slip, so moving shards smear trails of themselves.
 // Core controls: Zoom / Rotate pull and turn the ghosts (scaled by Ghost Drift), Decay sets how
@@ -111,16 +114,20 @@ vec4 feedback(vec2 uv)
 	float st = max(age - r / mix(0.6, 3.0, crackSpeed), 0.0);
 	float settle = 1.0 - exp(-st * 2.5);
 	vec2 outward = d / r;
-	vec2 mv = (outward * (0.3 + 0.7 * h1) + vec2(h2 - 0.5, h3 - 0.5) * 0.8) * 0.09 * slip * settle;
+	// an input's shards slip further and catch the light harder, so even a smooth picture breaks
+	float feedA = input(uv).a * inputFeed;
+	vec2 mv = mix(1.0, 1.7, feedA) * (outward * (0.3 + 0.7 * h1) + vec2(h2 - 0.5, h3 - 0.5) * 0.8) * 0.09 * slip * settle;
 	mv.y += sinkAmount * slip * 0.04 * st * st * (0.3 + h2);
 	mv *= broken;
-	vec2 tilt = (vec2(h2, h3) - 0.5) * refraction * 0.09 * broken;
+	vec2 tilt = (vec2(h2, h3) - 0.5) * refraction * mix(0.09, 0.16, feedA) * broken;
 	vec2 suv = uv - mv / vec2(asp, 1.0) + tilt * (0.5 + 0.5 * fr);
 	// prism: red and blue part along the shard's tilt
 	vec2 split = normalize(tilt + 1e-4) * prism * 0.012 * broken;
 	vec3 c = vec3(sh_source(suv + split).r, sh_source(suv).g, sh_source(suv - split).b);
 	// each shard catches the light a little differently
-	c *= 1.0 + (h1 - 0.5) * 0.35 * broken;
+	c *= 1.0 + (h1 - 0.5) * mix(0.35, 0.9, feedA) * broken;
+	if (feedA > 0.0)
+		c = hue_rotate(c, (h3 - 0.5) * 0.12 * feedA * broken);
 	// the cracks: white lines with rainbow fire
 	float wS = min(fs, 1.0 - fs) * 6.28318 * r / n;
 	float wR = min(fr, 1.0 - fr) / (rings * 0.45) * (rr + 0.125);
@@ -149,8 +156,10 @@ vec4 feedback(vec2 uv)
 vec4 output(vec2 uv)
 {
 	vec3 c = prev(uv).rgb;
+	// Input Mix: the clean input comes back on a square-law curve (halfway is a quarter), so the
+	// broken glass holds until the control is well up
 	vec4 inp = input(uv);
-	c = mix(c, inp.rgb, inputMix * inp.a);
+	c = mix(c, inp.rgb, inputMix * inputMix * inp.a);
 	float l = luma(c);
 	c = mix(vec3(l), c, saturation) * brightness;
 	return vec4(c, 1.0);
