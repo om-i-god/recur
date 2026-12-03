@@ -1,0 +1,28 @@
+{
+  "name": "Aurora — Solar Storm",
+  "patch": "aurora.glsl",
+  "values": {
+    "macro1": 0.85,
+    "macro2": 0.9,
+    "macro3": 0.85,
+    "macro4": 0.72,
+    "macro5": 0.8,
+    "macro6": 0.7,
+    "macro7": 0.7,
+    "macro8": 0.7,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.05,
+    "mod.1.macro4": 0.3,
+    "lfo2.shape": 4,
+    "lfo2.rate": 0.3,
+    "mod.2.macro5": 0.35,
+    "lfo3.shape": 1,
+    "lfo3.rate": 0.03,
+    "mod.3.macro3": 0.4
+  },
+  "tags": [
+    "nature",
+    "sky",
+    "moving"
+  ]
+}
