@@ -5,7 +5,9 @@
 // bloom outward in a soft halo, warm air rises off them, and anything that moves leaves a warm
 // residue behind that slowly cools, held in the feedback buffer.
 // With an input selected the input is what the camera sees: Input Feed (1 by default) puts it
-// in fully, by its own alpha. Input Mix lays the clean input back over the thermal image. With no
+// in fully, by its own alpha. Input Mix lays the clean input back over the thermal image on a
+// square-law curve, so halfway still reads as thermal. Hot air shimmers: the scene is seen
+// bent through the warm air rising off it, so even a still picture wavers. With no
 // input the camera watches its own scene: warm figures walking past a cold window, a glowing
 // radiator and a steaming mug.
 // Core controls: Zoom / Rotate pull and turn the rising heat, Decay sets how long a residue
@@ -101,9 +103,12 @@ vec4 feedback(vec2 uv)
 {
 	float f60 = iDelta * 60.0;
 	vec2 px = 1.0 / iResolution;
-	float src = th_source(uv);
 	// warm air rises and wavers; the core zoom / rotate pull it
 	float wav = noise(vec2(uv.x * 14.0, uv.y * 8.0 + iTime * 1.2)) - 0.5;
+	// the hot air shimmers: the camera sees the scene through it, bent where the air is warm
+	float air = prev(uv).g;
+	vec2 shim = vec2(noise(vec2(uv.x * 40.0, uv.y * 18.0 + iTime * 4.0)), noise(vec2(uv.x * 22.0 + 7.0, uv.y * 30.0 + iTime * 5.0))) - 0.5;
+	float src = th_source(uv + shim * px * 14.0 * rise * air);
 	vec2 p = rot(uv - 0.5, rotate) / zoom + 0.5 + vec2(wav * 1.5 * rise, (0.3 + 2.2 * rise)) * px * f60;
 	vec2 o = px * mix(1.0, 4.0, bloomRadius);
 	vec4 c0 = prev(p);
@@ -111,7 +116,9 @@ vec4 feedback(vec2 uv)
 	// the residue: heat left behind cools slowly (Decay, Residue); fresh heat always shows at once
 	float keep = pow(mix(0.75, 0.985, residue) * mix(0.9, 1.0, (decay - 0.8) / 0.2), f60);
 	float spread = mix(c0.r, a.r, 0.5);
-	float h = max(src, spread * keep);
+	// the risen heat billows: it thins and thickens in rolling lumps as it climbs
+	float roll = noise(vec2(uv.x * 9.0 - iTime * 0.4, uv.y * 6.0 + iTime * 1.6));
+	float h = max(src, spread * keep * mix(1.0, 0.86 + 0.2 * roll, rise));
 	// the bloom: a wide, soft halo that follows the heat
 	vec2 ob = o * 3.0;
 	float wb = (prev(p + vec2(ob.x, ob.y)).g + prev(p - vec2(ob.x, ob.y)).g + prev(p + vec2(ob.x, -ob.y)).g + prev(p - vec2(ob.x, -ob.y)).g) * 0.25;
@@ -155,8 +162,10 @@ vec4 output(vec2 uv)
 	float show = clamp(overlay * 2.0, 0.0, 1.0);
 	c = mix(c, th_ramp((0.8 - uv.y) / 0.6, iHuePhase), bar * step(0.25, overlay));
 	c = mix(c, vec3(1.0), clamp((hair + brk + barEdge) * show, 0.0, 1.0) * 0.9);
+	// Input Mix: the clean input comes back on a square-law curve (halfway is a quarter), so the
+	// thermal image holds until the control is well up
 	vec4 inp = input(uv);
-	c = mix(c, inp.rgb, inputMix * inp.a);
+	c = mix(c, inp.rgb, inputMix * inputMix * inp.a);
 	float l = luma(c);
 	c = mix(vec3(l), c, saturation) * brightness;
 	return vec4(c, 1.0);
