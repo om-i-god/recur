@@ -137,8 +137,43 @@ vec3 bk_layer(vec2 p, float cs, float speed, float rad, float bright, float seed
 	return acc;
 }
 
+// The background's two value noises only ever touch a few lattice points, so the generate pass
+// hashes those once per frame into the bottom row (pixels 0..111: the first noise's lattice in
+// rows of 16 from pixel 0, the second's from pixel 48) and the output looks them up instead of
+// hashing four corners per pixel per noise. The lights' own bottom row is the row above's.
+vec2 bk_lat0(float which)
+{
+	// lowest lattice corner either noise can reach this frame
+	return which < 0.5 ? vec2(floor(iTime * 0.02), 0.0) : floor(vec2(7.0 - iTime * 0.015, 7.0 - iTime * 0.01));
+}
+
+float bk_lat(float which, vec2 i)
+{
+	vec2 k = i - bk_lat0(which);
+	float idx = which * 48.0 + k.x + 16.0 * k.y;
+	return gen(vec2((idx + 0.5) / iResolution.x, 1.0 - 0.5 / iResolution.y)).r;
+}
+
+float bk_bgnoise(float which, vec2 p)
+{
+	// noise() from the prelude, its corner hashes looked up
+	if (iResolution.x < 128.0)
+		return noise(p);
+	vec2 i = floor(p);
+	vec2 f = p - i;
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(mix(bk_lat(which, i), bk_lat(which, i + vec2(1.0, 0.0)), u.x), mix(bk_lat(which, i + vec2(0.0, 1.0)), bk_lat(which, i + vec2(1.0, 1.0)), u.x), u.y);
+}
+
 vec4 generate(vec2 uv)
 {
+	if (uv.y * iResolution.y > iResolution.y - 1.0 && uv.x * iResolution.x < 112.0) {
+		float idx = floor(uv.x * iResolution.x);
+		float which = step(48.0, idx);
+		float k = idx - which * 48.0;
+		vec2 i = bk_lat0(which) + vec2(rc_mod(k, 16.0), floor(k / 16.0));
+		return vec4(rc_hash(i), 0.0, 0.0, 1.0);
+	}
 	vec2 p = (uv - 0.5) * vec2(iResolution.x / iResolution.y, 1.0);
 	float sz = mix(0.55, 1.6, discSize);
 	float sp = mix(0.0, 0.08, driftSpeed);
@@ -155,7 +190,7 @@ vec4 feedback(vec2 uv)
 	vec3 c = prev(p).rgb;
 	if (hueShift != 0.0)
 		c = hue_rotate(c, hueShift * 0.5);
-	vec3 g = gen(uv).rgb;
+	vec3 g = gen(vec2(uv.x, min(uv.y, 1.0 - 1.5 / iResolution.y))).rgb;
 	// a long exposure: each frame mixes the fresh lights into the smeared glow
 	float keep = clamp(pow(decay, 0.5) * mix(0.2, 0.93, exposure), 0.0, 0.97);
 	c = mix(g, c, keep);
@@ -168,8 +203,8 @@ vec4 output(vec2 uv)
 	vec3 c = prev(uv).rgb;
 	// the blurred city behind: deep washes of colour, never black
 	vec2 p = uv * vec2(iResolution.x / iResolution.y, 1.0);
-	float n1 = noise(p * 1.6 + vec2(iTime * 0.02, 0.0));
-	float n2 = noise(p * 2.3 - vec2(iTime * 0.015, iTime * 0.01) + 7.0);
+	float n1 = bk_bgnoise(0.0, p * 1.6 + vec2(iTime * 0.02, 0.0));
+	float n2 = bk_bgnoise(1.0, p * 2.3 - vec2(iTime * 0.015, iTime * 0.01) + 7.0);
 	vec3 bg = hsv2rgb(vec3(fract(bkPalette + 0.2 + iHuePhase + 0.12 * n1), 0.85, 0.26 + 0.26 * sceneGlow));
 	bg += hsv2rgb(vec3(fract(bkPalette + 0.45 + iHuePhase), 0.9, 1.0)) * smoothstep(0.45, 0.9, n2) * 0.22 * sceneGlow;
 	bg *= 0.75 + 0.5 * uv.y;
