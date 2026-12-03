@@ -1,0 +1,20 @@
+{
+  "name": "Lattice — Cathedral",
+  "patch": "lattice.glsl",
+  "values": {
+    "macro1": 0.15,
+    "macro2": 0.85,
+    "macro3": 0.8,
+    "macro4": 0.2,
+    "macro5": 0.4,
+    "macro6": 0.3,
+    "macro7": 0.8,
+    "macro8": 0.3,
+    "u.weave": 0.8,
+    "u.neonEdges": 1.0
+  },
+  "tags": [
+    "3d",
+    "motion"
+  ]
+}

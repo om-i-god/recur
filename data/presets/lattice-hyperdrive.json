@@ -1,0 +1,26 @@
+{
+  "name": "Lattice — Hyperdrive",
+  "patch": "lattice.glsl",
+  "values": {
+    "macro1": 0.95,
+    "macro2": 0.2,
+    "macro3": 0.35,
+    "macro4": 0.7,
+    "macro5": 0.75,
+    "macro6": 0.9,
+    "macro7": 0.3,
+    "macro8": 0.85,
+    "zoom": 1.02,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.04,
+    "mod.1.macro5": 0.4,
+    "lfo2.shape": 1,
+    "lfo2.rate": 0.07,
+    "mod.2.macro4": 0.25
+  },
+  "tags": [
+    "3d",
+    "motion",
+    "moving"
+  ]
+}
