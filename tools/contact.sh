@@ -7,6 +7,9 @@
 # drawtext with a system font when this ffmpeg has drawtext, otherwise a small built-in pixel font.
 #
 #   tools/contact.sh out/host docs/contact.png
+#
+# RECUR_CONTACT_PATCHES / RECUR_CONTACT_INPUT override the two lists (space-separated ids; an empty
+# RECUR_CONTACT_INPUT leaves out the input row).
 set -eu
 
 if [ $# -ne 2 ]; then
@@ -20,9 +23,9 @@ command -v ffmpeg >/dev/null 2>&1 || {
 	exit 1
 }
 
-PATCHES="default kali warp mirror reaction marble truchet cells plasma tunnel flame julia datamosh slitscan
-pixelsort crt ink hyperspace chrome mandala"
-INPUT_PATCHES="mirror datamosh slitscan pixelsort crt"
+PATCHES=${RECUR_CONTACT_PATCHES:-"default kali warp mirror reaction marble truchet cells plasma tunnel flame julia datamosh slitscan
+pixelsort crt ink hyperspace chrome mandala"}
+INPUT_PATCHES=${RECUR_CONTACT_INPUT-"mirror datamosh slitscan pixelsort crt"}
 TW=320
 TH=180
 COLS=5

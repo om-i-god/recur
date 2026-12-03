@@ -12,7 +12,8 @@
  * per-frame times; RECUR_PRESET_FRAMES=n renders n frames (default 15) after each preset in presets_apply
  * before its snap (preset_<stem>.ppm); RECUR_PRESET_ONLY=text limits it to the ids containing text;
  * RECUR_STATE_DUMP=1 also writes each preset's raw recur_state JSON to <out_dir>/state_<stem>.json (the dock
- * preview's fixtures). RECUR_NO_BUDGET=1 skips the 8 ms frame budget (a software GPU, or OBS running alongside):
+ * preview's fixtures). RECUR_PATCH_ONLY=<id>[,<id>...] limits all_patches to those patches (shipped or not; input
+ * patches among them also run with the test picture). RECUR_NO_BUDGET=1 skips the 8 ms frame budget (a software GPU, or OBS running alongside):
  * every patch must still compile, render and move. On a software GPU (D3D11 on the Microsoft Basic Render
  * Driver / WARP, or RECUR_SOFTWARE_GPU=1) the frame-rate-dependent checks print SKIP: hue_phase, and
  * dark_input's datamosh smear and slitscan history (its seeding is still checked).
@@ -1274,6 +1275,21 @@ static int write_test_bmp(const char *path, int split)
 	return 0;
 }
 
+/* 1 if `id` is one of the comma-separated ids in `list` */
+static int id_listed(const char *list, const char *id)
+{
+	size_t n = strlen(id);
+	for (const char *p = list; *p;) {
+		size_t len = strcspn(p, ",");
+		if (len == n && strncmp(p, id, n) == 0)
+			return 1;
+		p += len;
+		if (*p == ',')
+			p++;
+	}
+	return 0;
+}
+
 /* every shipped patch compiles, is alive (not blank, not static) and fits the frame budget at 720p */
 static void case_all_patches(void)
 {
@@ -1289,22 +1305,28 @@ static void case_all_patches(void)
 	/* nothing else renders while patches are timed: the output channel is cleared and restored after */
 	obs_set_output_source(0, NULL);
 	int bad = 0, n = 0;
-	static const char *const shipped[] = {"default.glsl",  "kali.glsl",     "warp.glsl",      "mirror.glsl",
-						      "reaction.glsl", "marble.glsl",   "truchet.glsl",   "cells.glsl",
-						      "plasma.glsl",   "tunnel.glsl",   "flame.glsl",     "julia.glsl",
-						      "datamosh.glsl", "slitscan.glsl", "pixelsort.glsl", "crt.glsl",
-						      "ink.glsl",      "hyperspace.glsl", "chrome.glsl",   "mandala.glsl"};
-	/* input-processing looks: also run with a test picture bound as their input */
-	static const char *const input_patches[] = {"mirror", "datamosh", "slitscan", "pixelsort", "crt"};
-	for (size_t k = 0; k < sizeof(shipped) / sizeof(shipped[0]); k++) {
+	/* every shipped patch; input = also run with a test picture bound as its input */
+	static const struct {
+		const char *id;
+		int input;
+	} shipped[] = {{"default", 0},  {"kali", 0},     {"warp", 0},     {"mirror", 1},     {"reaction", 0},
+		       {"marble", 0},   {"truchet", 0},  {"cells", 0},    {"plasma", 0},     {"tunnel", 0},
+		       {"flame", 0},    {"julia", 0},    {"datamosh", 1}, {"slitscan", 1},   {"pixelsort", 1},
+		       {"crt", 1},      {"ink", 0},      {"hyperspace", 0}, {"chrome", 0},   {"mandala", 0}};
+	const size_t n_shipped = sizeof(shipped) / sizeof(shipped[0]);
+	/* RECUR_PATCH_ONLY=<id>[,<id>...]: only those patches (shipped or not); no missing-patch check */
+	const char *only = getenv("RECUR_PATCH_ONLY");
+	for (size_t k = 0; !only && k < n_shipped; k++) {
+		char want[64];
+		snprintf(want, sizeof(want), "%s.glsl", shipped[k].id);
 		int found = 0;
 		for (size_t i = 0; i < g->gl_pathc; i++) {
 			const char *path = g->gl_pathv[i].path;
 			const char *name = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
-			found |= strcmp(name, shipped[k]) == 0;
+			found |= strcmp(name, want) == 0;
 		}
 		if (!found) {
-			printf("  %s: FAIL missing from the plugin's patches/\n", shipped[k]);
+			printf("  %s: FAIL missing from the plugin's patches/\n", want);
 			bad++;
 		}
 	}
@@ -1313,6 +1335,8 @@ static void case_all_patches(void)
 		const char *name = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
 		char snap[256];
 		snprintf(snap, sizeof(snap), "%.*s", (int)(strcspn(name, ".")), name);
+		if (only && !id_listed(only, snap))
+			continue;
 		bad += check_patch(name, NULL, snap, name);
 		n++;
 	}
@@ -1331,10 +1355,12 @@ static void case_all_patches(void)
 		obs_data_release(s);
 	}
 	if (pic) {
-		for (size_t k = 0; k < sizeof(input_patches) / sizeof(input_patches[0]); k++) {
+		for (size_t k = 0; k < n_shipped; k++) {
+			if (!shipped[k].input || (only && !id_listed(only, shipped[k].id)))
+				continue;
 			char file[64], snap[64], what[128];
-			snprintf(file, sizeof(file), "%s.glsl", input_patches[k]);
-			snprintf(snap, sizeof(snap), "%s_input", input_patches[k]);
+			snprintf(file, sizeof(file), "%s.glsl", shipped[k].id);
+			snprintf(snap, sizeof(snap), "%s_input", shipped[k].id);
 			snprintf(what, sizeof(what), "%s + input (its render timed too)", file);
 			bad += check_patch(file, "test_picture", snap, what);
 		}
