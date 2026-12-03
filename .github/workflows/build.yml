@@ -93,7 +93,7 @@ jobs:
           $runs = @(
             @("dock_preview", "`"$ws\tools\dock_fixtures`" `"$ws\out\dock_preview_png`""),
             @("code_preview", "`"$ws\data\patches\cells.glsl`" `"$ws\out\code_preview_png`""),
-            @("pixel_test", "`"$ws\out\pixel_test_png`""))
+            @("pixel_test", "`"$ws\out\pixel_test_png`" `"$ws\tools\dock_fixtures`""))
           foreach ($r in $runs) {
             $p = Start-Process -FilePath "$env:OBS_BIN\$($r[0]).exe" -ArgumentList $r[1] -WorkingDirectory $env:OBS_BIN `
               -NoNewWindow -PassThru -RedirectStandardOutput "$ws\$($r[0]).out" -RedirectStandardError "$ws\$($r[0]).err"
