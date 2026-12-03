@@ -31,5 +31,8 @@ void obs_module_post_load(void)
 
 void obs_module_unload(void)
 {
+#ifdef RECUR_DOCK
+	recur_dock_unload(); /* the game controller's SDL, if EXIT did not already let it go */
+#endif
 	recur_presets_unload(); /* OBS counts what is left after unload as leaks */
 }

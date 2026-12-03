@@ -34,6 +34,7 @@ constexpr int kMenuTop = 24, kMenuRowH = 10, kMenuRows = 10;
 const QRect kMenuRow(13, kMenuTop, 134, kMenuRowH); /* row 0 */
 constexpr int kMenuRowWArrows = 127;                 /* a row's highlight with the ▲ ▼ column shown */
 const QRect kStrip(12, 11, 137, 10);                 /* the bezel's text strip: LED, wordmark, source, readout */
+constexpr int kPadGlyphW = 11, kPadGlyphH = 6;       /* the game controller glyph in the strip */
 
 const QPoint kDpadC(34, 196); /* the cross: arms 10 wide, 30 across */
 const QPoint kBCentre(103, 196), kACentre(122, 189);
@@ -465,7 +466,8 @@ QString Chrome::key() const
 
 QString Chrome::stripKey() const
 {
-	return source + QLatin1Char('\x1f') + readout + QLatin1Char('\x1f') + QString::number(ledOn);
+	return source + QLatin1Char('\x1f') + readout + QLatin1Char('\x1f') + QString::number(ledOn) + QLatin1Char('\x1f') +
+	       QString::number(pad);
 }
 
 QString Chrome::baseKey() const
@@ -523,13 +525,38 @@ void drawStrip(QImage &im, const Chrome &c)
 	rcpx::drawText(im, 21, 12, Font::Big, mark, rcpx::kBezelText);
 	const int srcX = 21 + rcpx::textWidth(Font::Big, mark) + 5;
 	const QString ro = rcpx::fold(c.readout);
-	const int roX = 148 - rcpx::textWidth(Font::Small, ro);
+	int roX = 148 - rcpx::textWidth(Font::Small, ro);
 	textRight(im, 147, 14, Font::Small, ro, rcpx::kBezelText);
+	/* the game controller, left of the readout: a pad in Dark green with Light buttons while connected,
+	 * Lightest with Darkest buttons while it bends ('#' body, 'o' a button or the D-pad, ' ' clear) */
+	if (c.pad) {
+		static const char *glyph[kPadGlyphH] = {
+			"  #######  ",
+			" ######### ",
+			"##o#####o##",
+			"#ooo###o#o#",
+			"##o#####o##",
+			"###     ###",
+		};
+		const QRect r = padGlyphRect(c.readout);
+		const QRgb body = c.pad == 2 ? g(rcpx::Lightest) : g(rcpx::Dark);
+		const QRgb dot = c.pad == 2 ? g(rcpx::Darkest) : g(rcpx::Light);
+		for (int y = 0; y < kPadGlyphH; y++)
+			for (int x = 0; x < kPadGlyphW; x++)
+				if (glyph[y][x] != ' ')
+					put(im, r.left() + x, r.top() + y, glyph[y][x] == 'o' ? dot : body);
+		roX = r.left();
+	}
 	if (roX - 5 > srcX)
 		rcpx::drawText(im, srcX, 14, Font::Small, fit(Font::Small, c.source, roX - 5 - srcX), rcpx::kBezelText);
 }
 
 QRect stripRect() { return kStrip; }
+QRect padGlyphRect(const QString &readout)
+{
+	const int roX = 148 - rcpx::textWidth(Font::Small, rcpx::fold(readout));
+	return QRect(roX - 4 - kPadGlyphW, 13, kPadGlyphW, kPadGlyphH);
+}
 QRect screen() { return kScreen; }
 QRect nameBar() { return kNameBar; }
 /* five tabs 26 wide, 1 px apart: x 13..146, the screen's content width */

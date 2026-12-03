@@ -18,9 +18,15 @@
  *   another dock) or the code editor window open.
  * - The code editor (rc_code) is fed the source's "code" and "last_error" settings on that poll, only
  *   while it is shown and only when they changed; its edits go out through the same write path. Opening
- *   or feeding it never writes. */
+ *   or feeding it never writes.
+ * - The game controller (rc_gamepad) is made on FINISHED_LOADING whether or not the dock is ever shown, and
+ *   lives until EXIT. It plays pad_target(): in Studio Mode the program scene's Recur source (selected, else
+ *   the first), otherwise the source this dock follows (or, without a dock, the current scene's by the same
+ *   rule). The dock shows its glyph, FRZ and the bends from the polled state; it polls faster while a bend
+ *   moves, only while it polls at all. */
 #include "dock/rc_code.h"
 #include "dock/rc_dock_api.h"
+#include "dock/rc_gamepad.h"
 #include "dock/rc_panel.h"
 
 #include <obs-module.h>
@@ -238,6 +244,35 @@ public:
 			bind(pick);
 		else if (m_uuid.isEmpty())
 			bindAny();
+	}
+
+	/* the source the dock follows ("" = none) */
+	QString boundUuid() const { return m_uuid; }
+
+	/* the game controller: its glyph, and the polls follow what it does */
+	void setPad(bool connected, bool active)
+	{
+		if (m_down)
+			return;
+		m_panel->setPad(connected, active);
+		if (active && m_poll.isActive())
+			glide();
+	}
+	void padSent(bool button)
+	{
+		if (m_down || !m_poll.isActive())
+			return;
+		if (button)
+			m_afterWrite.start(); /* a step, keep, freeze... shows on the poll after */
+		else
+			glide();
+	}
+
+	/* a scene's selected Recur source, else its first ("" = none) */
+	static QString recurPick(obs_source_t *scene)
+	{
+		QString pick = recurInScene(scene, true);
+		return pick.isEmpty() ? recurInScene(scene, false) : pick;
 	}
 
 	/* the collection is going away: drop every reference now */
@@ -721,7 +756,7 @@ private:
 			refreshInputs();
 		if (m_panel->presetId() != m_presetForValues)
 			loadPresetValues(m_panel->presetId());
-		if (moved)
+		if (moved || m_panel->padBending())
 			glide();
 		else if (m_glideUntil && now > m_glideUntil) {
 			m_glideUntil = 0;
@@ -959,6 +994,49 @@ private:
 };
 
 QPointer<RecurDock> g_widget;
+RcGamepad *g_pad = nullptr; /* the whole session (FINISHED_LOADING .. EXIT) */
+
+/* the source the controller plays: Studio Mode's program scene, else what the dock follows */
+QString pad_target()
+{
+	obs_source_t *scene = nullptr;
+	if (obs_frontend_preview_program_mode_active()) {
+		scene = obs_frontend_get_current_scene(); /* the program scene in Studio Mode */
+	} else if (g_widget) {
+		const QString u = g_widget->boundUuid();
+		if (!u.isEmpty())
+			return u;
+		scene = obs_frontend_get_current_scene();
+	} else {
+		scene = obs_frontend_get_current_scene();
+	}
+	if (!scene)
+		return QString();
+	const QString pick = RecurDock::recurPick(scene);
+	obs_source_release(scene);
+	return pick;
+}
+
+void make_pad()
+{
+	if (g_pad)
+		return;
+	g_pad = new RcGamepad(pad_target);
+	g_pad->onConnected = [](bool on) {
+		if (g_widget)
+			g_widget->setPad(on, g_pad && g_pad->active());
+	};
+	g_pad->onActivity = [](bool active) {
+		if (g_widget && g_pad)
+			g_widget->setPad(g_pad->connected(), active);
+	};
+	g_pad->onSent = [](bool button) {
+		if (g_widget)
+			g_widget->padSent(button);
+	};
+	if (g_widget)
+		g_widget->setPad(g_pad->connected(), g_pad->active());
+}
 
 void on_frontend_event(enum obs_frontend_event ev, void *)
 {
@@ -972,6 +1050,7 @@ void on_frontend_event(enum obs_frontend_event ev, void *)
 		if (!obs_frontend_add_dock_by_id("recur_dock", "Recur", dock)) {
 			blog(LOG_WARNING, "[recur] dock id already registered");
 			delete dock;
+			make_pad(); /* the controller plays the current scene's source without a dock */
 			return;
 		}
 		g_widget = dock;
@@ -979,6 +1058,7 @@ void on_frontend_event(enum obs_frontend_event ev, void *)
 		rc_dock_show_hook = recur_dock_show;
 		dock->autoShowOnce();
 		blog(LOG_INFO, "[recur] dock ready");
+		make_pad();
 		break;
 	}
 	case OBS_FRONTEND_EVENT_SCENE_CHANGED:
@@ -994,6 +1074,11 @@ void on_frontend_event(enum obs_frontend_event ev, void *)
 			g_widget->collectionCleanup();
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
+		if (g_pad) {
+			g_pad->shutdown(); /* closes the pad, SDL_Quit */
+			delete g_pad;
+			g_pad = nullptr;
+		}
 		if (g_widget)
 			g_widget->shutdown();
 		/* reverse iteration in the frontend makes removing the running callback safe */
@@ -1010,6 +1095,15 @@ extern "C" void recur_dock_show(void)
 {
 	if (g_widget)
 		g_widget->showDock();
+}
+
+extern "C" void recur_dock_unload(void)
+{
+	/* normally EXIT let go already; otherwise only SDL goes (Qt's loop is over: the object is left) */
+	if (g_pad) {
+		g_pad->releaseSdl();
+		g_pad = nullptr;
+	}
 }
 
 extern "C" void recur_dock_register(void)

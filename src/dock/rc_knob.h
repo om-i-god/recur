@@ -93,14 +93,19 @@ public:
 	QString valueText() const;
 
 	/* LFO routing: `marker` 0 = not routed (no tick, no marker), 1..4 = the one LFO driving it, 5 = several
-	 * ('+'). The face then shows a second tick (between disc and ring) at `modulated`, the value the LFOs
-	 * move it to. Repaints only when the tick's step or the marker changes; never calls onChange. */
+	 * ('+'), 6 = only the game controller bends it (the tick, no tag). The face then shows a second tick
+	 * (between disc and ring) at `modulated`, the value the LFOs and bends move it to. Repaints only when the
+	 * tick's step or the marker changes; never calls onChange. */
 	void setMod(double modulated, int marker);
 	int modMarker() const { return m_marker; }
 	double modValue() const { return m_mod; }
 	/* the tick's face step (0..31), -1 when not routed */
 	int modStep() const;
 	bool isInt() const { return m_int; }
+	/* the game controller's right stick bends this one: 0 no, 1 its up/down (a ↕ tag in the cell's top-right
+	 * corner), 2 its left/right (↔) */
+	void setPadMark(int mark);
+	int padMark() const { return m_padMark; }
 
 	std::function<void(double)> onChange;
 
@@ -125,6 +130,7 @@ private:
 
 	double m_min = 0, m_max = 1, m_step = 0, m_value = 0, m_def = 0;
 	bool m_int = false;
+	int m_padMark = 0;
 	double m_dragAcc = 0;
 	double m_lastY = 0;
 	double m_wheelAcc = 0;

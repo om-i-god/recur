@@ -243,7 +243,7 @@ QString RcKnob::valueText() const
 
 void RcKnob::setMod(double modulated, int marker)
 {
-	marker = std::clamp(marker, 0, 5);
+	marker = std::clamp(marker, 0, 6);
 	if (std::isfinite(modulated))
 		m_mod = std::clamp(modulated, m_min, m_max);
 	m_marker = marker;
@@ -260,6 +260,8 @@ QString RcKnob::faceKey() const
 	QString k = QString::number(rcpx::knobStep((m_value - m_min) / (m_max - m_min)));
 	if (m_marker)
 		k += QStringLiteral("m%1.%2").arg(m_marker).arg(modStep());
+	if (m_padMark)
+		k += QStringLiteral("s%1").arg(m_padMark);
 	return k;
 }
 
@@ -272,11 +274,30 @@ QImage RcKnob::faceImage() const
 }
 
 /* the LFO marker: a 5x7 tag in the cell's top-left corner, the LFO number (or '+') knocked out of it */
+void RcKnob::setPadMark(int mark)
+{
+	mark = std::clamp(mark, 0, 2);
+	if (mark == m_padMark)
+		return;
+	m_padMark = mark;
+	refresh();
+}
+
 void RcKnob::decorate(QImage &cell) const
 {
-	if (!m_marker)
-		return;
 	const QRgb ink = rcpx::shade(m_dimmed ? rcpx::Dark : rcpx::Darkest);
+	/* the right stick's pair: a 5x7 (↕) or 7x5 (↔) tag in the top-right corner, the arrow knocked out */
+	if (m_padMark) {
+		static const char *up[7] = {"#####", "##.##", "#...#", "##.##", "#...#", "##.##", "#####"};
+		static const char *side[5] = {"#######", "##.#.##", "#.....#", "##.#.##", "#######"};
+		const bool v = m_padMark == 1;
+		const int w = v ? 5 : 7, h = v ? 7 : 5;
+		for (int y = 0; y < h; y++)
+			for (int x = 0; x < w; x++)
+				cell.setPixel(kCellW - w + x, y, (v ? up[y][x] : side[y][x]) == '#' ? ink : rcpx::shade(rcpx::Lightest));
+	}
+	if (!m_marker || m_marker > 5)
+		return;
 	for (int y = 0; y < 7; y++)
 		for (int x = 0; x < 5; x++)
 			cell.setPixel(x, y, ink);

@@ -134,6 +134,78 @@ lower resolution or fewer sources.
 
 Everything the dock sets is a setting of the source, so it saves with the scene collection.
 
+## Game controller
+
+A game controller plays Recur like an instrument: the sticks bend the picture the way a whammy bar
+bends a note, and the buttons freeze, flash, smear and step through looks. Any controller SDL
+supports works, such as the 8BitDo SN30 Pro, over Bluetooth or USB, on macOS and Windows. Nothing
+is drawn on the output; the dock shows what the controller does.
+
+| Control | Does |
+| --- | --- |
+| Left stick ↕ | bends **Zoom** (push up to fly in) |
+| Left stick ↔ | bends **Rotate** (right turns clockwise) |
+| Right stick ↕ / ↔ | bends the current **macro pair**: ↕ the first of the pair, ↔ the second |
+| D-pad ▲ ▼ | picks the right stick's macro pair: 1-2, 3-4, 5-6, 7-8 (▼ next, ▲ previous, wrapping) |
+| D-pad ◀ ▶ | previous / next preset of the current patch (glides) |
+| L / R | previous / next patch, landing on the preset you last picked there, else its first (glides) |
+| L2 (hold) | **SMEAR**: Decay leans toward long trails while held |
+| R2 (hold) | **FLASH**: Brightness lifts while held |
+| X (top face button) | **FREEZE** on / off: the picture holds still |
+| A (right face button) | **tap tempo**, like the dock's TAP |
+| B (bottom face button) | **revert** to the preset, like the dock's B |
+| Y (left face button) | **hue kick**: a quarter turn of hue that eases back over about a second |
+| SELECT | **shuffle**: the macros the patch uses glide to random values over a second |
+| START | **keep all**: both sticks' bends become the knobs' values |
+| Stick click (L3 / R3) | **keep**: that stick's bend becomes the knobs' values |
+
+The face buttons go by position, named as on an SN30 Pro; on a pad with other labels, X is the top
+button, A the right, B the bottom and Y the left.
+
+**Bend, spring back, click to keep.** Pushing a stick bends its knobs away from where they are set,
+by up to half their range either way, with fine control near the centre. Let go and the bend glides
+home in about a quarter of a second, so a nudge never changes the look by itself. To keep a bend,
+click the stick (or press START for both) while you hold it: the bent value becomes the knob's own
+value, like turning it in the dock (the preset shows edited), and the stick bends again from there
+once it is back in the centre. Bends add on top of the LFOs and never save into presets; a preset
+change clears them, and so does a controller going to sleep (they glide home).
+
+**Freeze, smear, flash, kick, shuffle.** FREEZE stops the feedback loop and the generator on the frame
+it holds; the output stage keeps playing, so FLASH, Saturation, the hue kick, bends and LFOs still move
+the held picture. Press X again, or change preset, to let it run. SMEAR and FLASH fade in and out as
+you press and release. The hue kick adds up when you press Y again before it settles. SHUFFLE is an
+edit like turning the knobs: B or revert takes it back.
+
+**Which source it plays.** In Studio Mode, the Recur source in the **program** scene (the selected one,
+else the first): what the audience sees. The dock keeps following the preview. Otherwise the source
+the dock follows, so picking another one on SETUP moves the controller too. It works with the dock
+closed. With several controllers connected, the first one plays; the next takes over when it
+disconnects.
+
+**In the dock.** A small pad shows in the bezel strip while a controller is connected, lit while it
+bends something. The readout shows **FRZ** while the picture is frozen (DROP and an over-budget time
+still take its place). On MACRO, the right stick's pair is tagged in the corner (↕ the first, ↔ the
+second), and a bent knob shows a second tick on its dial where the bend takes it, as an LFO's does.
+
+**Connecting a controller.** Over USB, plug it in. Over Bluetooth, put the controller in pairing mode
+(on many pads, hold the pair button until the lights flash quickly) and add it in **System Settings >
+Bluetooth** on macOS or **Settings > Bluetooth & devices > Add device** on Windows. Pads with several
+modes, picked by the button held with START when switching on, work in the modes SDL knows them in
+(Switch and X-input among them); X-input is the usual pick on Windows. Recur notices a controller within half a second of
+it connecting, and the OBS log says `[recur] controller connected: <name>`. A controller that goes to
+sleep reconnects when you wake it.
+
+**Checking a controller.** If a controller seems to do nothing:
+
+1. Quit OBS, then run `pad_probe` (see [Build and test](#build-and-test)). It should list the pad by
+   name with a mapping; push each stick and press each button and check the events it prints.
+2. If the pad is not listed, pair it again, try a cable, or try another of its modes.
+3. Open OBS with a Recur source in the current scene and look for `[recur] controller connected` in the
+   log (**Help > Log Files > View Current Log**) and the pad in the dock's bezel strip.
+4. Push the left stick up: Zoom bends and springs back. Click the stick while pushing: Zoom keeps
+   the new value. Press X: FRZ shows and the picture holds; X again lets it go.
+5. In Studio Mode, check the controller plays the program scene's source, not the preview's.
+
 ## Presets
 
 A preset is a whole look: a patch plus every knob, macro and patch-control value. Recur ships 166 of
