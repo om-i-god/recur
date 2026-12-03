@@ -8,8 +8,10 @@
 // The feedback buffer keeps the last sheets, so each registration jump leaves a fading double
 // print behind it.
 // With an input selected the input is what gets printed: Input Feed (1 by default) puts it in
-// fully, by its own alpha. Input Mix lays the clean, unprinted input back over the result. With
-// no input, glossy coloured balls bouncing over a bright gradient are printed instead.
+// fully, by its own alpha. Input Mix lays the clean, unprinted input back over the result on a
+// square-law curve, so halfway still reads as a print. An input is screened a little coarser and
+// its dots stop short of merging, so the paper shows between them even in full colour. With no
+// input, glossy coloured balls bouncing over a bright gradient are printed instead.
 // Core controls: Zoom / Rotate pull and turn the ghost sheets, Decay (with Ghost Sheets) sets
 // how long a ghost lasts, Hue Shift turns the ghosts' colour.
 // Macros: 1 dot size, 2 misregistration, 3 ink set (palette), 4 screen angle, 5 ink density,
@@ -97,7 +99,12 @@ vec4 feedback(vec2 uv)
 	float sheet = floor(iTime * sheetRate);
 	vec3 paper = ht_paper_white() * (0.96 + 0.04 * noise(fp * vec2(0.9, 0.12)));
 	vec3 col = paper;
-	float s = floor(dotSize * res.y / 720.0 + 0.5);
+	float feedA = input(uv).a * inputFeed;
+	// an input is screened a little coarser, so the print reads even on a small monitor (decided
+	// once for the whole frame from a few spots of the input, so the screen never breaks up where
+	// the input's own alpha varies)
+	float inOn = step(0.5, inputFeed * max(max(input(vec2(0.5, 0.5)).a, input(vec2(0.25, 0.3)).a), max(input(vec2(0.75, 0.3)).a, max(input(vec2(0.25, 0.7)).a, input(vec2(0.75, 0.7)).a))));
+	float s = floor(dotSize * mix(1.0, 1.35, inOn) * res.y / 720.0 + 0.5);
 	vec3 pw = ht_paper_white();
 	vec3 inkA = ht_ink(0.0);
 	vec3 inkB = ht_ink(1.0);
@@ -120,7 +127,8 @@ vec4 feedback(vec2 uv)
 		float cov = ht_cover(ht_source(cuv), row, pw);
 		// ink density: uneven in streaks along the paper feed
 		float dens = mix(0.6, 1.25, inkDensity) * (1.0 - streaks * 0.3 * noise(vec2(fp.x * 0.015 + fi * 7.0, fp.y * 0.0015 + sheet * 0.3)));
-		float r = sqrt(cov) * 0.74 * s;
+		// (an input's dots stop short of merging, so paper shows between them even in full colour)
+		float r = sqrt(cov) * mix(0.74, 0.56, feedA) * s;
 		float dist = length(g - cell) * s + (rc_hash(floor(fp) + fi * 31.7 + sheet) - 0.5) * grain * 2.2;
 		float dotm = smoothstep(r + 0.8, r - 0.8, dist) * step(0.02, cov);
 		col *= mix(vec3(1.0), ink, clamp(dotm * dens, 0.0, 1.0));
@@ -136,8 +144,10 @@ vec4 feedback(vec2 uv)
 vec4 output(vec2 uv)
 {
 	vec3 c = prev(uv).rgb;
+	// Input Mix: the clean input comes back on a square-law curve (halfway is a quarter), so the
+	// print holds until the control is well up
 	vec4 inp = input(uv);
-	c = mix(c, inp.rgb, inputMix * inp.a);
+	c = mix(c, inp.rgb, inputMix * inputMix * inp.a);
 	float l = luma(c);
 	c = mix(vec3(l), c, saturation) * brightness;
 	return vec4(c, 1.0);
