@@ -76,46 +76,64 @@ float bk_shape(vec2 p, float ang)
 	return mix(r, poly, aperture);
 }
 
+// one light: cell c of a layer seen from q (qc = q / cs)
+vec3 bk_light(vec2 c, vec2 q, vec2 qc, float cs, float rad, float bright, float seed, float breath, float rmax)
+{
+	vec2 bx = max(max(c + 0.14 - qc, qc - c - 0.86), vec2(0.0));
+	if (dot(bx, bx) > rmax * rmax)
+		return vec3(0.0);
+	vec2 sd = c + seed * 17.0;
+	float h = bk_hash(sd);
+	if (h > mix(0.35, 0.95, lightCount))
+		return vec3(0.0);
+	// one hash per light; its other random numbers are drawn from it
+	float h2 = bk_hash(sd + 1.3);
+	vec2 ctr = (c + 0.2 + 0.6 * vec2(h2, fract(h * 53.17 + h2 * 7.31))) * cs;
+	float r = min(rad * (0.7 + 0.5 * fract(h2 * 41.73)) * breath, cs * 0.62);
+	// the bob below moves a light at most 0.085 of a cell: skip far lights before working it out
+	vec2 d0 = q - ctr;
+	float rb = r + cs * 0.085;
+	if (dot(d0, d0) > rb * rb)
+		return vec3(0.0);
+	// each light bobs a little and breathes on its own
+	ctr += vec2(sin(iTime * 0.3 + h * 20.0), cos(iTime * 0.23 + h * 13.0)) * cs * 0.06;
+	vec2 d = q - ctr;
+	// the shape is never inside its circle (s >= r) and everything it draws is scaled by body,
+	// which is 0 from s = 1 out: nothing shows outside radius r
+	if (dot(d, d) > r * r)
+		return vec3(0.0);
+	float pul = 1.0 - breathing * 0.6 * (0.5 + 0.5 * sin(iTime * (0.6 + 1.2 * fract(h * 97.13)) + h * 40.0));
+	float s = bk_shape(d / r, 0.3 + seed);
+	float aa = 0.04 + 0.02 * seed;
+	float body = smoothstep(1.0, 1.0 - aa, s);
+	float edge = smoothstep(0.7, 0.97, s) * body;
+	float ring = 0.5 + 0.5 * sin(s * 26.0 + h * 9.0);
+	vec3 col = bk_colour(fract(h2 * 13.91 + h * 3.7));
+	float lum = (0.8 + rim * 1.1 * edge + onion * 0.25 * (ring - 0.5)) * body;
+	// rainbow fringe: warm outside, cool just inside the rim
+	float fo = smoothstep(1.06, 0.99, s) * smoothstep(0.93, 1.0, s);
+	float fi = smoothstep(0.86, 0.93, s) * smoothstep(1.0, 0.93, s);
+	vec3 fr = vec3(1.0, 0.35, 0.1) * fo + vec3(0.1, 0.6, 1.0) * fi;
+	return (col * lum + fr * fringe * 0.6 * body) * bright * pul;
+}
+
 // one depth layer of lights: cells of size `cs`, each holding a light or not
 vec3 bk_layer(vec2 p, float cs, float speed, float rad, float bright, float seed)
 {
-	vec3 acc = vec3(0.0);
 	vec2 q = p + vec2(iTime * speed, sin(iTime * 0.05 + seed) * 0.1);
 	vec2 cell = floor(q / cs);
 	// only the 2x2 cells nearest this pixel can reach it (radii are kept under 0.62 of a cell)
 	vec2 side = step(0.5, fract(q / cs)) * 2.0 - 1.0;
 	float breath = 1.0 + (0.18 + 0.3 * focusPull) * sin(iTime * 0.35 + seed * 0.7);
-	for (int y = 0; y <= 1; y++) {
-		for (int x = 0; x <= 1; x++) {
-			vec2 c = cell + vec2(float(x), float(y)) * side;
-			vec2 sd = c + seed * 17.0;
-			float h = bk_hash(sd);
-			if (h > mix(0.35, 0.95, lightCount))
-				continue;
-			// one hash per light; its other random numbers are drawn from it
-			float h2 = bk_hash(sd + 1.3);
-			vec2 ctr = (c + 0.2 + 0.6 * vec2(h2, fract(h * 53.17 + h2 * 7.31))) * cs;
-			// each light bobs a little and breathes on its own
-			ctr += vec2(sin(iTime * 0.3 + h * 20.0), cos(iTime * 0.23 + h * 13.0)) * cs * 0.06;
-			float r = min(rad * (0.7 + 0.5 * fract(h2 * 41.73)) * breath, cs * 0.62);
-			vec2 d = q - ctr;
-			if (dot(d, d) > r * r * 1.6)
-				continue;
-			float pul = 1.0 - breathing * 0.6 * (0.5 + 0.5 * sin(iTime * (0.6 + 1.2 * fract(h * 97.13)) + h * 40.0));
-			float s = bk_shape(d / r, 0.3 + seed);
-			float aa = 0.04 + 0.02 * seed;
-			float body = smoothstep(1.0, 1.0 - aa, s);
-			float edge = smoothstep(0.7, 0.97, s) * body;
-			float ring = 0.5 + 0.5 * sin(s * 26.0 + h * 9.0);
-			vec3 col = bk_colour(fract(h2 * 13.91 + h * 3.7));
-			float lum = (0.8 + rim * 1.1 * edge + onion * 0.25 * (ring - 0.5)) * body;
-			// rainbow fringe: warm outside, cool just inside the rim
-			float fo = smoothstep(1.06, 0.99, s) * smoothstep(0.93, 1.0, s);
-			float fi = smoothstep(0.86, 0.93, s) * smoothstep(1.0, 0.93, s);
-			vec3 fr = vec3(1.0, 0.35, 0.1) * fo + vec3(0.1, 0.6, 1.0) * fi;
-			acc += (col * lum + fr * fringe * 0.6 * body) * bright * pul;
-		}
-	}
+	// a light's centre (bob included) stays in 0.14..0.86 of its cell and its radius under rmax:
+	// a neighbouring cell whose centre box is further than that from this pixel can't reach it
+	float rmax = min(rad * 1.2 * breath, cs * 0.62) / cs;
+	vec2 qc = q / cs;
+	// (unrolled: four calls, no loop)
+	vec3 acc = bk_light(cell, q, qc, cs, rad, bright, seed, breath, rmax);
+	acc += bk_light(cell + vec2(side.x, 0.0), q, qc, cs, rad, bright, seed, breath, rmax);
+	acc += bk_light(cell + vec2(0.0, side.y), q, qc, cs, rad, bright, seed, breath, rmax);
+	acc += bk_light(cell + side, q, qc, cs, rad, bright, seed, breath, rmax);
 	return acc;
 }
 
