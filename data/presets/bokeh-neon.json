@@ -1,0 +1,21 @@
+{
+  "name": "Bokeh — Neon Strip",
+  "patch": "bokeh.glsl",
+  "values": {
+    "macro1": 0.7,
+    "macro2": 0.4,
+    "macro3": 0.4,
+    "macro4": 1.0,
+    "macro5": 0.75,
+    "macro6": 0.3,
+    "macro7": 1.0,
+    "macro8": 0.3,
+    "u.blades": 8,
+    "u.fringe": 1.0,
+    "u.rim": 1.0
+  },
+  "tags": [
+    "lights",
+    "ambient"
+  ]
+}

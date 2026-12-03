@@ -1,0 +1,25 @@
+{
+  "name": "Bokeh — Rainy Street",
+  "patch": "bokeh.glsl",
+  "values": {
+    "macro1": 0.25,
+    "macro2": 0.85,
+    "macro3": 0.7,
+    "macro4": 0.7,
+    "macro5": 0.45,
+    "macro6": 0.9,
+    "macro7": 0.0,
+    "macro8": 0.8,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.03,
+    "mod.1.macro2": 0.3,
+    "lfo2.shape": 4,
+    "lfo2.rate": 0.08,
+    "mod.2.macro5": 0.15
+  },
+  "tags": [
+    "lights",
+    "ambient",
+    "moving"
+  ]
+}
