@@ -1,15 +1,16 @@
 // Moire: interfering ring and line gratings beating into moire. Two sets of fine concentric
 // rings (from two drifting centres) and a set of fine straight lines (turning slowly) are
-// printed in dark ink on a light table. Where they cross, their stripes beat against each other
-// into big slow moire fringes: hyperbolic bands between the two ring centres and swinging fans
-// where the lines cut the rings. The light table glows in those beats: each fringe lights up as
-// a broad band of saturated colour under the crisp stripes, so as the centres drift the whole
-// frame ripples with colour waves that come from nothing but the two printed gratings.
+// drawn as bright coloured stripes on a deep coloured ground. Where they cross, their stripes beat
+// against each other into big slow moire fringes: hyperbolic bands between the two ring centres
+// and swinging fans where the lines cut the rings, the stripes crowding the ground out where they
+// fall between each other and leaving it dark where they coincide. The colour is a slow rainbow
+// wheel turning round the middle, so the fans fan out in rainbow, and the beats swing the hue
+// within it, so as the centres drift the whole frame ripples with colour waves.
 // The feedback buffer holds the glow; it follows the fringes with a little lag, so fast-moving
 // beats leave soft trails of colour.
 // Core controls: Zoom / Rotate drift and turn the glow (scaled by Glow Drift), Decay sets how
 // long the old glow lingers, Hue Shift turns the glow's colour, Input Mix lays the input on the
-// light table, seen through the gratings.
+// ground, seen through the gratings.
 // Macros: 1 ring spacing, 2 line spacing, 3 drift speed, 4 palette, 5 fringe glow, 6 stripe
 // weight, 7 line turn, 8 ring separation.
 
@@ -64,7 +65,10 @@ vec3 mo_fringe(vec2 uv)
 	float b12 = cos(6.28318 * (ph.x - ph.y));
 	float b13 = cos(6.28318 * (ph.x - ph.z)) * lineInk;
 	float b23 = cos(6.28318 * (ph.y - ph.z)) * lineInk;
-	float h = moirePalette + 0.4 + iHuePhase + hueRange * (0.7 * b12 + 0.15 * b13 + 0.15 * b23);
+	// a slow rainbow wheel round the middle colours the fans; the beats swing the hue within it
+	vec2 pc = (uv - 0.5) * vec2(iResolution.x / iResolution.y, 1.0);
+	float wheel = atan(pc.y, pc.x) / 6.28318 + iTime * 0.02;
+	float h = moirePalette + 0.4 + iHuePhase + wheel + hueRange * (0.3 * b12 + 0.1 * b13 + 0.1 * b23);
 	float v = 0.85 + 0.15 * b12;
 	return hsv2rgb(vec3(fract(h), 1.0, v));
 }
@@ -90,11 +94,14 @@ vec4 output(vec2 uv)
 {
 	vec3 s = gen(uv).rgb;
 	vec3 glow = prev(uv).rgb;
-	vec3 table = mix(vec3(1.0), glow, 0.7 + 0.3 * fringeGlow);
+	// the ground: a deep shade of the glow turned a little round the wheel
+	vec3 ground = hue_rotate(glow, 0.1);
+	ground = ground * ground * (0.1 + 0.45 * fringeGlow);
 	vec4 inp = input(uv);
-	table = mix(table, inp.rgb * 1.2, inputMix * inp.a);
-	// the ink: a deep shade of the glow under it, so the stripes stay coloured
-	vec3 c = table * (1.0 - s.r * inkStrength * 0.45) * (1.0 - s.g * inkStrength * 0.45) * (1.0 - s.b * inkStrength * 0.35) * 1.15;
+	ground = mix(ground, inp.rgb, inputMix * inp.a);
+	// the gratings: lit in the full glow colour wherever their stripes fall
+	float cov = 1.0 - (1.0 - s.r * inkStrength) * (1.0 - s.g * inkStrength) * (1.0 - s.b * inkStrength * 0.8);
+	vec3 c = mix(ground, glow * 1.1, cov);
 	float l = luma(c);
 	c = mix(vec3(l), c, saturation) * brightness;
 	return vec4(c, 1.0);
