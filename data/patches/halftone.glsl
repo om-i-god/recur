@@ -35,8 +35,23 @@ uniform float inputFeed = 1.0; // @range 0 1 @step 0.05 @label "Input Feed"
 uniform float shapeSpeed = 0.5; // @range 0 1 @step 0.05 @label "Shape Speed (no input)"
 
 // no input: glossy coloured balls bouncing over a bright diagonal gradient and a bold stripe
+// The drums' misregistration only changes with each sheet, so the generate pass works it out once
+// per frame into the bottom-left two pixels (ink 0's x and y and ink 1's x, then ink 1's y and ink
+// 2's x and y); the print reads it back there and never samples the scene from the bottom row.
+vec2 ht_drum(float fi, float sheet)
+{
+	return vec2(noise(vec2(sheet * 1.7, fi * 9.1)), noise(vec2(fi * 4.3, sheet * 2.3)));
+}
+
 vec4 generate(vec2 uv)
 {
+	if (uv.y * iResolution.y > iResolution.y - 1.0 && uv.x * iResolution.x < 2.0) {
+		float sheet = floor(iTime * sheetRate);
+		vec2 d1 = ht_drum(1.0, sheet);
+		if (uv.x * iResolution.x < 1.0)
+			return vec4(ht_drum(0.0, sheet), d1.x, 1.0);
+		return vec4(d1.y, ht_drum(2.0, sheet), 1.0);
+	}
 	vec2 asp = vec2(iResolution.x / iResolution.y, 1.0);
 	vec2 p = (uv - 0.5) * asp;
 	float t = iTime * (0.2 + 1.6 * shapeSpeed);
@@ -64,7 +79,8 @@ vec4 generate(vec2 uv)
 vec3 ht_source(vec2 uv)
 {
 	vec4 inp = input(uv);
-	vec3 s = mix(gen(uv).rgb, inp.rgb, inp.a * inputFeed);
+	// (the bottom row of the scene carries the drum offsets: dots there take the row above)
+	vec3 s = mix(gen(vec2(uv.x, min(uv.y, 1.0 - 1.5 / iResolution.y))).rgb, inp.rgb, inp.a * inputFeed);
 	return clamp((s - 0.5) * contrast + 0.5, vec3(0.0), vec3(1.0));
 }
 
@@ -113,12 +129,16 @@ vec4 feedback(vec2 uv)
 	vec3 b = -log(inkB);
 	vec3 cc = -log(inkC);
 	float det = dot(a, cross(b, cc));
+	float by = 1.0 - 0.5 / res.y;
+	vec3 dr0 = gen(vec2(0.5 / res.x, by)).rgb;
+	vec3 dr1 = gen(vec2(1.5 / res.x, by)).rgb;
 	for (int i = 0; i < 3; i++) {
 		float fi = float(i);
 		vec3 row = (fi < 0.5 ? cross(b, cc) : (fi < 1.5 ? cross(cc, a) : cross(a, b))) / det;
 		vec3 ink = fi < 0.5 ? inkA : (fi < 1.5 ? inkB : inkC);
 		// this ink's drum: off by a few pixels, jumping with every sheet
-		vec2 off = (vec2(noise(vec2(sheet * 1.7, fi * 9.1)), noise(vec2(fi * 4.3, sheet * 2.3))) - 0.5) * misreg * 18.0 * res.y / 720.0;
+		vec2 drum = fi < 0.5 ? dr0.rg : (fi < 1.5 ? vec2(dr0.b, dr1.r) : dr1.gb);
+		vec2 off = (drum - 0.5) * misreg * 18.0 * res.y / 720.0;
 		off += vec2(fi - 1.0, 0.5 - abs(fi - 1.0)) * misreg * 3.0;
 		float ang = screenAngle + (fi < 0.5 ? 1.31 : (fi < 1.5 ? 0.26 : 0.0));
 		vec2 g = rot(fp - off, ang) / s;
@@ -135,7 +155,9 @@ vec4 feedback(vec2 uv)
 	}
 	// last sheets linger as fading ghost prints (an empty buffer starts on the fresh print)
 	vec2 p = rot(uv - 0.5, rotate) / zoom + 0.5;
-	vec3 ghost = hue_rotate(prev(p).rgb, hueShift);
+	vec3 ghost = prev(p).rgb;
+	if (hueShift != 0.0)
+		ghost = hue_rotate(ghost, hueShift);
 	float keep = pow(decay, f60) * mix(0.0, 0.85, ghostSheets) * step(0.001, dot(prev(uv).rgb, vec3(1.0)));
 	vec3 c = mix(col, min(col, ghost), keep);
 	return vec4(c, 1.0);
