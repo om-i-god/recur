@@ -67,13 +67,9 @@ vec4 generate(vec2 uv)
 	vec2 p = q * sc + vec2(-250.0, -250.0);
 	// a slow warp so the web never visibly repeats across the floor
 	p += vec2(sin(q.y * 2.3 + t * 0.2 + q.x), cos(q.x * 1.7 - t * 0.15)) * 0.9;
-	float sp = 0.004 + 0.05 * dispersion;
-	float r = ca_web(p + vec2(sp, 0.0), t);
-	float g = ca_web(p, t);
-	float b = ca_web(p - vec2(sp, sp * 0.5), t);
-	vec3 c = vec3(r, g, b);
-	c = min(c, vec3(3.0)) * light;
-	return vec4(c, 1.0);
+	// one web here; the feedback pass reads it back nudged for the red and blue fringes
+	float w = min(ca_web(p, t), 3.0) * light;
+	return vec4(w, 0.0, 0.0, 1.0);
 }
 
 vec4 feedback(vec2 uv)
@@ -83,7 +79,20 @@ vec4 feedback(vec2 uv)
 	vec3 c = prev(p).rgb * pow(decay * mix(0.55, 0.94, shimmer), f60);
 	if (hueShift != 0.0)
 		c = hue_rotate(c, hueShift);
-	vec3 g = gen(uv).rgb;
+	// the rainbow fringes: red is the web a little further along p, blue a little back. p = q * sc +
+	// warp(q), so a step dp on the floor is a step dq = (sc + J)^-1 dp, J the warp's slope here
+	float asp = iResolution.x / iResolution.y;
+	vec2 q = (uv - 0.5) * vec2(asp, 1.0);
+	float t = iTime * (0.15 + 0.75 * waterSpeed) + 23.0;
+	float sc = mix(9.0, 3.5, webScale);
+	float ca = 0.9 * cos(q.y * 2.3 + t * 0.2 + q.x);
+	float sb = -0.9 * 1.7 * sin(q.x * 1.7 - t * 0.15);
+	// dp = [[sc + ca, 2.3 ca], [sb, sc]] dq; its inverse, written out
+	float idet = 1.0 / ((sc + ca) * sc - 2.3 * ca * sb);
+	float sp = 0.004 + 0.05 * dispersion;
+	vec2 dr = vec2(sc * sp, -sb * sp) * idet;
+	vec2 db = vec2(sc * -sp - 2.3 * ca * -sp * 0.5, -sb * -sp + (sc + ca) * -sp * 0.5) * idet;
+	vec3 g = vec3(gen(uv + dr / vec2(asp, 1.0)).r, gen(uv).r, gen(uv + db / vec2(asp, 1.0)).r);
 	c = max(c, g);
 	return vec4(c, 1.0);
 }
