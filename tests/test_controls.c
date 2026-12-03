@@ -86,8 +86,25 @@ static void no_macro_uses_base(void)
 	CHECK(near(rc_uniform_value(&u, 1.7f, m), 1.7f), "base value");
 }
 
+static void lfo_key_table(void)
+{
+	CHECK(rc_lfo_key_index("bpm") == 0 && near(rc_lfo_key_get(0)->def, 120.0f), "bpm first, 120");
+	int i = rc_lfo_key_index("lfo2.sync");
+	CHECK(i == 1 + RC_LK_FIELDS + RC_LK_SYNC, "lfo2.sync index %d", i);
+	CHECK(i >= 0 && rc_lfo_key_get(i)->step && near(rc_lfo_key_get(i)->def, 1.0f), "lfo2 synced, step");
+	i = rc_lfo_key_index("lfo4.div");
+	CHECK(i >= 0 && near(rc_lfo_key_get(i)->def, 5.0f) && near(rc_lfo_key_get(i)->max, 7.0f), "lfo4 div 1/4");
+	i = rc_lfo_key_index("lfo3.shape");
+	CHECK(i >= 0 && near(rc_lfo_key_get(i)->def, (float)RC_LFO_RANDOM), "lfo3 random");
+	i = rc_lfo_key_index("lfo1.rate");
+	CHECK(i >= 0 && near(rc_lfo_key_get(i)->def, 0.1f) && !rc_lfo_key_get(i)->step, "lfo1 0.1 Hz");
+	CHECK(rc_lfo_key_index("lfo5.rate") == -1 && rc_lfo_key_index(NULL) == -1, "unknown");
+	CHECK(rc_lfo_key_get(RC_LFO_KEYS) == NULL && RC_LFO_KEYS == 21, "count");
+}
+
 int main(void)
 {
+	lfo_key_table();
 	defaults_match_table();
 	dt_60_identity();
 	dt_30_squares();
