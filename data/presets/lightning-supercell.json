@@ -1,0 +1,29 @@
+{
+  "name": "Lightning — Supercell",
+  "patch": "lightning.glsl",
+  "values": {
+    "macro1": 0.85,
+    "macro2": 1.0,
+    "macro3": 0.75,
+    "macro4": 0.45,
+    "macro5": 0.35,
+    "macro6": 0.75,
+    "macro7": 0.65,
+    "macro8": 0.75,
+    "lfo1.shape": 4,
+    "lfo1.rate": 0.4,
+    "mod.1.macro1": 0.3,
+    "lfo2.shape": 0,
+    "lfo2.rate": 0.03,
+    "mod.2.macro5": 0.4,
+    "lfo3.sync": 1,
+    "lfo3.div": 3,
+    "lfo3.shape": 2,
+    "mod.3.macro7": 0.25
+  },
+  "tags": [
+    "nature",
+    "sky",
+    "moving"
+  ]
+}
