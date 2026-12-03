@@ -186,10 +186,10 @@ vec4 output(vec2 uv)
 	// each pixel turns the disc by its own random angle: a smooth, frosted blur, never stepped
 	float spin = rn_hash(uv * res) * 6.28318;
 	float feedA = input(uv).a * inputFeed;
-	for (int i = 0; i < 10; i++) {
+	for (int i = 0; i < 7; i++) {
 		float fi = float(i);
 		float a = fi * 2.39996 + spin;
-		float rr = sqrt((fi + 0.5) / 10.0) * rad;
+		float rr = sqrt((fi + 0.5) / 7.0) * rad;
 		vec2 bu = uv + vec2(cos(a), sin(a)) * rr / res;
 		// one texture per tap where the source is plainly the input or plainly the built-in scene
 		if (feedA < 0.01)
@@ -199,7 +199,7 @@ vec4 output(vec2 uv)
 		else
 			blur += rn_source(bu);
 	}
-	blur /= 10.0;
+	blur /= 7.0;
 	vec3 mist = hsv2rgb(vec3(fract(mistTint + cityPalette - 0.5), 0.35, 1.0));
 	// (an input's glass mists over harder, so the wiped trails stand out from the fog)
 	vec3 fogged = mix(blur, mist * (0.6 + 0.4 * luma(blur)), mix(mix(0.05, 0.4, fog), mix(0.3, 0.65, fog), feedA));
