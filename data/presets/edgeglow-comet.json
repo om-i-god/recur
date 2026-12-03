@@ -1,0 +1,31 @@
+{
+  "name": "Edgeglow — Comet Smear",
+  "patch": "edgeglow.glsl",
+  "values": {
+    "macro1": 0.45,
+    "macro2": 0.6,
+    "macro3": 0.9,
+    "macro4": 0.7,
+    "macro5": 0.95,
+    "macro6": 0.4,
+    "macro7": 0.6,
+    "macro8": 0.6,
+    "hueShift": 0.004,
+    "u.rush": 1.012,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.05,
+    "mod.1.macro4": 0.3,
+    "lfo2.sync": 1,
+    "lfo2.div": 3,
+    "lfo2.shape": 1,
+    "mod.2.macro3": 0.3,
+    "lfo3.shape": 0,
+    "lfo3.rate": 0.03,
+    "mod.3.rotate": 0.2
+  },
+  "tags": [
+    "outline",
+    "input",
+    "moving"
+  ]
+}
