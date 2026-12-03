@@ -1838,6 +1838,20 @@ void RcPanel::setRouteAmount(int lfo, double amount)
 	hold(key);
 	if (a[lfo] == amount)
 		return;
+	/* the source moves at most RC_MOD_MAX_ROUTES routes: a new one past that is refused here, so the
+	 * dock never shows motion the output lacks */
+	if (a[lfo] == 0.0 && amount != 0.0) {
+		int n = 0;
+		for (auto it = m_routes.cbegin(); it != m_routes.cend(); ++it)
+			if (m_routable.contains(it.key()))
+				for (double v : it.value())
+					n += v != 0.0;
+		if (n >= RC_MOD_MAX_ROUTES) {
+			if (m_routeKnob)
+				m_routeKnob->setValue(0.0);
+			return;
+		}
+	}
 	a[lfo] = amount;
 	if (a[0] == 0.0 && a[1] == 0.0 && a[2] == 0.0 && a[3] == 0.0)
 		m_routes.remove(m_routeKey);

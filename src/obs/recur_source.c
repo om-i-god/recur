@@ -2246,6 +2246,12 @@ static void rc_check_ui(recur_source *f)
  * to the control's range, ints whole). Routes whose target the patch lacks are dormant; at most
  * RC_MOD_MAX_ROUTES non-zero routes act. routed[i] (optional) is set for each moved control (index as
  * rc_route_target). Modulation never touches base/uval or the settings. */
+#define RC_MOD_ORDER_MAX 256
+static int rc_route_cmp(const void *a, const void *b)
+{
+	return strcmp((*(const rc_value *const *)a)->key, (*(const rc_value *const *)b)->key);
+}
+
 static void rc_modulated(const recur_source *f, float mb[RC_C_COUNT], float mu[RC_MAX_UNIFORMS],
 			 unsigned char *routed)
 {
@@ -2258,9 +2264,15 @@ static void rc_modulated(const recur_source *f, float mb[RC_C_COUNT], float mu[R
 	memset(hit, 0, sizeof(hit));
 	if (routed)
 		memset(routed, 0, N);
+	/* the routes in key order, so which ones act past the cap never depends on how the list was filled */
+	const rc_value *order[RC_MOD_ORDER_MAX];
+	size_t no = 0;
+	for (size_t i = 0; i < f->mod_routes.count && no < RC_MOD_ORDER_MAX; i++)
+		order[no++] = &f->mod_routes.items[i];
+	qsort(order, no, sizeof(order[0]), rc_route_cmp);
 	int n = 0;
-	for (size_t i = 0; i < f->mod_routes.count && n < RC_MOD_MAX_ROUTES; i++) {
-		const rc_value *r = &f->mod_routes.items[i];
+	for (size_t i = 0; i < no && n < RC_MOD_MAX_ROUTES; i++) {
+		const rc_value *r = order[i];
 		int lfo;
 		const char *target;
 		float a = rc_clampf(r->v[0], -1.0f, 1.0f);
@@ -2269,6 +2281,8 @@ static void rc_modulated(const recur_source *f, float mb[RC_C_COUNT], float mu[R
 		int t = rc_route_target(f->ulist, target);
 		if (t < 0)
 			continue;
+		if (t >= RC_C_COUNT && !(f->ulist->u[t - RC_C_COUNT].max > f->ulist->u[t - RC_C_COUNT].min))
+			continue; /* no range to move within: takes no slot */
 		if (!hit[t]) {
 			hit[t] = 1;
 			memset(amt[t], 0, sizeof(amt[t]));
@@ -2387,7 +2401,8 @@ static void rc_tick(void *data, float seconds)
 	if (tap) {
 		uint64_t now = os_gettime_ns();
 		double ago = now > tap ? (double)(now - tap) / 1e9 : 0.0;
-		double b = f->lfo.beat - ago * (double)f->bpm / 60.0;
+		/* the beat at the tap, as it will read once this tick's step has run */
+		double b = f->lfo.beat + ((double)seconds - ago) * (double)f->bpm / 60.0;
 		f->lfo.beat += ceil(b / 4.0) * 4.0 - b;
 	}
 	rc_lfo_step(&f->lfo, f->lfo_params, f->bpm, seconds);
