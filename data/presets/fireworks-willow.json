@@ -1,0 +1,22 @@
+{
+  "name": "Fireworks — Golden Willow",
+  "patch": "fireworks.glsl",
+  "values": {
+    "macro1": 0.4,
+    "macro2": 0.7,
+    "macro3": 0.85,
+    "macro4": 0.8,
+    "macro5": 0.0,
+    "macro6": 1.0,
+    "macro7": 0.8,
+    "macro8": 0.35,
+    "u.hueSpread": 0.1,
+    "u.sink": 0.8,
+    "u.ringShells": 0.0,
+    "u.twoTone": 0.0
+  },
+  "tags": [
+    "particles",
+    "night"
+  ]
+}
