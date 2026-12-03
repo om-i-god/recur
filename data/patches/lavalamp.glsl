@@ -103,8 +103,10 @@ vec4 generate(vec2 uv)
 	wax += vec3(1.0, 0.95, 0.85) * spec;
 	vec3 c = mix(liquid, wax, edge);
 	// the glass: two soft vertical reflections
-	float r1 = exp(-pow((uv.x - 0.2) * 14.0, 2.0));
-	float r2 = exp(-pow((uv.x - 0.83) * 30.0, 2.0));
+	float x1 = (uv.x - 0.2) * 14.0;
+	float x2 = (uv.x - 0.83) * 30.0;
+	float r1 = exp(-x1 * x1);
+	float r2 = exp(-x2 * x2);
 	c += vec3(1.0) * (0.22 * r1 + 0.15 * r2) * reflections;
 	return vec4(c, edge);
 }
