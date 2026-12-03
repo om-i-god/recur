@@ -9,8 +9,11 @@
 // The feedback buffer is the screen: rows keep what was last written to them until the write
 // head returns.
 // With an input selected the input is what gets typed: Input Feed (1 by default) puts it in
-// fully, by its own alpha. Input Mix lays the clean input back over the result. With no input,
-// a turning rainbow swirl with two shaded spheres orbiting it is typed instead.
+// fully, by its own alpha; an input's glyphs are picked by its colour strength as well as its
+// brightness (so deep blues and reds still print as solid type) and drawn bright over near-black
+// cells. Input Mix lays the clean input back over the result on a square-law curve, so halfway
+// still reads as text. With no input, a turning rainbow swirl with two shaded spheres orbiting
+// it is typed instead.
 // Core controls: Decay (with Phosphor Fade) sets how fast old rows fade, Zoom / Rotate pull and
 // turn the old rows before they are rewritten (softened by Drift), Hue Shift turns the colours.
 // Macros: 1 character size, 2 refresh rate, 3 contrast, 4 colour mode (phosphor > full colour),
@@ -133,7 +136,10 @@ vec4 feedback(vec2 uv)
 		vec2 q = cs * 0.25 / res;
 		vec3 s = (as_source(cuv + vec2(-q.x, -q.y)) + as_source(cuv + vec2(q.x, -q.y)) + as_source(cuv + vec2(-q.x, q.y)) + as_source(cuv + vec2(q.x, q.y))) * 0.25;
 		s = hue_rotate(s, iHuePhase);
-		float l = luma(s);
+		// an input's glyphs follow its colour strength as well as its brightness, so saturated
+		// colours (deep blue, red) still print as solid type instead of dropping to dots
+		float feedA = input(cuv).a * inputFeed;
+		float l = mix(luma(s), max(s.r, max(s.g, s.b)) * 0.85, 0.35 * feedA);
 		float lv = clamp(pow(l, mix(1.6, 0.5, contrast)) * mix(1.0, 1.6, contrast), 0.0, 1.0);
 		lv = mix(lv, 1.0 - lv, invertRamp);
 		float k = floor(lv * 15.99);
@@ -148,7 +154,8 @@ vec4 feedback(vec2 uv)
 		vec3 phos = hsv2rgb(vec3(fract(asciiPalette - 0.17), 0.8, 1.0));
 		float cm = clamp(colourMode * 1.6, 0.0, 1.0);
 		vec3 fg = mix(phos, full, cm);
-		vec3 bg = fg * cellFill * 0.8 * (0.4 + 0.6 * lv);
+		vec3 bg = fg * cellFill * mix(0.8, 0.3, feedA) * (0.4 + 0.6 * lv);
+		fg *= mix(1.0, 1.25, feedA);
 		// the glyph's pixel: 5x7 inside a 6x9 grid of the cell
 		vec2 lc = fp - cell * cs;
 		float gx = floor(lc.x / cs.x * 6.0);
@@ -173,8 +180,10 @@ vec4 output(vec2 uv)
 	float headCol = floor(fract(iTime * 0.37) * cols);
 	if (cell.y == headRow && abs(cell.x - headCol) < 0.5 + 2.0 * cursor && cursor > 0.0)
 		c = mix(c, vec3(1.0) - c * 0.5, cursor);
+	// Input Mix: the clean input comes back on a square-law curve (halfway is a quarter), so the
+	// type holds until the control is well up
 	vec4 inp = input(uv);
-	c = mix(c, inp.rgb, inputMix * inp.a);
+	c = mix(c, inp.rgb, inputMix * inputMix * inp.a);
 	float l = luma(c);
 	c = mix(vec3(l), c, saturation) * brightness;
 	return vec4(c, 1.0);
