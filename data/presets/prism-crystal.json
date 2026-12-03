@@ -1,0 +1,19 @@
+{
+  "name": "Prism — Crystal",
+  "patch": "prism.glsl",
+  "values": {
+    "macro1": 0.3,
+    "macro2": 0.15,
+    "macro3": 0.25,
+    "macro4": 0.95,
+    "macro5": 0.9,
+    "macro6": 0.5,
+    "macro7": 0.75,
+    "macro8": 0.9
+  },
+  "tags": [
+    "optics",
+    "input",
+    "calm"
+  ]
+}
