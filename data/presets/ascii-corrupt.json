@@ -1,0 +1,30 @@
+{
+  "name": "ASCII — Corrupt",
+  "patch": "ascii.glsl",
+  "values": {
+    "bpm": 120,
+    "lfo1.div": 4,
+    "lfo1.shape": 3,
+    "lfo1.sync": 1,
+    "lfo2.rate": 0.05,
+    "lfo2.shape": 0,
+    "macro1": 0.75,
+    "macro2": 0.9,
+    "macro3": 0.8,
+    "macro4": 0.5,
+    "macro5": 0.9,
+    "macro6": 0.5,
+    "macro7": 1.0,
+    "macro8": 0.5,
+    "mod.1.macro7": 0.4,
+    "mod.2.macro1": 0.3,
+    "u.drift": 0.6,
+    "zoom": 1.03
+  },
+  "tags": [
+    "text",
+    "input",
+    "glitch",
+    "lfo"
+  ]
+}

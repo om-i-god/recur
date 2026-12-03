@@ -1,0 +1,19 @@
+{
+  "name": "ASCII — Terminal",
+  "patch": "ascii.glsl",
+  "values": {
+    "macro1": 0.3,
+    "macro2": 0.5,
+    "macro3": 0.5,
+    "macro4": 0.0,
+    "macro5": 0.25,
+    "macro6": 0.8,
+    "macro7": 0.2,
+    "macro8": 0.5
+  },
+  "tags": [
+    "text",
+    "input",
+    "retro"
+  ]
+}
