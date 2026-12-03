@@ -1,0 +1,23 @@
+{
+  "name": "Harmonograph — Ribbon Echo",
+  "patch": "harmonograph.glsl",
+  "values": {
+    "macro1": 0.85,
+    "macro2": 0.7,
+    "macro3": 0.3,
+    "macro4": 0.75,
+    "macro5": 0.8,
+    "macro6": 0.2,
+    "macro7": 0.3,
+    "macro8": 0.5,
+    "u.inkFade": 0.4,
+    "u.paperDrift": 0.4,
+    "zoom": 1.006,
+    "rotate": 0.004
+  },
+  "tags": [
+    "geometric",
+    "drawing",
+    "trails"
+  ]
+}

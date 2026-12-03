@@ -1,0 +1,22 @@
+{
+  "name": "Lightning — Ghosts",
+  "patch": "lightning.glsl",
+  "values": {
+    "macro1": 0.3,
+    "macro2": 0.7,
+    "macro3": 0.4,
+    "macro4": 0.9,
+    "macro5": 0.15,
+    "macro6": 1.0,
+    "macro7": 0.4,
+    "macro8": 0.35,
+    "u.bloom": 0.9,
+    "zoom": 1.004,
+    "u.skyHue": 0.8
+  },
+  "tags": [
+    "nature",
+    "sky",
+    "trails"
+  ]
+}

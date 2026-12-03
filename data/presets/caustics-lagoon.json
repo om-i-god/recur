@@ -1,0 +1,27 @@
+{
+  "name": "Caustics — Lagoon",
+  "patch": "caustics.glsl",
+  "values": {
+    "macro1": 0.3,
+    "macro2": 0.85,
+    "macro3": 0.6,
+    "macro4": 0.42,
+    "macro5": 0.75,
+    "macro6": 0.8,
+    "macro7": 0.9,
+    "macro8": 0.75,
+    "u.laneStripe": 0,
+    "u.tileVariety": 0.9,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.04,
+    "mod.1.macro4": 0.15,
+    "lfo2.shape": 1,
+    "lfo2.rate": 0.07,
+    "mod.2.macro2": 0.35
+  },
+  "tags": [
+    "nature",
+    "water",
+    "moving"
+  ]
+}

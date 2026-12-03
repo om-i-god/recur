@@ -1,0 +1,21 @@
+{
+  "name": "Aurora — Quiet Arc",
+  "patch": "aurora.glsl",
+  "values": {
+    "macro1": 0.2,
+    "macro2": 0.3,
+    "macro3": 0.15,
+    "macro4": 0.45,
+    "macro5": 0.55,
+    "macro6": 0.85,
+    "macro7": 0.3,
+    "macro8": 0.3,
+    "u.curtains": 2,
+    "u.skyHue": 0.66
+  },
+  "tags": [
+    "nature",
+    "sky",
+    "calm"
+  ]
+}

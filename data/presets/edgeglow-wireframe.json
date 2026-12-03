@@ -1,0 +1,19 @@
+{
+  "name": "Edgeglow — Wireframe",
+  "patch": "edgeglow.glsl",
+  "values": {
+    "macro1": 0.3,
+    "macro2": 0.75,
+    "macro3": 0.15,
+    "macro4": 0.35,
+    "macro5": 0.3,
+    "macro6": 0.15,
+    "macro7": 1.0,
+    "macro8": 0.2,
+    "u.rush": 1.0
+  },
+  "tags": [
+    "outline",
+    "input"
+  ]
+}
