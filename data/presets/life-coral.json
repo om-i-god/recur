@@ -1,0 +1,19 @@
+{
+  "name": "Life — Coral Reef",
+  "patch": "life.glsl",
+  "values": {
+    "macro1": 0.75,
+    "macro2": 0.35,
+    "macro3": 0.25,
+    "macro4": 0.3,
+    "macro5": 0.8,
+    "macro6": 0.9,
+    "macro7": 0.8,
+    "u.trailDrift": 0.0,
+    "u.roundness": 1.0
+  },
+  "tags": [
+    "simulation",
+    "generative"
+  ]
+}
