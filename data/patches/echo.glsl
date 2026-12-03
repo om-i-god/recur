@@ -9,7 +9,11 @@
 // The feedback buffer holds the stack of stamped copies; they pile up like light on film, so a
 // new copy never darkens an older one.
 // With an input selected the input is what gets echoed: Input Feed (1 by default) puts it in
-// fully, by its own alpha. Input Mix lays the clean, unprocessed input back over the result.
+// fully, by its own alpha. With an input the whole stack also marches a step at every flash
+// along a slowly turning heading (further with Spread), and each new copy is laid over the older
+// ones in its own colour, so even a still picture fans out into a trail of rainbow copies of its
+// lit parts. Input Mix brings the clean input up in the ground behind the copies (on a
+// square-law curve, so halfway is still mostly echoes); the copies always stay on top.
 // With no input, a bouncing ball, a swinging pendulum and a twirling baton are strobed instead.
 // Core controls: Zoom / Rotate step the older copies outward and round at every flash (scaled by
 // Step Pull), Decay fades them between flashes, Hue Shift keeps turning their colours.
@@ -92,6 +96,11 @@ vec4 feedback(vec2 uv)
 		// at every flash the older copies step back: fade, and move with Zoom / Rotate
 		float steps = 60.0 / strobeRate * stepPull;
 		vec2 p = rot(uv - 0.5, rotate * steps) / pow(zoom, steps) + 0.5;
+		// with an input the whole stack also marches a step along a slowly turning heading, so
+		// even a still picture fans out into a trail of strobed copies
+		float feedA = input(uv).a * inputFeed;
+		float hd = iTime * 0.35 + 0.6 * sin(iTime * 0.23);
+		p -= vec2(cos(hd), sin(hd)) * mix(0.015, 0.07, spread) * feedA * vec2(iResolution.y / iResolution.x, 1.0);
 		c = prev(p).rgb * mix(0.6, 0.97, echoLength);
 		// the new copy, nudged a step round a slow circle
 		float ang = k * 2.39996;
@@ -101,9 +110,11 @@ vec4 feedback(vec2 uv)
 		float l = luma(s);
 		// each copy in the next colour round the palette, keeping its own light and shade
 		vec3 tint = hsv2rgb(vec3(fract(echoPalette + k * hueStep + iHuePhase), 1.0, min(1.0, 0.5 + 1.0 * l)));
-		vec3 copy = mix(s, tint, colourise);
-		// copies pile up like light on film: a stamp only ever adds brightness
-		c = max(c, copy * m);
+		// (an input's copies lean harder on the palette, so they stand clear of the picture itself)
+		vec3 copy = mix(s, tint, mix(colourise, 0.95, feedA * 0.7));
+		// copies pile up like light on film: a stamp only ever adds brightness (an input's copies
+		// are laid over the older ones instead, so overlapping copies keep their own colours)
+		c = mix(max(c, copy * m), mix(c, copy, m), feedA);
 	}
 	// between flashes the copies fade with Decay and turn with Hue Shift
 	c *= mix(1.0, decay, 0.1);
@@ -120,12 +131,15 @@ vec4 output(vec2 uv)
 	// a deep coloured ground behind the copies
 	vec3 ground = mix(hsv2rgb(vec3(fract(pal + 0.22), 0.85, 0.5)), hsv2rgb(vec3(fract(pal + 0.12), 0.9, 0.26)), smoothstep(0.0, 0.9, length(q)));
 	ground *= 0.4 + 1.2 * groundGlow;
+	// Input Mix: the clean input comes up in the ground behind the copies (square law: halfway is
+	// a quarter), so the copies always stay on top
+	vec4 inp = input(uv);
+	float feedA = inp.a * inputFeed;
+	ground = mix(ground, inp.rgb, inputMix * inputMix * inp.a);
 	vec3 c = max(ground, b);
 	// the live picture moves on in its own colours on top
 	vec3 s = ec_source(uv);
-	c = mix(c, s, ec_key(s) * liveLayer);
-	vec4 inp = input(uv);
-	c = mix(c, inp.rgb, inputMix * inp.a);
+	c = mix(c, s, ec_key(s) * liveLayer * mix(1.0, 0.25, feedA));
 	float l = luma(c);
 	c = mix(vec3(l), c, saturation) * brightness;
 	return vec4(c, 1.0);
