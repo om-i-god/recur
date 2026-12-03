@@ -1,0 +1,20 @@
+{
+  "name": "Dither — Violet Hour",
+  "patch": "dither.glsl",
+  "values": {
+    "macro1": 0.875,
+    "macro2": 0.7,
+    "macro3": 0.8,
+    "macro4": 0.35,
+    "macro5": 0.2,
+    "macro6": 0.17,
+    "macro7": 0.8,
+    "macro8": 0.9,
+    "u.trees": 0.35,
+    "u.rampSpan": 0.25
+  },
+  "tags": [
+    "pixel",
+    "landscape"
+  ]
+}

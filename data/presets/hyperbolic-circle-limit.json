@@ -1,0 +1,26 @@
+{
+  "name": "Hyperbolic — Circle Limit",
+  "patch": "hyperbolic.glsl",
+  "values": {
+    "macro1": 0.3,
+    "macro2": 0.1667,
+    "macro3": 0.75,
+    "macro4": 0.2,
+    "macro5": 0.8,
+    "macro6": 0.35,
+    "macro7": 0.75,
+    "macro8": 0.6,
+    "u.ringHue": 0.18,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.03,
+    "mod.1.macro5": 0.3,
+    "lfo2.shape": 1,
+    "lfo2.rate": 0.02,
+    "mod.2.macro4": 0.2
+  },
+  "tags": [
+    "geometry",
+    "tiling",
+    "moving"
+  ]
+}

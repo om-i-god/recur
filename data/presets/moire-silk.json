@@ -1,0 +1,20 @@
+{
+  "name": "Moire — Silk",
+  "patch": "moire.glsl",
+  "values": {
+    "macro1": 0.4,
+    "macro2": 0.55,
+    "macro3": 0.7,
+    "macro4": 0.25,
+    "macro5": 0.7,
+    "macro6": 0.3,
+    "macro7": 0.8,
+    "macro8": 0.2,
+    "u.lineInk": 0.6,
+    "u.glowDrift": 0.6
+  },
+  "tags": [
+    "geometry",
+    "op-art"
+  ]
+}
