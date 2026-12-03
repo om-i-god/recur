@@ -66,15 +66,10 @@ vec4 generate(vec2 uv)
 		vec2 sd = vec2(cyc * 3.17 + fi * 11.3, fi * 5.9 + 1.7);
 		// burst point in the upper two thirds, launch point below it
 		vec2 o = vec2((0.12 + 0.76 * fw_hash(sd)) * asp, 0.16 + 0.38 * fw_hash(sd + 1.3));
-		vec2 launch = vec2(o.x + (fw_hash(sd + 2.9) - 0.5) * 0.3, 1.05);
 		float hue = fwPalette + hueSpread * fw_hash(sd + 4.4) + 0.1;
-		vec3 c1 = hsv2rgb(vec3(fract(hue), 0.85, 1.0));
-		vec3 c2 = hsv2rgb(vec3(fract(hue + 0.45), 0.85, 1.0));
-		bool two = fw_hash(sd + 7.7) < twoTone;
-		bool ring = fw_hash(sd + 8.8) < ringShells;
-		float spd = mix(0.18, 0.5, burstSize) * (0.75 + 0.5 * fw_hash(sd + 6.1));
 		if (t < rise) {
 			// the rocket: a hot point climbing on a sparkling fuse
+			vec2 launch = vec2(o.x + (fw_hash(sd + 2.9) - 0.5) * 0.3, 1.05);
 			float u = t / rise;
 			float e = 1.0 - (1.0 - u) * (1.0 - u);
 			float e0 = 1.0 - (1.0 - max(u - 0.12, 0.0)) * (1.0 - max(u - 0.12, 0.0));
@@ -90,7 +85,10 @@ vec4 generate(vec2 uv)
 			continue;
 		float fade = 1.0 - smoothstep(life * 0.45, life, a);
 		float flash = exp(-a * 14.0);
-		col += mix(c1, vec3(1.0, 1.0, 1.0), 0.6) * exp(-length(p - o) * 40.0) * flash * 1.2;
+		// the burst flash: only where it still shows (exp(-40 d) * flash * 1.2 above ~1/600)
+		float dO = length(p - o);
+		if (dO * 40.0 < log(flash * 720.0))
+			col += mix(hsv2rgb(vec3(fract(hue), 0.85, 1.0)), vec3(1.0, 1.0, 1.0), 0.6) * exp(-dO * 40.0) * flash * 1.2;
 		float w = px * 1.6 * sparkSize * (1.0 + 0.5 * exp(-a * 3.0));
 		// every spark of a shell shares the same drag and fall, so work them out once per shell
 		float kd = 1.1;
@@ -103,19 +101,46 @@ vec4 generate(vec2 uv)
 		float late = twinkle * smoothstep(0.6, 1.4, a);
 		float hot = 0.8 * exp(-a * 1.5);
 		float reach2 = w * 6.0;
+		float spd = mix(0.18, 0.5, burstSize) * (0.75 + 0.5 * fw_hash(sd + 6.1));
 		// every spark sits within spd * e1 of the shell's falling centre: skip shells far away
 		if (length(p - f1) > spd * e1 + length(f1 - f0) + spd * (e1 - e0) + reach2 + 0.02)
 			continue;
+		// the shell's colours and kind, only for pixels it can reach
+		vec3 c1 = hsv2rgb(vec3(fract(hue), 0.85, 1.0));
+		vec3 c2 = hsv2rgb(vec3(fract(hue + 0.45), 0.85, 1.0));
+		bool two = fw_hash(sd + 7.7) < twoTone;
+		bool ring = fw_hash(sd + 8.8) < ringShells;
 		// the sparks fan out evenly: step a unit vector round the shell instead of a sin / cos each
 		float stepA = 6.28318 / n;
 		float ca = cos(stepA);
 		float sa = sin(stepA);
 		float a0r = fw_hash(sd + 9.9) * 6.28318;
-		vec2 dirv = vec2(cos(a0r), sin(a0r));
-		for (int j = 0; j < 40; j++) {
-			float fj = float(j);
-			if (fj >= n)
+		// spark j flies along the ray at angle a0r + (j + 1) * stepA from the falling centre f1, and its
+		// trail strays from that ray by at most |f1 - f0|: a pixel more than `marg` off a ray can't see
+		// that spark, so only the few sparks whose rays pass within marg of this pixel are visited
+		vec2 rp = p - f1;
+		float rr = length(rp);
+		float marg = reach2 + length(f1 - f0) + 0.002;
+		float jfirst = 0.0;
+		float cnt = n;
+		if (rr > marg * 1.05) {
+			float win = asin(marg / rr) / stepA;
+			float jc = (atan(rp.y, rp.x) - a0r) / stepA - 1.0;
+			float lo = ceil(jc - win);
+			float c2 = floor(jc + win) - lo + 1.0;
+			if (c2 < n) {
+				jfirst = lo;
+				cnt = c2;
+			}
+		}
+		// dirv starts one step before the first visited spark (the loop steps it before use)
+		float as = a0r + jfirst * stepA;
+		vec2 dirv = vec2(cos(as), sin(as));
+		for (int m = 0; m < 40; m++) {
+			float fm = float(m);
+			if (fm >= cnt)
 				break;
+			float fj = rc_mod(jfirst + fm, n);
 			dirv = vec2(ca * dirv.x - sa * dirv.y, sa * dirv.x + ca * dirv.y);
 			float h1 = fw_hash(sd + vec2(fj * 1.31, fj * 0.77));
 			float sp = ring ? spd : spd * (0.45 + 0.55 * sqrt(h1));
