@@ -120,7 +120,7 @@ tile() {
 	else
 		label "$text" "$tmp/label.ppm"
 		ffmpeg -loglevel error -y "$@" -i "$tmp/label.ppm" -frames:v 1 \
-			-filter_complex "$base[b];[b][1]overlay=6:H-h-6" "$dest"
+			-filter_complex "$base[b];[b][1]overlay=6:H-h-6,format=rgb24" "$dest"
 	fi
 }
 
