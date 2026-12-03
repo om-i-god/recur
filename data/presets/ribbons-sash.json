@@ -1,0 +1,26 @@
+{
+  "name": "Ribbons — Sash",
+  "patch": "ribbons.glsl",
+  "values": {
+    "lfo1.rate": 0.03,
+    "lfo1.shape": 0,
+    "lfo2.rate": 0.013,
+    "lfo2.shape": 0,
+    "macro1": 0.3,
+    "macro2": 0.25,
+    "macro3": 1.0,
+    "macro4": 0.35,
+    "macro5": 0.08,
+    "macro6": 0.85,
+    "macro7": 0.5,
+    "macro8": 0.5,
+    "mod.1.macro2": 0.4,
+    "mod.2.macro5": 0.3,
+    "u.count": 3.0
+  },
+  "tags": [
+    "silk",
+    "calm",
+    "lfo"
+  ]
+}

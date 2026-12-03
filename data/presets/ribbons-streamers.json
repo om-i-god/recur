@@ -1,0 +1,26 @@
+{
+  "name": "Ribbons — Streamers",
+  "patch": "ribbons.glsl",
+  "values": {
+    "bpm": 120,
+    "lfo1.div": 3,
+    "lfo1.shape": 1,
+    "lfo1.sync": 1,
+    "macro1": 0.9,
+    "macro2": 0.9,
+    "macro3": 0.2,
+    "macro4": 0.85,
+    "macro5": 0.5,
+    "macro6": 0.5,
+    "macro7": 0.9,
+    "macro8": 0.5,
+    "mod.1.macro4": 0.3,
+    "u.count": 6.0,
+    "zoom": 1.02
+  },
+  "tags": [
+    "silk",
+    "motion",
+    "lfo"
+  ]
+}
