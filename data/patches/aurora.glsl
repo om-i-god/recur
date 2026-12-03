@@ -42,11 +42,36 @@ float au_horizon()
 }
 
 // the ridge's top edge (screen y) at x
-float au_ridge(float x)
+// noise() along a whole-number row y: there its two upper corners weigh nothing, so only the
+// lower two are hashed (the same value, half the work)
+float au_noise_row(float x, float y)
 {
-	float hz = au_horizon();
-	float r = 0.55 * noise(vec2(x * 3.0, 1.7)) + 0.3 * noise(vec2(x * 9.0, 4.2)) + 0.15 * noise(vec2(x * 27.0, 8.1));
-	return hz - ridgeHeight * (0.35 + 0.9 * r);
+	float i = floor(x);
+	float f = x - i;
+	float u = f * f * (3.0 - 2.0 * f);
+	return mix(rc_hash(vec2(i, y)), rc_hash(vec2(i + 1.0, y)), u);
+}
+
+// the ridge's shape, 0..1, at scene x
+float au_ridge_r(float x)
+{
+	return 0.55 * noise(vec2(x * 3.0, 1.7)) + 0.3 * noise(vec2(x * 9.0, 4.2)) + 0.15 * noise(vec2(x * 27.0, 8.1));
+}
+
+// The ridge line and the veils' sway only change across x, so the generate pass works them out
+// once per column in the bottom two rows (always dark: the curtains never come down that far):
+// the bottom row holds the ridge (g + b / 255, 16-bit), the row above it the sway noise (g).
+vec4 au_row(float u, float row)
+{
+	return gen(vec2(u, 1.0 - (row + 0.5) / iResolution.y));
+}
+
+// the ridge height at texture column u (snapped to the column's centre: the packed value can't blend)
+float au_ridge(float u)
+{
+	float cu = (min(floor(u * iResolution.x), iResolution.x - 1.0) + 0.5) / iResolution.x;
+	vec4 t = au_row(max(cu, 0.5 / iResolution.x), 0.0);
+	return au_horizon() - ridgeHeight * (0.35 + 0.9 * (t.g + t.b / 255.0));
 }
 
 // the curtains' light at screen point p (aspect-scaled x, y 0 = top)
@@ -64,9 +89,14 @@ vec3 au_light(vec2 p, float asp)
 		float base = 0.42 + 0.12 * fi - 0.05 * curtainHeight + 0.07 * sin(x * 1.3 + t * 0.4 + fi * 2.0);
 		float folds = (0.02 + 0.07 * fold) * sin(x * (5.0 + 3.0 * fold) - t * 1.6 + fi) +
 			      (0.01 + 0.04 * fold) * sin(x * (13.0 + 6.0 * fold) + t * 2.3 + fi * 3.0);
-		float hem = base + folds + 0.04 * (noise(vec2(x * 2.0 - t * 0.5, fi * 7.0)) - 0.5);
-		float above = hem - p.y;
 		float height = (0.18 + 0.32 * curtainHeight) * (0.75 + 0.25 * sin(x * 0.9 + fi * 4.0 + t * 0.3));
+		// the hem's noise moves it at most 0.02: skip the curtain before working it out when that
+		// can't bring this pixel into it
+		float above0 = base + folds - p.y;
+		if (above0 < -0.06 || above0 > height * 1.6 + 0.02)
+			continue;
+		float hem = base + folds + 0.04 * (au_noise_row(x * 2.0 - t * 0.5, fi * 7.0) - 0.5);
+		float above = hem - p.y;
 		if (above < -0.04 || above > height * 1.6)
 			continue;
 		// a sharp lower hem, light falling off up the rays
@@ -76,9 +106,11 @@ vec3 au_light(vec2 p, float asp)
 		float rs = 30.0 + 70.0 * rayDetail;
 		float rn = noise(vec2(x * rs + folds * 40.0, t * 0.8 + fi * 11.0));
 		float rays = 0.15 + 1.1 * rn * rn;
-		rays *= 0.6 + 0.4 * noise(vec2(x * rs * 0.27 - t * 0.6, fi * 3.0));
+		rays *= 0.6 + 0.4 * au_noise_row(x * rs * 0.27 - t * 0.6, fi * 3.0);
 		// pulses running along the hem
-		float pulse = 0.75 + 0.5 * pow(0.5 + 0.5 * sin(x * 4.0 - t * 3.0 + fi * 2.0), 4.0);
+		float pw = 0.5 + 0.5 * sin(x * 4.0 - t * 3.0 + fi * 2.0);
+		pw *= pw;
+		float pulse = 0.75 + 0.5 * pw * pw;
 		float k = hemEdge * fall * rays * pulse;
 		// colour: green at the hem, cyan then magenta up the rays
 		float up = clamp(above / height, 0.0, 1.0);
@@ -95,6 +127,14 @@ vec4 generate(vec2 uv)
 {
 	float asp = iResolution.x / iResolution.y;
 	vec2 p = vec2(uv.x * asp, uv.y);
+	float row = (1.0 - uv.y) * iResolution.y;
+	if (row < 2.0) {
+		if (row < 1.0) {
+			float r = au_ridge_r(uv.x * asp);
+			return vec4(0.0, floor(r * 255.0) / 255.0, fract(r * 255.0), 1.0);
+		}
+		return vec4(0.0, noise(vec2(uv.x * 6.0, iTime * 0.4)), 0.0, 1.0);
+	}
 	if (uv.y > au_horizon())
 		return vec4(0.0, 0.0, 0.0, 1.0);
 	return vec4(au_light(p, asp), 1.0);
@@ -105,7 +145,7 @@ vec4 feedback(vec2 uv)
 	float f60 = iDelta * 60.0;
 	vec2 px = 1.0 / iResolution;
 	// the veils: last frame's light drifts upward and sways, so the rays stream up into the sky
-	float sway = (noise(vec2(uv.x * 6.0, iTime * 0.4)) - 0.5) * 1.5;
+	float sway = (au_row(uv.x, 1.0).g - 0.5) * 1.5;
 	vec2 d = uv - vec2(0.5, 0.75);
 	vec2 p = rot(d, rotate) / zoom + vec2(0.5, 0.75);
 	p += vec2(sway, 0.6 + 2.2 * veil) * px * f60;
@@ -114,7 +154,8 @@ vec4 feedback(vec2 uv)
 	c *= keep;
 	if (hueShift != 0.0)
 		c = hue_rotate(c, hueShift);
-	vec3 g = gen(uv).rgb;
+	// (the bottom two rows of the generate pass carry the ridge and sway, not light)
+	vec3 g = (1.0 - uv.y) * iResolution.y < 2.0 ? vec3(0.0) : gen(uv).rgb;
 	c = max(c, g) + g * 0.05;
 	// nothing streams below the horizon
 	c *= step(uv.y, au_horizon());
@@ -143,6 +184,13 @@ vec3 au_sky(vec2 uv, float asp)
 	return c;
 }
 
+// the ridge's rock (worked out only where the ridge or its reflection is)
+vec3 au_rock(float rx, float y, vec3 wash)
+{
+	float rockShade = 0.75 + 0.25 * noise(vec2(rx * 14.0, y * 30.0));
+	return (hsv2rgb(vec3(fract(skyHue + 0.04), 0.8, 0.24)) + wash * 0.12) * rockShade;
+}
+
 vec4 output(vec2 uv)
 {
 	float asp = iResolution.x / iResolution.y;
@@ -164,20 +212,20 @@ vec4 output(vec2 uv)
 	vec3 c = sky + light + wash * 0.18 * skyGlow;
 	// the ridge: deep silhouette with a rim lit by the aurora
 	float rx = uv.x * asp;
-	float ry = au_ridge(rx);
-	float ryr = au_ridge(su.x * asp);
-	vec3 rim = wash * 0.8 + hsv2rgb(vec3(fract(auroraPalette - 0.12), 0.8, 0.35));
-	float rockShade = 0.75 + 0.25 * noise(vec2(rx * 14.0, uv.y * 30.0));
-	vec3 rock = (hsv2rgb(vec3(fract(skyHue + 0.04), 0.8, 0.24)) + wash * 0.12) * rockShade;
 	if (inLake > 0.5) {
 		// the reflection of the ridge, then the lake's own tint
-		float refl = step(su.y, hz) * step(ryr, su.y);
-		c = mix(c, rock, refl);
+		float refl = step(su.y, hz) * step(au_ridge(su.x), su.y);
+		if (refl > 0.0)
+			c = mix(c, au_rock(rx, uv.y, wash), refl);
 		c *= vec3(0.8, 0.9, 1.0) * 0.9;
 	} else {
+		float ry = au_ridge(uv.x);
 		float m = smoothstep(ry - 0.002, ry + 0.002, uv.y);
-		c = mix(c, rock, m);
-		c += rim * 0.9 * smoothstep(0.012, 0.0, abs(uv.y - ry - 0.003)) * m;
+		if (m > 0.0) {
+			vec3 rim = wash * 0.8 + hsv2rgb(vec3(fract(auroraPalette - 0.12), 0.8, 0.35));
+			c = mix(c, au_rock(rx, uv.y, wash), m);
+			c += rim * 0.9 * smoothstep(0.012, 0.0, abs(uv.y - ry - 0.003)) * m;
+		}
 	}
 	float l = luma(c);
 	c = mix(vec3(l), c, saturation) * brightness;
