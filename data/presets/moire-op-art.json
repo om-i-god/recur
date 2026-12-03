@@ -1,0 +1,28 @@
+{
+  "name": "Moire — Op Art",
+  "patch": "moire.glsl",
+  "values": {
+    "macro1": 0.5,
+    "macro2": 0.5,
+    "macro3": 0.35,
+    "macro4": 0.05,
+    "macro5": 1.0,
+    "macro6": 0.6,
+    "macro7": 0.3,
+    "macro8": 0.2,
+    "u.hueRange": 0.6,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.03,
+    "mod.1.macro8": 0.35,
+    "lfo2.shape": 0,
+    "lfo2.rate": 0.05,
+    "mod.2.macro2": 0.3,
+    "u.lineInk": 0.0,
+    "u.inkStrength": 1.0
+  },
+  "tags": [
+    "geometry",
+    "op-art",
+    "moving"
+  ]
+}
