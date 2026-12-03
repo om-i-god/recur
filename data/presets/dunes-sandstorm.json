@@ -1,0 +1,25 @@
+{
+  "name": "Dunes — Sandstorm",
+  "patch": "dunes.glsl",
+  "values": {
+    "macro1": 0.95,
+    "macro2": 0.95,
+    "macro3": 0.6,
+    "macro4": 0.35,
+    "macro5": 0.4,
+    "macro6": 0.7,
+    "macro7": 0.85,
+    "macro8": 0.8,
+    "lfo1.shape": 4,
+    "lfo1.rate": 0.25,
+    "mod.1.macro2": 0.35,
+    "lfo2.shape": 0,
+    "lfo2.rate": 0.05,
+    "mod.2.macro1": 0.3
+  },
+  "tags": [
+    "nature",
+    "landscape",
+    "moving"
+  ]
+}

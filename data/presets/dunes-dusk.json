@@ -1,0 +1,24 @@
+{
+  "name": "Dunes — Pink Dusk",
+  "patch": "dunes.glsl",
+  "values": {
+    "macro1": 0.35,
+    "macro2": 0.35,
+    "macro3": 0.75,
+    "macro4": 0.8,
+    "macro5": 0.7,
+    "macro6": 0.9,
+    "macro7": 0.35,
+    "macro8": 0.3,
+    "u.sunHeight": 0.1,
+    "u.sunX": 0.7,
+    "lfo1.shape": 1,
+    "lfo1.rate": 0.02,
+    "mod.1.macro4": 0.2
+  },
+  "tags": [
+    "nature",
+    "landscape",
+    "calm"
+  ]
+}
