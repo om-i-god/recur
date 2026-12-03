@@ -1,6 +1,8 @@
 /* pixel_test — checks the pixel kit (src/dock/rc_pixel.*): glyph coverage, folding, wrapping, sprites,
  * integer scale, crisp blit; and the panel's repaint economy under LFO routes (the animation timer runs
- * only while something on screen moves, and repaints only that). Writes <out>/fonts.png (both fonts, x4).
+ * only while something on screen moves, and repaints only that), and the game controller's feedback (pad glyph,
+ * FRZ, the right stick's macro pair, bends as second ticks; fixture pad.json). Writes <out>/fonts.png (both fonts,
+ * x4), <out>/pad_strip.png (the bezel strip: no pad / pad / pad lit, x4) and <out>/pad_macro.png (MACRO, x2).
  *   QT_QPA_PLATFORM=offscreen pixel_test [out dir] [dock fixtures dir]
  */
 #include "dock/rc_panel.h"
@@ -387,6 +389,192 @@ void panelAnimation(const QByteArray &mod)
 	}
 }
 
+
+/* ------------------------------------------------------------------------------- panel: game controller */
+
+/* pad.json with its "pad" object replaced (bend: key -> value) */
+QByteArray withPad(const QByteArray &json, const QHash<QString, double> &bend, bool frozen, int pair)
+{
+	QJsonObject o = QJsonDocument::fromJson(withRoutes(json, {})).object();
+	QJsonObject b;
+	for (auto it = bend.cbegin(); it != bend.cend(); ++it)
+		b[it.key()] = it.value();
+	QJsonObject pad;
+	pad[QLatin1String("bend")] = b;
+	pad[QLatin1String("frozen")] = frozen;
+	pad[QLatin1String("pair")] = pair;
+	pad[QLatin1String("kick")] = 0.0;
+	o[QLatin1String("pad")] = pad;
+	return QJsonDocument(o).toJson();
+}
+
+/* the bezel strip as painted, at logical resolution */
+QImage stripImage(RcPanel &p)
+{
+	const QImage all = p.grab().toImage().convertToFormat(QImage::Format_ARGB32);
+	const QRect r = p.stripRect();
+	const int s = p.scale();
+	QImage out(r.width() / s, r.height() / s, QImage::Format_ARGB32);
+	for (int y = 0; y < out.height(); y++)
+		for (int x = 0; x < out.width(); x++)
+			out.setPixel(x, y, all.pixel(r.left() + x * s, r.top() + y * s));
+	return out;
+}
+
+int countColour(const QImage &im, QRgb c)
+{
+	int n = 0;
+	for (int y = 0; y < im.height(); y++)
+		for (int x = 0; x < im.width(); x++)
+			n += im.pixel(x, y) == c;
+	return n;
+}
+
+void savePng(const QImage &im, int s, const QString &path)
+{
+	QImage big(im.width() * s, im.height() * s, QImage::Format_ARGB32);
+	{
+		QPainter p(&big);
+		blit(p, im, QPoint(0, 0), s);
+	}
+	check(big.save(path), "pad_png_written", path);
+}
+
+void panelPad(const QByteArray &pad, const QString &out)
+{
+	using P = RcPanel;
+	/* the glyph: absent with no pad, drawn (Dark) when one is connected, lit (Lightest) while it bends */
+	{
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.applyState(withPad(pad, {}, false, 0));
+		pump(20);
+		const QImage none = stripImage(p);
+		p.setPad(true, false);
+		pump(20);
+		const QImage conn = stripImage(p);
+		const bool connLit = p.padLit();
+		p.setPad(true, true);
+		pump(20);
+		const QImage lit = stripImage(p);
+		const QRgb dark = shade(Dark), lightest = shade(Lightest);
+		check(countColour(none, dark) == 0 && countColour(none, lightest) == 0, "pad_glyph_absent_without_pad");
+		check(countColour(conn, dark) > 10 && countColour(conn, lightest) == 0 && !connLit, "pad_glyph_connected",
+		      QString("dark %1 lightest %2").arg(countColour(conn, dark)).arg(countColour(conn, lightest)));
+		check(countColour(lit, lightest) > 10 && p.padLit(), "pad_glyph_lit",
+		      QString("lightest %1").arg(countColour(lit, lightest)));
+		/* a bend in the state lights it as well (the pad may be idle while a bend glides home) */
+		p.setPad(true, false);
+		p.applyState(withPad(pad, {{QStringLiteral("zoom"), 0.2}}, false, 0));
+		check(p.padLit() && p.padBending(), "pad_glyph_lit_by_state_bend");
+		p.setPad(false, false);
+		check(!p.padLit(), "pad_glyph_gone_on_disconnect");
+		/* the three, stacked, for a look */
+		QImage sheet(none.width(), none.height() * 3 + 2, QImage::Format_ARGB32);
+		sheet.fill(0xff000000);
+		QPainter sp(&sheet);
+		sp.drawImage(0, 0, none);
+		sp.drawImage(0, none.height() + 1, conn);
+		sp.drawImage(0, 2 * none.height() + 2, lit);
+		sp.end();
+		savePng(sheet, 4, out + QStringLiteral("/pad_strip.png"));
+	}
+	/* FRZ while frozen; DROP and the over-budget time still win */
+	{
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.applyState(withPad(pad, {}, true, 0));
+		const QString frz = p.readoutText();
+		p.setLagging(true);
+		const QString drop = p.readoutText();
+		p.setLagging(false);
+		QJsonObject o = QJsonDocument::fromJson(withPad(pad, {}, true, 0)).object();
+		o[QLatin1String("gpu_ms")] = 9.5;
+		p.applyState(QJsonDocument(o).toJson());
+		const QString slow = p.readoutText();
+		p.applyState(withPad(pad, {}, false, 0));
+		const QString live = p.readoutText();
+		check(frz == QLatin1String("FRZ") && drop == QLatin1String("DROP") && slow == QLatin1String("9.5MS") &&
+			      live == QLatin1String("0.6MS"),
+		      "readout_frz", QString("%1 %2 %3 %4").arg(frz, drop, slow, live));
+		p.setPad(true, true);
+		p.applyState(withPad(pad, {}, true, 0));
+		pump(20);
+		const QImage strip = stripImage(p);
+		QImage sheet = strip;
+		savePng(sheet, 4, out + QStringLiteral("/pad_strip_frz.png"));
+	}
+	/* MACRO: the right stick's pair is marked (first ↕, second ↔); bends show as the second tick */
+	{
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.setPad(true, true);
+		p.applyState(withPad(pad, {{QStringLiteral("macro3"), -0.4}, {QStringLiteral("zoom"), 0.5}}, false, 1));
+		p.setTab(P::TabMacros);
+		pump(30);
+		QString marks;
+		for (int m = 1; m <= 8; m++) {
+			auto *k = dynamic_cast<RcKnob *>(p.control(QStringLiteral("macro%1").arg(m)));
+			marks += QString::number(k ? k->padMark() : -1);
+		}
+		check(marks == QLatin1String("00120000"), "macro_pair_marked", marks);
+		auto *m3 = dynamic_cast<RcKnob *>(p.control(QStringLiteral("macro3")));
+		auto *m3img = m3 ? &m3->cellImage() : nullptr;
+		check(m3img && m3img->pixel(RcControl::kCellW - 1, 0) == shade(Darkest), "macro_pair_mark_drawn");
+		check(m3 && m3->modMarker() != 0 && m3->modValue() < m3->value() - 0.1, "bend_second_tick_down",
+		      m3 ? QString("%1 %2").arg(m3->modValue()).arg(m3->value()) : QString());
+		auto *z = dynamic_cast<RcKnob *>(p.control(QStringLiteral("zoom")));
+		check(z && z->modMarker() != 0 && z->modValue() > z->value(), "bend_second_tick_up");
+		savePng(p.grab().toImage().convertToFormat(QImage::Format_ARGB32), 1, out + QStringLiteral("/pad_macro.png"));
+		/* the pair moves with the state */
+		p.applyState(withPad(pad, {}, false, 3));
+		auto *m7 = dynamic_cast<RcKnob *>(p.control(QStringLiteral("macro7")));
+		check(m3 && m7 && m3->padMark() == 0 && m7->padMark() == 1 && m3->modMarker() == 0, "macro_pair_follows_state");
+		/* no pad connected: no marks */
+		p.setPad(false, false);
+		check(m7 && m7->padMark() == 0, "macro_pair_gone_without_pad");
+	}
+	/* idle: a pad connected, nothing bent -> no timer, nothing painted */
+	{
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.setPad(true, false);
+		p.applyState(withPad(pad, {}, false, 0));
+		p.setTab(P::TabFeedback);
+		pump(100);
+		p.resetPainted();
+		pump(1000);
+		check(!p.animating() && p.painted().isEmpty(), "pad_idle_no_timer_no_paint",
+		      QString("timer %1 painted %2").arg(p.animating()).arg(p.painted().boundingRect().width()));
+	}
+	/* a bend on zoom moving: only the zoom knob repaints, and no timer runs for it */
+	{
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.setPad(true, true);
+		p.applyState(withPad(pad, {{QStringLiteral("zoom"), 0.3}}, false, 0));
+		p.setTab(P::TabFeedback);
+		pump(100);
+		RcControl *zoom = p.control(QStringLiteral("zoom"));
+		RcControl *rot = p.control(QStringLiteral("rotate"));
+		const int z0 = zoom ? zoom->paints() : 0, r0 = rot ? rot->paints() : 0;
+		p.resetPainted();
+		p.applyState(withPad(pad, {{QStringLiteral("zoom"), 0.9}}, false, 0));
+		pump(200);
+		const QRegion painted = p.painted();
+		const bool inside = zoom && QRegion(zoom->geometry()).united(painted) == QRegion(zoom->geometry());
+		check(!p.animating() && zoom && zoom->paints() > z0 && rot && rot->paints() == r0 && inside,
+		      "bend_repaints_only_its_knob",
+		      QString("timer %1 zoom +%2 rotate +%3 inside %4").arg(p.animating()).arg(zoom ? zoom->paints() - z0 : -1)
+			      .arg(rot ? rot->paints() - r0 : -1).arg(inside));
+	}
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -407,6 +595,11 @@ int main(int argc, char **argv)
 	check(!mod.isEmpty(), "mod_fixture_found", fixtures);
 	if (!mod.isEmpty())
 		panelAnimation(mod);
+	QFile pf(fixtures + QStringLiteral("/pad.json"));
+	const QByteArray pad = pf.open(QIODevice::ReadOnly) ? pf.readAll() : QByteArray();
+	check(!pad.isEmpty(), "pad_fixture_found", fixtures);
+	if (!pad.isEmpty())
+		panelPad(pad, out);
 	std::printf("%s\n", g_fail ? "FAILED" : "ALL PASSED");
 	return g_fail ? 1 : 0;
 }

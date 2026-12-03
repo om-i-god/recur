@@ -25,6 +25,7 @@ struct Chrome {
 	QString source; /* bezel strip */
 	QString readout;
 	bool ledOn = true;
+	int pad = 0; /* the game controller's glyph in the strip: 0 none, 1 connected, 2 lit (bending) */
 	int pressed = -1; /* Btn, or -1 */
 	int page = 0, pages = 1;
 	bool noControls = false; /* PATCH: the patch has none */
@@ -67,6 +68,8 @@ QImage build(const Chrome &c);
 /* repaints the bezel strip (stripRect()) of a built image */
 void drawStrip(QImage &im, const Chrome &c);
 QRect stripRect();
+/* where the pad glyph sits in the strip (left of the readout) */
+QRect padGlyphRect(const QString &readout);
 
 /* logical geometry (in the 160x260 handheld) */
 QRect screen();

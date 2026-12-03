@@ -16,6 +16,7 @@
 
 extern "C" {
 #include "core/rc_lfo.h"
+#include "core/rc_pad.h"
 }
 
 #include <algorithm>
@@ -225,6 +226,7 @@ QPoint RcPanel::toLogical(QPoint pos) const
 }
 
 QRect RcPanel::screenRect() const { return toWidget(rchh::screen()); }
+QRect RcPanel::stripRect() const { return toWidget(rchh::stripRect()); }
 QRect RcPanel::buttonRect(Button b) const { return toWidget(rchh::buttonRect(b)); }
 QRect RcPanel::nameBarRect() const { return toWidget(rchh::nameBar()); }
 QRect RcPanel::sourceFieldRect() const { return toWidget(rchh::sourceFieldRect(m_empty)); }
@@ -586,6 +588,23 @@ void RcPanel::mouseDoubleClickEvent(QMouseEvent *e)
 
 bool RcPanel::event(QEvent *e)
 {
+	/* the strip: the pad glyph, and the readout while frozen */
+	if (e->type() == QEvent::ToolTip && !m_empty) {
+		auto *he = static_cast<QHelpEvent *>(e);
+		const QPoint lp = toLogical(he->pos());
+		const QRect glyph = rchh::padGlyphRect(readoutText());
+		const QRect readout(glyph.right() + 4, rchh::stripRect().top(), 148 - glyph.right() - 4, rchh::stripRect().height());
+		QString tip;
+		if (m_padConnected && glyph.adjusted(-1, -2, 1, 2).contains(lp))
+			tip = T_("Dock.PadTip", "A game controller is playing Recur: the sticks bend, their clicks keep the bend. "
+						"Lit while something is bent");
+		else if (m_frozen && readoutText() == QLatin1String("FRZ") && readout.contains(lp))
+			tip = T_("Dock.FrozenTip", "Frozen: the picture holds still (the controller's X, or any preset change, ends it)");
+		if (!tip.isEmpty()) {
+			QToolTip::showText(he->globalPos(), tip, this);
+			return true;
+		}
+	}
 	if (e->type() == QEvent::ToolTip && !m_empty && m_menu == MenuNone && m_tab == TabMod) {
 		auto *he = static_cast<QHelpEvent *>(e);
 		int lfo = 0, line = 0;
@@ -716,6 +735,7 @@ void RcPanel::refreshChrome()
 	c.source = m_sourceName;
 	c.readout = readoutText();
 	c.ledOn = m_ledOn;
+	c.pad = !m_padConnected ? 0 : padLit() ? 2 : 1;
 	c.pressed = m_pressed;
 	c.page = m_page;
 	c.pages = patchPages();
@@ -858,6 +878,9 @@ QString RcPanel::readoutText() const
 		return QStringLiteral("--");
 	if (m_lagging)
 		return QStringLiteral("DROP");
+	/* frozen by the controller's X; an over-budget time (the LED blinks) still shows */
+	if (m_frozen && m_gpuMs <= kSlowMs)
+		return QStringLiteral("FRZ");
 	return QString::number(m_gpuMs, 'f', 1) + QStringLiteral("MS");
 }
 
@@ -904,6 +927,10 @@ void RcPanel::setEmpty(const QString &message)
 	m_routeKey.clear();
 	m_routes.clear();
 	m_routable.clear();
+	m_padBend.clear();
+	m_frozen = false;
+	m_padPair = 0;
+	updatePadMarks();
 	if (m_menu != MenuNone) {
 		m_menu = MenuNone;
 		m_menuRows.clear();
@@ -949,6 +976,44 @@ void RcPanel::setPresetValues(const QHash<QString, QVector<double>> &values)
 {
 	m_presetValues = values;
 	refreshDefaults();
+}
+
+void RcPanel::setPad(bool connected, bool active)
+{
+	if (connected == m_padConnected && active == m_padActive)
+		return;
+	m_padConnected = connected;
+	m_padActive = connected && active;
+	updatePadMarks();
+	refreshChrome();
+}
+
+/* the state's "pad": bends per core key, freeze, the right stick's macro pair */
+void RcPanel::applyPad(const QJsonObject &st)
+{
+	const QJsonObject pad = st.value(QLatin1String("pad")).toObject();
+	QHash<QString, double> bend;
+	const QJsonObject b = pad.value(QLatin1String("bend")).toObject();
+	for (auto it = b.constBegin(); it != b.constEnd(); ++it) {
+		const double v = it.value().toDouble();
+		if (std::isfinite(v) && v != 0.0)
+			bend.insert(it.key(), std::clamp(v, -1.0, 1.0));
+	}
+	m_padBend = bend;
+	m_frozen = pad.value(QLatin1String("frozen")).toBool();
+	m_padPair = std::clamp(pad.value(QLatin1String("pair")).toInt(), 0, 3);
+	updatePadMarks();
+}
+
+/* MACRO: the right stick's pair (↕ the first, ↔ the second), while a pad is connected */
+void RcPanel::updatePadMarks()
+{
+	for (int i = 0; i < m_macros.size(); i++) {
+		int mark = 0;
+		if (m_padConnected && !m_empty)
+			mark = i == 2 * m_padPair ? 1 : i == 2 * m_padPair + 1 ? 2 : 0;
+		m_macros[i]->setPadMark(mark);
+	}
 }
 
 void RcPanel::setLagging(bool lagging)
@@ -1071,6 +1136,7 @@ bool RcPanel::applyState(const QByteArray &json)
 	}
 
 	applyMod(st);
+	applyPad(st);
 	if (m_menu == MenuRoute && !m_routable.contains(m_routeKey))
 		closeMenu();
 
@@ -1628,7 +1694,8 @@ void RcPanel::applyMod(const QJsonObject &st)
 	m_routes = next;
 }
 
-/* the routed knobs' second tick (and marker); visibleOnly: the animation's pass */
+/* the routed and bent knobs' second tick (and marker); visibleOnly: the animation's pass. A controller bend
+ * goes on after the LFOs, as the source applies it: + bend x half the range, clamped */
 void RcPanel::updateModKnobs(bool visibleOnly)
 {
 	const double t = nowS();
@@ -1639,15 +1706,24 @@ void RcPanel::updateModKnobs(bool visibleOnly)
 		auto *k = dynamic_cast<RcKnob *>(it.value());
 		if (!k || (visibleOnly && !k->isVisible()))
 			continue;
-		const int marker = markerFor(it.key());
-		if (!marker) {
+		int marker = markerFor(it.key());
+		const double bend = m_padBend.value(it.key(), 0.0);
+		if (!marker && bend == 0.0) {
 			if (k->modMarker())
 				k->setMod(k->value(), 0);
 			continue;
 		}
-		const auto a = routes(it.key());
-		const float amt[RC_LFO_COUNT] = {(float)a[0], (float)a[1], (float)a[2], (float)a[3]};
-		k->setMod(rc_mod_apply((float)k->value(), (float)k->minimum(), (float)k->maximum(), k->isInt(), lfo, amt), marker);
+		float v = (float)k->value();
+		if (marker) {
+			const auto a = routes(it.key());
+			const float amt[RC_LFO_COUNT] = {(float)a[0], (float)a[1], (float)a[2], (float)a[3]};
+			v = rc_mod_apply(v, (float)k->minimum(), (float)k->maximum(), k->isInt(), lfo, amt);
+		} else {
+			marker = 6; /* the controller alone: the tick without a tag */
+		}
+		if (bend != 0.0)
+			v = rc_pad_keep(v, (float)bend, (float)k->minimum(), (float)k->maximum(), k->isInt());
+		k->setMod(v, marker);
 	}
 }
 

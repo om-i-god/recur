@@ -47,6 +47,16 @@ public:
 	void setPresetValues(const QHash<QString, QVector<double>> &values);
 	/* OBS missed render frames lately: the readout shows a "dropping frames" warning */
 	void setLagging(bool lagging);
+	/* the game controller: `connected` shows its glyph in the bezel strip, lit while `active` (sticks or
+	 * SMEAR/FLASH off rest) or while the state's "pad" reports a bend; on MACRO the right stick's pair is
+	 * marked while one is connected. The state's bends show as second ticks and `frozen` as FRZ either way. */
+	void setPad(bool connected, bool active);
+	bool padConnected() const { return m_padConnected; }
+	bool padLit() const { return m_padConnected && (m_padActive || !m_padBend.isEmpty()); }
+	/* the state reports a non-zero bend (the dock polls faster while it does) */
+	bool padBending() const { return !m_padBend.isEmpty(); }
+	bool frozen() const { return m_frozen; }
+	int padPair() const { return m_padPair; }
 
 	/* a control turned: key -> double (core, macros, float/int uniforms), bool (toggles) or
 	 * qlonglong (colours, the settings' 0xAABBGGRR int) */
@@ -124,6 +134,8 @@ public:
 	QRect buttonRect(Button b) const;
 	/* the screen, in widget coordinates */
 	QRect screenRect() const;
+	/* the bezel strip (LED, wordmark, source, pad glyph, readout), in widget coordinates */
+	QRect stripRect() const;
 	int scale() const { return m_scale; }
 	/* how many times the cached chrome image changed, and how many of those rebuilt it whole (the rest
 	 * redrew only the bezel strip: readout, LED, source name) */
@@ -132,7 +144,7 @@ public:
 	/* what the panel itself has painted since resetPainted() (a test hook for repaint economy) */
 	QRegion painted() const { return m_painted; }
 	void resetPainted() { m_painted = QRegion(); }
-	/* the bezel readout ("0.7MS", "DROP", "--") and whether the LED is blinking (never while hidden) */
+	/* the bezel readout ("0.7MS", "DROP", "FRZ", "--") and whether the LED is blinking (never while hidden) */
 	QString readoutText() const;
 	bool blinking() const { return m_blink.isActive(); }
 
@@ -196,6 +208,8 @@ private:
 		double value = 0, prevValue = 0; /* random: eases prevValue -> value over the poll interval */
 	};
 	void applyMod(const QJsonObject &st);
+	void applyPad(const QJsonObject &st);
+	void updatePadMarks();
 	double nowS() const;
 	double cyclesPerSec(int i) const;
 	double lfoCycleAt(int i, double t) const;
@@ -273,6 +287,10 @@ private:
 	QHash<QString, QString> m_presetNames;
 	double m_gpuMs = 0;
 	bool m_lagging = false;
+	/* the game controller */
+	bool m_padConnected = false, m_padActive = false, m_frozen = false;
+	int m_padPair = 0;
+	QHash<QString, double> m_padBend; /* non-zero bends from the state, by settings key */
 	QStringList m_coreKeys;
 	QString m_sourceName, m_sourceUuid;
 	QVector<QPair<QString, QString>> m_sources;
