@@ -24,7 +24,7 @@ uniform float arms = 2.0; // @range 1 5 @step 1 @int @label "Arms"
 uniform float discSize = 0.68; // @range 0.3 0.9 @step 0.01 @label "Disc Size"
 uniform float nebula = 0.5; // @range 0 1 @step 0.05 @label "Background Nebula"
 uniform float stars = 0.5; // @range 0 1 @step 0.05 @label "Field Stars"
-uniform float exposure = 1.3; // @range 0.5 3 @step 0.05 @label "Exposure"
+uniform float exposure = 1.7; // @range 0.5 3 @step 0.05 @label "Exposure"
 
 float gx_hash(vec2 p)
 {
@@ -100,7 +100,7 @@ vec4 generate(vec2 uv)
 	vec2 sk = (uv - 0.5) * vec2(iResolution.x / iResolution.y, 1.0);
 	float neb = noise(rot(sk, 0.6) * 2.2 + vec2(t * 0.01, 0.0)) * 0.5 + noise(rot(sk, -0.9) * 3.7 + 5.0) * 0.3 + noise(sk * 7.1 - vec2(0.0, t * 0.015)) * 0.2;
 	vec3 bg = mix(hsv2rgb(vec3(fract(hue + 0.75), 0.9, 0.55)), hsv2rgb(vec3(fract(hue + 0.5), 0.9, 0.5)), smoothstep(0.3, 0.7, neb));
-	bg *= (0.3 + 0.6 * neb) * nebula * 1.6;
+	bg *= (0.35 + 0.6 * neb) * nebula * 1.9;
 	vec2 sc = floor(uv * iResolution / 3.0);
 	float st = step(1.0 - 0.006 * stars, gx_hash(sc)) * (0.5 + 0.5 * sin(t * 3.0 + gx_hash(sc + 1.7) * 40.0));
 	bg += vec3(st);
