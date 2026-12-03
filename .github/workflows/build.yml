@@ -10,6 +10,7 @@ on:
 env:
   OBS_VERSION: "33.0.1"
   QT_DEPS_TAG: "2026-06-25"
+  SDL_TAG: "release-3.2.30"   # same as tools/fetch-deps.sh
 
 permissions:
   contents: write
@@ -64,16 +65,52 @@ jobs:
           tools/make-obs-lib.ps1 -Dll "$env:OBS_BIN\obs-frontend-api.dll" -Out deps\obs-frontend-api.lib -Library obs-frontend-api
           tools/make-obs-lib.ps1 -Dll "$env:OBS_BIN\w32-pthreads.dll" -Out deps\w32-pthreads.lib -Library w32-pthreads
 
+      - name: Cache SDL3 (static, gamepad only)
+        id: sdl3-cache
+        uses: actions/cache@v4
+        with:
+          path: deps/sdl3
+          key: sdl3-${{ env.SDL_TAG }}-msvc-x64-md-v1
+
+      - name: SDL3 (static, gamepad only; same tag as tools/fetch-deps.sh)
+        if: steps.sdl3-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          git clone -q --depth 1 --branch $env:SDL_TAG https://github.com/libsdl-org/SDL.git "$env:RUNNER_TEMP\SDL3-src"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # CMake's default dynamic CRT (/MD), the same runtime as the plugin
+          cmake -S "$env:RUNNER_TEMP\SDL3-src" -B "$env:RUNNER_TEMP\SDL3-build" -G "Visual Studio 17 2022" -A x64 `
+            -DCMAKE_INSTALL_PREFIX="$PWD\deps\sdl3" `
+            -DSDL_VIDEO=OFF -DSDL_AUDIO=OFF -DSDL_RENDER=OFF -DSDL_GPU=OFF -DSDL_CAMERA=OFF `
+            -DSDL_JOYSTICK=ON -DSDL_HIDAPI=ON -DSDL_HAPTIC=OFF -DSDL_SENSOR=OFF -DSDL_POWER=OFF `
+            -DSDL_DIALOG=OFF -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_SHARED=OFF -DSDL_STATIC=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build "$env:RUNNER_TEMP\SDL3-build" --config Release -- /m
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install "$env:RUNNER_TEMP\SDL3-build" --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Build (MSVC, dock required)
         shell: pwsh
         run: |
+          $sdl = Get-ChildItem -Recurse deps\sdl3 -Filter SDL3Config.cmake | Select-Object -First 1
+          if (-not $sdl) { throw "SDL3Config.cmake not found under deps\sdl3" }
           cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DOBS_LIB="$PWD\deps\obs.lib" `
             -DPTHREADS_LIB="$PWD\deps\w32-pthreads.lib" -DFRONTEND_LIB="$PWD\deps\obs-frontend-api.lib" `
-            -DQT_DIR="$env:QT_DIR" -DRECUR_BUILD_DOCK=ON
+            -DQT_DIR="$env:QT_DIR" -DRECUR_BUILD_DOCK=ON -DSDL3_DIR="$($sdl.Directory.FullName)"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build --config Release -- /m
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dumpbin /nologo /dependents build\stage\recur\recur.dll
+          if (-not (Test-Path build\Release\pad_probe.exe)) { throw "pad_probe.exe was not built (SDL3 not found?)" }
+          dumpbin /nologo /dependents build\Release\pad_probe.exe
+
+      - name: pad_probe (no pad on the runner; must start, list 0 pads and exit 0)
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          build\Release\pad_probe.exe --seconds 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Core tests
         shell: pwsh

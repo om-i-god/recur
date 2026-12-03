@@ -3,7 +3,7 @@
 # Restart OBS afterwards (Cmd+Q, then reopen), then: Sources > + > Recur.
 set -e
 cd "$(dirname "$0")/.."
-[ -d deps/obs-studio ] || sh tools/fetch-deps.sh
+{ [ -d deps/obs-studio ] && [ -d deps/sdl3 ]; } || sh tools/fetch-deps.sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release >/dev/null
 cmake --build build -j --target recur
 DEST="$HOME/Library/Application Support/obs-studio/plugins"

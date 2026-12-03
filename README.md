@@ -319,8 +319,9 @@ Patches are written in GLSL style and translated for OBS, so `vec2/3/4`, `mat2/3
 ## Build and test
 
 ```sh
-sh tools/fetch-deps.sh                      # OBS, obs-frontend-api and Qt headers
+sh tools/fetch-deps.sh                      # OBS, obs-frontend-api and Qt headers; builds SDL3 into deps/sdl3
 cmake -S . -B build && cmake --build build
+build/pad_probe --seconds 10                # which game controllers SDL sees, and their buttons and sticks
 ctest --test-dir build                      # core unit tests and the offscreen dock preview
 build/recur_host_test build/recur.plugin out/host   # renders every patch and preset headlessly to out/host/*.ppm
 sh tools/contact.sh out/host docs/contact.png        # the contact sheet above, from those snaps
@@ -333,6 +334,14 @@ machine where OBS or another GPU-heavy app is running. `RECUR_PATCH_ONLY=aurora,
 build/recur.plugin out/host all_patches` checks just those patches (with the test picture too, for input
 patches), and `RECUR_INPUT_MIX=0` sets the Input Mix of those input runs (0.5 by default). New patch or
 preset files reach the built plugin after re-running `cmake -S . -B build`.
+
+The game controller comes from SDL3 (a pinned 3.2 release), which `tools/fetch-deps.sh` fetches and
+builds once into `deps/sdl3` as a static library with only its joystick and gamepad parts. It is
+linked into the plugin, so there is nothing extra to install. `pad_probe` (built beside the plugin)
+prints the SDL version, each connected pad's name, type, GUID and mapping, then its button and axis
+events, following pads as they connect and disconnect; `--seconds N` sets how long it listens (30 by
+default). `-DRECUR_GAMEPAD=OFF`, or a build without `deps/sdl3`, builds everything else without the
+controller.
 
 ### Building on Windows
 
@@ -347,11 +356,19 @@ $bin = "C:\Program Files\obs-studio\bin\64bit"
 tools/make-obs-lib.ps1 -Dll "$bin\obs.dll" -Out deps\obs.lib
 tools/make-obs-lib.ps1 -Dll "$bin\obs-frontend-api.dll" -Out deps\obs-frontend-api.lib -Library obs-frontend-api
 tools/make-obs-lib.ps1 -Dll "$bin\w32-pthreads.dll" -Out deps\w32-pthreads.lib -Library w32-pthreads
+# SDL3 for the game controller, static (the SDL_TAG and flags in .github/workflows/build.yml)
+git clone --depth 1 --branch release-3.2.30 https://github.com/libsdl-org/SDL.git deps\SDL3-src
+cmake -S deps\SDL3-src -B deps\SDL3-build -G "Visual Studio 17 2022" -A x64 -DCMAKE_INSTALL_PREFIX="$PWD\deps\sdl3" `
+  -DSDL_VIDEO=OFF -DSDL_AUDIO=OFF -DSDL_RENDER=OFF -DSDL_GPU=OFF -DSDL_CAMERA=OFF -DSDL_HAPTIC=OFF `
+  -DSDL_SENSOR=OFF -DSDL_POWER=OFF -DSDL_DIALOG=OFF -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_SHARED=OFF -DSDL_STATIC=ON
+cmake --build deps\SDL3-build --config Release
+cmake --install deps\SDL3-build --config Release
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DOBS_LIB="$PWD\deps\obs.lib" `
   -DPTHREADS_LIB="$PWD\deps\w32-pthreads.lib" -DFRONTEND_LIB="$PWD\deps\obs-frontend-api.lib" `
-  -DQT_DIR="$PWD\deps\qt6-win"
+  -DQT_DIR="$PWD\deps\qt6-win" -DSDL3_DIR="$PWD\deps\sdl3\cmake"
 cmake --build build --config Release
 ctest --test-dir build -C Release   # core unit tests
+build\Release\pad_probe.exe         # which game controllers SDL sees
 .\tools\install.ps1                  # installs build\stage\recur (administrator PowerShell)
 ```
 
