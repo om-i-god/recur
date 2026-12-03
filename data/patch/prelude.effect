@@ -11,6 +11,19 @@
 #define dFdx ddx
 #define dFdy ddy
 #define rc_mod(x, y) ((x) - (y) * floor((x) / (y)))
+// HLSL keywords that are plain names in GLSL: a patch may use them as identifiers (D3D11 would reject them)
+#define line rc_kw_line
+#define point rc_kw_point
+#define triangle rc_kw_triangle
+#define lineadj rc_kw_lineadj
+#define triangleadj rc_kw_triangleadj
+#define precise rc_kw_precise
+#define sample rc_kw_sample
+#define centroid rc_kw_centroid
+#define noperspective rc_kw_noperspective
+#define groupshared rc_kw_groupshared
+#define snorm rc_kw_snorm
+#define unorm rc_kw_unorm
 
 uniform float4x4 ViewProj;
 uniform texture2d prevTex;
