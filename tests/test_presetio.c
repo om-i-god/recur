@@ -138,8 +138,31 @@ static void hostile(void)
 	rc_preset_doc_free(&d);
 }
 
+/* LFO params and routes are ordinary values: they survive write/read */
+static void lfo_keys_round_trip(void)
+{
+	const char *j = "{\"name\": \"r\", \"patch\": \"ink.glsl\", \"values\": {\"lfo1.shape\": 4, \"mod.1.zoom\": 0.3,"
+			" \"bpm\": 96, \"mod.4.u.speed\": -0.25}}";
+	rc_preset_doc a = {0}, b = {0};
+	char err[128] = "";
+	CHECK(rc_preset_parse(j, &a, err, sizeof(err)) == 0, "parse (%s)", err);
+	char *w = rc_preset_write(&a);
+	CHECK(w && rc_preset_parse(w, &b, err, sizeof(err)) == 0, "reparse (%s)", err);
+	const rc_value *v = rc_valueset_get(&b.values, "lfo1.shape");
+	CHECK(v && near(v->v[0], 4.0f), "lfo1.shape");
+	v = rc_valueset_get(&b.values, "mod.1.zoom");
+	CHECK(v && near(v->v[0], 0.3f), "mod.1.zoom");
+	v = rc_valueset_get(&b.values, "mod.4.u.speed");
+	CHECK(v && near(v->v[0], -0.25f), "mod.4.u.speed");
+	CHECK(b.values.count == 4, "4 values, got %zu", b.values.count);
+	free(w);
+	rc_preset_doc_free(&a);
+	rc_preset_doc_free(&b);
+}
+
 int main(void)
 {
+	lfo_keys_round_trip();
 	hostile();
 	parses_full_preset();
 	rejects_bad();
