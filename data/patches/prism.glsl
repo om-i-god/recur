@@ -6,9 +6,11 @@
 // last one again and pulls it outward, so bright shapes leave long rainbow echoes that spread
 // wider with every step and swing round as the prism turns.
 // With an input selected the input is what gets split: Input Feed (1 by default) puts it in
-// fully, by its own alpha. Input Mix lays the clean, unsplit input back over the result. With
-// no input, bold white rings, bars and a star drifting over a saturated colour ground are split
-// instead.
+// fully, by its own alpha. An input is split hard across the whole frame, not only through the
+// glass, and throws wide spectral ghosts of its light to either side of the axis (warm one way,
+// violet the other). Input Mix lays the clean, unsplit input back over the result on a
+// square-law curve, so halfway still reads as split light. With no input, bold white rings,
+// bars and a star drifting over a saturated colour ground are split instead.
 // Core controls: Zoom / Rotate pull and turn the ghost echoes (Zoom outward = echoes stream
 // toward you), Decay (with Ghosts) sets how long an echo lasts, Hue Shift turns the echoes'
 // colour.
@@ -95,7 +97,9 @@ vec4 feedback(vec2 uv)
 	float sd = pr_tri(rot(pa, -ang), R);
 	float inside = smoothstep(0.003, -0.003, sd);
 	// through the prism the picture is bent aside along the axis and spread much wider
-	float spread = mix(0.02, 0.16, dispersion) * mix(outsideSplit, 1.8, inside);
+	// (an input is split hard everywhere, not only through the glass)
+	float feedA = input(uv).a * inputFeed;
+	float spread = mix(0.02, 0.16, dispersion) * mix(mix(outsideSplit, outsideSplit + 0.7, feedA), 1.8, inside);
 	vec2 bent = uv + axisUV * inside * mix(0.0, 0.18, refraction);
 	vec3 fresh = vec3(0.0);
 	vec3 ghost = vec3(0.0);
@@ -112,6 +116,16 @@ vec4 feedback(vec2 uv)
 	}
 	fresh /= norm;
 	ghost /= norm;
+	// an input also throws spectral ghosts: wide copies of its light split off to either side of the
+	// axis, warm one way and violet the other, laid over the picture like light through glass
+	if (feedA > 0.0) {
+		vec2 gd = axisUV * spread * 1.1 + vec2(axisUV.y, -axisUV.x) * spread * 0.3;
+		float l1 = luma(pr_source(bent + gd));
+		float l2 = luma(pr_source(bent - gd));
+		vec3 sg = pr_band(0.02) * l1 * l1 + pr_band(0.7) * l2 * l2;
+		vec3 base = fresh * mix(1.0, 0.8, feedA);
+		fresh = mix(fresh, vec3(1.0) - (vec3(1.0) - base) * (vec3(1.0) - sg * 0.8), feedA);
+	}
 	// a little glass colour and facet shading inside the prism
 	vec2 lp = rot(pa, -ang);
 	float facet = 0.9 + 0.25 * smoothstep(-R, R, lp.x + lp.y * 0.6) + 0.2 * smoothstep(0.03, 0.0, abs(lp.x * 0.8 - lp.y * 0.5 - R * 0.1));
@@ -128,8 +142,10 @@ vec4 feedback(vec2 uv)
 vec4 output(vec2 uv)
 {
 	vec3 c = prev(uv).rgb;
+	// Input Mix: the clean input comes back on a square-law curve (halfway is a quarter), so the
+	// split holds until the control is well up
 	vec4 inp = input(uv);
-	c = mix(c, inp.rgb, inputMix * inp.a);
+	c = mix(c, inp.rgb, inputMix * inputMix * inp.a);
 	float l = luma(c);
 	c = mix(vec3(l), c, saturation) * brightness;
 	return vec4(min(c, vec3(1.5)), 1.0);

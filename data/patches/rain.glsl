@@ -7,9 +7,12 @@
 // The feedback buffer holds the glass itself: how clear each point has been wiped (the fog
 // returns over time), so trails build up and fade.
 // With an input selected the input is what is seen through the glass: Input Feed (1 by default)
-// puts it in fully, by its own alpha. Input Mix lays the clean input back over the result. With
-// no input, a neon city at dusk is seen instead: lit windows, glowing signs and passing cars
-// under a hot sky.
+// puts it in fully, by its own alpha. An input gets a downpour: nearly every column runs a drop,
+// each drop bends the picture further, the glass mists over harder, and fine rain streaks race
+// down the whole pane, each a thin lens that bends the picture aside with a glint down its core.
+// Input Mix brings the clean input up behind the glass (on a square-law curve, so halfway still
+// reads as rain); the drops, beads and streaks always stay on top. With no input, a neon city at
+// dusk is seen instead: lit windows, glowing signs and passing cars under a hot sky.
 // Core controls: Decay (with Fog Return) sets how fast the fog creeps back over the trails,
 // Zoom / Rotate slide and turn the wiped trails (softened by Glass Drift), Hue Shift turns the
 // colours of the scene.
@@ -93,7 +96,7 @@ vec3 rn_source(vec2 uv)
 
 // the running drops (three layers of columns, at most one drop per column): xy = offset from
 // the drop's centre in units of its radius, z = how much the pixel is inside a drop, w = radius
-vec4 rn_drops(vec2 uv)
+vec4 rn_drops(vec2 uv, float fa)
 {
 	float asp = iResolution.x / iResolution.y;
 	vec2 p = vec2(uv.x * asp, uv.y);
@@ -106,7 +109,8 @@ vec4 rn_drops(vec2 uv)
 		float h1 = rn_hash(id);
 		float h2 = rn_hash(id + 3.1);
 		float h3 = rn_hash(id + 7.7);
-		if (h3 > mix(0.25, 1.0, rainAmt))
+		// (an input gets a heavier shower: nearly every column runs)
+		if (h3 > mix(0.25, 1.0, min(rainAmt + 0.4 * fa, 1.0)))
 			continue;
 		// stick and slip: slow, then a quick run
 		float sp = mix(0.04, 0.22, runSpeed) * (0.6 + 0.8 * h2);
@@ -166,7 +170,7 @@ vec4 feedback(vec2 uv)
 		clear = line * 0.9;
 	}
 	clear *= pow(mix(1.0, decay, mix(0.15, 1.0, fogReturn)), f60);
-	vec4 d = rn_drops(uv);
+	vec4 d = rn_drops(uv, input(uv).a * inputFeed);
 	clear = max(clear, smoothstep(0.0, 0.6, d.z) * 0.95);
 	return vec4(clear, 0.5, 0.0, 1.0);
 }
@@ -197,9 +201,33 @@ vec4 output(vec2 uv)
 	}
 	blur /= 10.0;
 	vec3 mist = hsv2rgb(vec3(fract(mistTint + cityPalette - 0.5), 0.35, 1.0));
-	vec3 fogged = mix(blur, mist * (0.6 + 0.4 * luma(blur)), mix(0.05, 0.4, fog));
+	// (an input's glass mists over harder, so the wiped trails stand out from the fog)
+	vec3 fogged = mix(blur, mist * (0.6 + 0.4 * luma(blur)), mix(mix(0.05, 0.4, fog), mix(0.3, 0.65, fog), feedA));
 	vec3 sharp = rn_source(uv);
 	vec3 c = mix(fogged, sharp, smoothstep(0.1, 0.8, clear));
+	// Input Mix: the clean input comes up behind the glass (square law: halfway is a quarter);
+	// the drops, beads and streaks always stay on top
+	vec4 inp = input(uv);
+	c = mix(c, inp.rgb, inputMix * inputMix * inp.a);
+	// with an input, fine rain streaks race down the whole pane, each a thin bright lens
+	if (feedA > 0.0) {
+		vec2 sp = vec2(uv.x * asp + uv.y * 0.1, uv.y);
+		float sw = 0.008 * mix(0.7, 1.3, dropSize);
+		float scol = floor(sp.x / sw);
+		float sh1 = rn_hash(vec2(scol, 31.0));
+		float sh2 = rn_hash(vec2(scol, 57.0));
+		// two streaks per column in view at once, each falling at its column's own speed (along runs
+		// from a streak's faint tail, 0, to its bright head, 1)
+		float per = 0.55;
+		float len = (0.1 + 0.14 * sh2);
+		float along = fract((uv.y - iTime * mix(0.6, 1.6, runSpeed) * (0.7 + 0.6 * sh1)) / per + sh2) * per / len;
+		float across = abs(fract(sp.x / sw) - 0.5) * 2.0;
+		float streak = smoothstep(0.0, 0.8, along) * smoothstep(1.0, 0.94, along) * smoothstep(0.75, 0.3, across) * step(sh1, mix(0.15, 0.75, rainAmt));
+		// a thin lens: the picture bent aside and darkened at its sides, a bright glint down its core
+		vec3 sc = rn_source(uv + vec2(0.012 * (1.0 + refraction), -0.02)) * mix(0.45, 1.3, smoothstep(0.7, 0.2, across));
+		sc += vec3(0.6) * glint * smoothstep(0.35, 0.0, across) * smoothstep(0.3, 1.0, along);
+		c = mix(c, sc, streak * feedA);
+	}
 	// small beads: tiny lenses, each showing a nudged bit of the scene
 	vec3 b = rn_beads(uv, clear);
 	if (b.z > 0.0) {
@@ -209,13 +237,13 @@ vec4 output(vec2 uv)
 		c = mix(c, bc, b.z);
 	}
 	// the running drops: lenses that show the scene sharp, flipped and shrunk
-	vec4 d = rn_drops(uv);
+	vec4 d = rn_drops(uv, feedA);
 	if (d.z > 0.0) {
 		vec2 off = d.xy * d.w * vec2(1.0 / asp, 1.0);
-		vec3 dc = rn_source(uv - off * mix(1.0, 4.0, refraction));
+		vec3 dc = rn_source(uv - off * mix(1.0, 4.0, refraction) * mix(1.0, 2.5, feedA));
 		// a dark rim, a bright glint near the top and a soft caustic at the bottom
 		float l = length(d.xy);
-		dc *= 1.0 - 0.4 * smoothstep(0.6, 1.0, l);
+		dc *= 1.0 - mix(0.4, 0.75, feedA) * smoothstep(0.6, 1.0, l);
 		dc = dc * 1.2 + 0.06;
 		dc += vec3(1.0) * glint * smoothstep(0.22, 0.0, length(d.xy + vec2(0.3, 0.45))) * 1.2;
 		dc += sharp * 0.4 * smoothstep(0.5, 0.0, length(d.xy - vec2(0.0, 0.55)));
@@ -224,8 +252,6 @@ vec4 output(vec2 uv)
 	// Hue Shift turns the whole scene (once here, not per sample)
 	if (iHuePhase != 0.0)
 		c = hue_rotate(c, iHuePhase);
-	vec4 inp = input(uv);
-	c = mix(c, inp.rgb, inputMix * inp.a);
 	float lc = luma(c);
 	c = mix(vec3(lc), c, saturation) * brightness;
 	return vec4(c, 1.0);
