@@ -1,0 +1,18 @@
+{
+  "name": "Topo — Archipelago",
+  "patch": "topo.glsl",
+  "values": {
+    "macro1": 0.5,
+    "macro2": 0.35,
+    "macro3": 0.9,
+    "macro4": 0.7,
+    "macro5": 0.5,
+    "macro6": 0.3,
+    "macro7": 0.7,
+    "macro8": 0.5
+  },
+  "tags": [
+    "map",
+    "terrain"
+  ]
+}

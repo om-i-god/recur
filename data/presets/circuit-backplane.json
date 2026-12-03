@@ -1,0 +1,19 @@
+{
+  "name": "Circuit — Backplane",
+  "patch": "circuit.glsl",
+  "values": {
+    "macro1": 0.3,
+    "macro2": 1.0,
+    "macro3": 0.1,
+    "macro4": 0.2,
+    "macro5": 0.5,
+    "macro6": 0.5,
+    "macro7": 0.3,
+    "macro8": 0.9
+  },
+  "tags": [
+    "tech",
+    "grid",
+    "calm"
+  ]
+}
