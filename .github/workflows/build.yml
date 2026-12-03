@@ -18,7 +18,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-2022
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - uses: ilammy/msvc-dev-cmd@v1
@@ -144,9 +144,10 @@ jobs:
       - name: Every patch and preset in real OBS (D3D11 compiles each effect; headless, software GPU)
         if: success() || failure()
         shell: pwsh
-        timeout-minutes: 60
+        timeout-minutes: 140
         env:
           RECUR_NO_BUDGET: "1"      # WARP renders at 60-500 ms/frame: no 8 ms budget
+          RECUR_PRESET_FRAMES: "6"  # 166 presets at 15 frames each overran an hour on WARP
           RECUR_SOFTWARE_GPU: "1"   # frame-rate-dependent motion checks print SKIP (also detected from the adapter)
         run: |
           $ws = $env:GITHUB_WORKSPACE
