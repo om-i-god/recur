@@ -1,0 +1,18 @@
+{
+  "name": "Halftone — Fine Screen",
+  "patch": "halftone.glsl",
+  "values": {
+    "macro1": 0.0,
+    "macro2": 0.15,
+    "macro3": 0.72,
+    "macro4": 0.5,
+    "macro5": 0.8,
+    "macro6": 0.5,
+    "macro7": 0.5,
+    "macro8": 0.2
+  },
+  "tags": [
+    "print",
+    "input"
+  ]
+}
