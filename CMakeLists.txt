@@ -215,6 +215,33 @@ if(RC_OBS_OK)
   endif()
 endif()
 
+# Game controller: SDL3 (gamepad/joystick/HIDAPI only), linked statically into the plugin. macOS: deps/sdl3
+# from tools/fetch-deps.sh; Windows: -DSDL3_DIR=<sdl3 install>/cmake (CI builds it). Without it there is no pad.
+option(RECUR_GAMEPAD "Game controller support (static SDL3)" ON)
+set(RC_SDL_OK OFF)
+if(RECUR_GAMEPAD)
+  # an explicit -DSDL3_DIR wins over the search path
+  find_package(SDL3 CONFIG COMPONENTS SDL3-static PATHS "${CMAKE_SOURCE_DIR}/deps/sdl3" NO_DEFAULT_PATH)
+  if(SDL3_FOUND AND TARGET SDL3::SDL3-static)
+    set(RC_SDL_OK ON)
+    message(STATUS "Recur: game controller on (SDL ${SDL3_VERSION}, static)")
+  else()
+    message(STATUS "Recur: SDL3 not found (run tools/fetch-deps.sh, or -DSDL3_DIR=...) — building without game controller")
+  endif()
+else()
+  message(STATUS "Recur: game controller off (RECUR_GAMEPAD=OFF)")
+endif()
+if(RC_SDL_OK)
+  if(TARGET recur AND RECUR_BUILD_DOCK)
+    # the pad glue lives in src/dock/ (compiled into the plugin)
+    target_compile_definitions(recur PRIVATE RECUR_HAVE_SDL=1)
+    target_link_libraries(recur PRIVATE SDL3::SDL3-static)
+  endif()
+  # pad_probe: prints the pads SDL sees and their button/axis events (diagnostics, no OBS)
+  add_executable(pad_probe tools/pad_probe.c)
+  target_link_libraries(pad_probe PRIVATE SDL3::SDL3-static)
+endif()
+
 # headless OBS test: loads the source into the real libobs with a throwaway config and renders frames
 if(TARGET recur)
   add_executable(recur_host_test tools/recur_host_test.c)

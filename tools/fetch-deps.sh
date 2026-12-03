@@ -47,4 +47,29 @@ if [ "$(uname)" = "Darwin" ] && [ ! -d deps/qt6/lib/QtCore.framework ]; then
   fi
   mv "$QT_TMP/x" deps/qt6
 fi
-echo "deps ready (obs-studio $OBS_VERSION headers + frontend api + Qt 6.11.1 headers + simde)"
+# SDL3 for the game controller (macOS arm64; Windows CI builds the same tag in its own cached step):
+# a static library with only the joystick/gamepad/HIDAPI subsystems, linked into the plugin, so nothing
+# new to install. Delete deps/sdl3 to rebuild (e.g. after changing SDL_TAG).
+SDL_TAG="${SDL_TAG:-release-3.2.30}"
+if [ "$(uname)" = "Darwin" ] && [ ! -d deps/sdl3 ]; then
+  if [ ! -d deps/SDL3-src ]; then
+    git clone -q --depth 1 --branch "$SDL_TAG" https://github.com/libsdl-org/SDL.git deps/SDL3-src
+  fi
+  # SDL 3.2 on macOS without video has no tray backend (Cocoa's needs video, the dummy skips macOS):
+  # let the dummy cover macOS when the Cocoa video driver is off
+  sed -i '' 's/^#ifndef SDL_PLATFORM_MACOS$/#if !defined(SDL_PLATFORM_MACOS) || !defined(SDL_VIDEO_DRIVER_COCOA)/' \
+    deps/SDL3-src/src/tray/dummy/SDL_tray.c
+  rm -rf deps/SDL3-build
+  cmake -S deps/SDL3-src -B deps/SDL3-build -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
+    -DCMAKE_INSTALL_PREFIX="$PWD/deps/sdl3-tmp" \
+    -DSDL_VIDEO=OFF -DSDL_AUDIO=OFF -DSDL_RENDER=OFF -DSDL_GPU=OFF -DSDL_CAMERA=OFF \
+    -DSDL_JOYSTICK=ON -DSDL_HIDAPI=ON -DSDL_HAPTIC=OFF -DSDL_SENSOR=OFF -DSDL_POWER=OFF \
+    -DSDL_DIALOG=OFF -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_SHARED=OFF -DSDL_STATIC=ON >/dev/null
+  cmake --build deps/SDL3-build -j4 >/dev/null
+  rm -rf deps/sdl3-tmp
+  cmake --install deps/SDL3-build >/dev/null
+  mv deps/sdl3-tmp deps/sdl3
+  rm -rf deps/SDL3-build
+fi
+echo "deps ready (obs-studio $OBS_VERSION headers + frontend api + Qt 6.11.1 headers + simde + SDL3 $SDL_TAG)"
