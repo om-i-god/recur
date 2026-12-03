@@ -58,13 +58,13 @@ selected in the current scene. The first time a Recur source exists the dock ope
 that, open it from **Docks > Recur**, or press **Open the Recur panel** at the top of the source's
 Properties.
 
-![The Recur dock: the FDBK, MACRO, PATCH and SETUP pages, and the preset menu](docs/dock.png)
+![The Recur dock: the FDBK, MACRO, PATCH, MOD and SETUP pages, and the preset menu](docs/dock.png)
 
-**Pages.** The screen has four pages, named in the tab strip: **FDBK** (the core knobs: Zoom,
+**Pages.** The screen has five pages, named in the tab strip: **FDBK** (the core knobs: Zoom,
 Rotate, Decay, Hue Shift, Saturation, Input Mix, Brightness), **MACRO** (the eight macro knobs,
 labelled with what each drives in the current patch), **PATCH** (the current patch's own controls,
-grouped by its `@group`s) and **SETUP** (source, input and glide). A knob the current patch never
-reads is dimmed.
+grouped by its `@group`s), **MOD** (the four LFOs, the tempo and TAP) and **SETUP** (source, input
+and glide). A knob the current patch never reads is dimmed.
 
 **Buttons.**
 
@@ -96,6 +96,33 @@ good shader keeps running. **Revert**, **Save** and **Save as** do what B, A and
 **Cmd+S** (Ctrl+S) saves, **Cmd+/** (Ctrl+/) comments or uncomments the selected lines, Tab inserts
 a tab and Return keeps the line's indentation. The editor follows the source: a preset change or a
 revert shows the new code at once, and switching sources shows that source's code.
+
+**MOD.** Four LFOs move knobs by themselves. Each row is one LFO:
+
+- the **shape** cell (SIN, TRI, SAW, SQR, RND; click for the next; RND glides to a new random level
+  each cycle),
+- the **rate** dial: drag up or down (Shift for fine), scroll, or double-click to reset. A free LFO
+  runs at 0.01 to 10 Hz; a synced one shows a length instead (8 BARS down to 1/16),
+- **S** syncs the LFO to the tempo, so synced LFOs stay in step with each other and with the music,
+- a small **scope** of the wave with a dot where the LFO is now; **Shift-drag** it sideways to shift
+  the LFO's phase,
+- what the LFO moves, with each amount in percent (`ZOOM +30`, `M3 +80`; `+2 MORE` when there are
+  more than two). Click a line to go to that knob.
+
+Along the bottom, **BPM** sets the tempo for synced LFOs (drag, scroll, double-click for 120), and
+**TAP** sets it from your taps: tap along with the beat and the tempo follows (the average of the last
+four taps; a pause over two seconds starts afresh). The last tap also becomes beat 1 of a bar, so
+bar-long LFOs line up with the music. The lamp beside TAP blinks on each beat.
+
+**Routing a knob.** Right-click any knob on FDBK, MACRO or PATCH to route an LFO to it. The screen
+shows the LFO cells **1 2 3 4** (solid when that LFO already moves the knob), an **AMOUNT** knob for
+the selected LFO from -100 % to +100 % (how far either way the LFO swings the knob, as a share of
+half its range), and **CLEAR** (removes all four). In the popup, ◀ ▶ pick the LFO, ▲ ▼ change the
+amount by 10 %, SELECT clears, and A, B or **Escape** closes. A knob can take several LFOs at once;
+their amounts add. A routed knob shows a tag in its corner (the LFO's number, or **+** for several)
+and a second tick on its dial that follows where the LFOs move it; its own pointer stays where you
+set it. Routes and LFO settings save with presets and the scene, and a preset change fades routes in and
+out over the glide. Toggles and colours take no routes.
 
 **SETUP.** **Source** picks which Recur source the dock plays (the list holds every Recur source),
 **Input** picks the source or scene fed into the loop, and **GLIDE** sets the morph time in seconds.
@@ -215,7 +242,8 @@ to the middle of the range, so the patch's look at its defaults is the look of i
 | `macro1` ... `macro8` | macro values, 0 to 1 |
 | `iTime iDelta iResolution iFrame` | time in seconds, frame delta, render size, frame count |
 | `iHuePhase` | Hue Shift accumulated over time, in turns (0 to 1): add it to a palette hue so the knob sets how fast colours turn |
-| `iLevel iBass iMid iHigh iOnset lfo1` ... `lfo4` | audio and LFO values (0 until the modulation update) |
+| `lfo1` ... `lfo4` | the four LFOs' outputs, -1 to 1 (the MOD page sets their shape and rate) |
+| `iLevel iBass iMid iHigh iOnset` | audio values (0 until audio reactivity arrives) |
 | `prev(uv) gen(uv) input(uv)` | previous frame, generated imagery, input source |
 
 Helpers provided by Recur: `rot`, `luma`, `hsv2rgb`, `rgb2hsv`, `hue_rotate`, `noise`, `palette`.
@@ -299,4 +327,4 @@ patch and preset under Direct3D 11, and uploads the zip and the rendered frames.
 
 ## Roadmap
 
-Coming next: a code editor in the dock, and modulation (LFOs, audio reactivity, MIDI learn).
+Coming next: audio reactivity and MIDI learn.
