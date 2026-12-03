@@ -5,9 +5,12 @@
 // streams away through a slowly turning flow and zooms outward, so every edge smears into long
 // rainbow trails and anything that moves leaves a comet of outlines behind it.
 // With an input selected the input is what gets traced: Input Feed (1 by default) puts it in
-// fully, by its own alpha, so a camera is outlined as soon as it is picked. Input Mix lays the
-// clean, untraced input back over the result. With no input, a built-in scene of spinning
-// star polygons, rings and sweeping bars in bold colours is traced instead.
+// fully, by its own alpha, so a camera is outlined as soon as it is picked. A still picture is
+// traced in pulses: several times a second a fresh outline in the next colour leaves its edges
+// and streams away, so even a still frame throws off ripples of rainbow outlines, while its
+// live edges glow on top. Input Mix brings the clean input back up under the neon (on a
+// square-law curve, so halfway is still mostly neon); the lines always stay on top. With no input, a built-in scene of spinning star polygons,
+// rings and sweeping bars in bold colours is traced instead.
 // Core controls: Zoom / Rotate pull and turn the trails, Decay sets how long they last, Hue
 // Shift turns the trails' colour as they go.
 // Macros: 1 edge threshold, 2 line glow, 3 smear (flow strength), 4 palette, 5 trail length,
@@ -84,15 +87,22 @@ vec4 feedback(vec2 uv)
 	float e = smoothstep(lo, lo + 0.25, mag);
 	// the neon colour: by the edge's angle (lines of one direction share a hue)
 	float ang = atan(gy, gx) / 3.1416;
-	float hue = edgePalette + angleHue * ang + 0.05 * sin(iTime * 0.3);
+	// an input is traced in pulses: at each beat one outline, a step further round the colour
+	// wheel, is stamped into the trails, so a still picture throws off separate rainbow outlines
+	// (the live edges are drawn in output, never into the trails, so they cannot smear into a fill)
+	float feedA = input(uv).a * inputFeed;
+	float beat = floor(iTime * 7.0);
+	float stamp = step(0.5, beat - floor((iTime - iDelta) * 7.0));
+	float pulse = mix(1.0, stamp * 1.3, feedA);
+	float hue = edgePalette + angleHue * ang + 0.05 * sin(iTime * 0.3) + feedA * beat * 0.09;
 	vec3 neon = hsv2rgb(vec3(fract(hue), 0.9, 1.0));
-	vec3 line = (neon * 1.1 + vec3(0.35) * smoothstep(lo + 0.3, lo + 0.9, mag)) * e * lineGlow;
+	vec3 line = (neon * 1.1 + vec3(0.35) * smoothstep(lo + 0.3, lo + 0.9, mag)) * e * lineGlow * pulse;
 	// the trails: stream through a slowly turning flow and rush outward
 	vec2 np = uv * vec2(iResolution.x / iResolution.y, 1.0) * mix(1.0, 5.0, flowScale);
 	float fa = noise(np + vec2(iTime * 0.07, -iTime * 0.05)) * 12.566;
 	vec2 flow = vec2(cos(fa), sin(fa)) * smear * 2.5 * px * f60;
-	vec2 p = rot(uv - 0.5, rotate) / (zoom * rush) + 0.5 - flow;
-	vec3 c = prev(p).rgb * pow(sqrt(decay) * mix(0.88, 0.995, trail), f60);
+	vec2 p = rot(uv - 0.5, rotate) / (zoom * mix(rush, rush + 0.006, feedA)) + 0.5 - flow;
+	vec3 c = prev(p).rgb * pow(sqrt(decay) * mix(mix(0.88, 0.995, trail), mix(0.95, 0.997, trail), feedA), f60);
 	if (hueShift != 0.0)
 		c = hue_rotate(c, hueShift);
 	c = max(c, line);
@@ -102,14 +112,28 @@ vec4 feedback(vec2 uv)
 vec4 output(vec2 uv)
 {
 	vec3 tr = prev(uv).rgb;
+	// with an input, its live edges glow white-hot over the trails (a cheap cross gradient)
+	vec4 inp = input(uv);
+	float feedA = inp.a * inputFeed;
+	if (feedA > 0.0) {
+		vec2 o = edgeWidth / iResolution;
+		vec3 dx = input(uv + vec2(o.x, 0.0)).rgb - input(uv - vec2(o.x, 0.0)).rgb;
+		vec3 dy = input(uv + vec2(0.0, o.y)).rgb - input(uv - vec2(0.0, o.y)).rgb;
+		float mag = sqrt(dot(dx, dx) + dot(dy, dy)) * 1.6;
+		float lo = 0.05 + 0.6 * threshold;
+		float e = smoothstep(lo, lo + 0.25, mag) * feedA;
+		vec3 neon = hsv2rgb(vec3(fract(edgePalette + floor(iTime * 7.0) * 0.09 + 0.09), 0.8, 1.0));
+		tr = max(tr, (neon * 1.2 + vec3(0.25)) * e * lineGlow);
+	}
 	// a dim, tinted ghost of the picture under the lines
 	vec3 src = eg_source(uv);
 	vec3 deep = hsv2rgb(vec3(fract(edgePalette + 0.62), 0.85, 1.0));
 	vec3 g = mix(src, deep * (0.3 + 0.7 * luma(src)), 0.45) * ghost * 0.9;
 	g = max(g, deep * (0.1 + 0.2 * ghost));
-	vec3 c = g * (1.0 - min(luma(tr), 1.0) * 0.6) + tr;
-	vec4 inp = input(uv);
-	c = mix(c, inp.rgb, inputMix * inp.a);
+	// Input Mix: the clean input comes up under the lines (square law: halfway is a quarter)
+	float im = inputMix * inputMix * inp.a;
+	g = mix(g, inp.rgb, im);
+	vec3 c = g * (1.0 - min(luma(tr), 1.0) * mix(0.6, 0.85, im)) + tr;
 	float l = luma(c);
 	c = mix(vec3(l), c, saturation) * brightness;
 	return vec4(c, 1.0);
