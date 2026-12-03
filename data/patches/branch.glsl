@@ -42,10 +42,15 @@ float br_hash(vec2 p)
 }
 
 // sway of one fork level: a slow lean with the wind plus faster shivers that grow toward the twigs
-float br_sway(float level, float id, float t)
+// the gusts are the same for every branch: br_gust() once per pixel, handed to br_sway
+float br_gust(float t)
+{
+	return 0.6 + 0.4 * sin(t * 0.37) + 0.3 * sin(t * 0.91 + 1.3);
+}
+
+float br_sway(float level, float id, float t, float gust)
 {
 	float w = wind * (0.25 + 0.75 * level / 9.0);
-	float gust = 0.6 + 0.4 * sin(t * 0.37) + 0.3 * sin(t * 0.91 + 1.3);
 	float s = sin(t * 1.3 - level * 0.45 + id * 0.17) * 0.11 * gust + sin(t * 3.7 + id * 1.9) * 0.035 * level / 9.0;
 	return w * s + lean * 0.12;
 }
@@ -86,6 +91,7 @@ vec4 br_scene(vec2 uv)
 	// world: y up from the ground line, x from the trunk
 	vec2 p = vec2((uv.x - 0.5) * asp + 0.12, (1.0 - uv.y) - 0.1);
 	float t = iTime;
+	float gust = br_gust(t);
 	// the tree grows up out of the ground at the start, then Growth breathes the outer twigs
 	float g = min(growth - 0.5 + 0.5 * sin(t * 0.21), (t + 0.2) * 5.0);
 	float lifeRate = mix(0.02, 0.16, seasons);
@@ -102,11 +108,21 @@ vec4 br_scene(vec2 uv)
 	float id = 1.0;
 	// follow the fork nearest the pixel down to the third-last level
 	float levels = floor(g);
+	float base = max(levels - 2.0, 0.0);
+	float ls = mix(0.014, 0.042, leafSize);
+	// Out of reach: every twig is at most rr times its parent, so all that hangs from a fork lies
+	// within len * reach of it (reach = 1 + rr + rr^2 ... over the levels left), plus bark, a leaf
+	// and a pixel. Rotations keep distances, so a pixel further than that from a fork sees nothing
+	// below it: the walk stops there and the last two levels are skipped.
+	float rr = taper * (1.0 + 0.2 * unevenness);
+	float reach = (1.0 - pow(rr, base + 2.0)) / (1.0 - rr);
+	float slack = 0.03 + 2.6 * ls + px;
+	bool gone = false;
 	for (int i = 0; i < 8; i++) {
 		float fi = float(i);
 		if (fi > levels - 3.0)
 			break;
-		q = rot(q, br_sway(fi, id, t));
+		q = rot(q, br_sway(fi, id, t, gust));
 		float h = clamp(q.y / len, 0.0, 1.0);
 		float d = length(q - vec2(0.0, len * h)) - mix(w, w * 0.72, h);
 		if (d < barkD) {
@@ -120,18 +136,23 @@ vec4 br_scene(vec2 uv)
 		id = id * 2.0 + (side > 0.0 ? 1.0 : 0.0);
 		len *= taper * (1.0 + (br_hash(vec2(id, 7.0)) - 0.5) * unevenness * 0.4);
 		w *= 0.7;
+		// (levels fi + 1 .. base + 1 are left: reach drops its first term)
+		reach = (reach - 1.0) / rr;
+		if (dot(q, q) > (len * reach + slack) * (len * reach + slack)) {
+			gone = true;
+			break;
+		}
 	}
 	// the last two levels are walked in full (both twigs, two leaves each), so leaves are never
 	// cut at a fork
-	float base = max(levels - 2.0, 0.0);
 	float frac2 = clamp(g - levels, 0.0, 1.0);
-	float ls = mix(0.014, 0.042, leafSize);
-	vec2 q0 = rot(q, br_sway(base, id, t));
-	float h0 = clamp(q0.y / len, 0.0, 1.0);
-	float d0 = length(q0 - vec2(0.0, len * h0)) - mix(w, w * 0.72, h0);
-	if (d0 < barkD) {
-		barkD = d0;
-		barkLevel = base;
+	if (!gone) {
+		vec2 q0 = rot(q, br_sway(base, id, t, gust));
+		float h0 = clamp(q0.y / len, 0.0, 1.0);
+		float d0 = length(q0 - vec2(0.0, len * h0)) - mix(w, w * 0.72, h0);
+		if (d0 < barkD) {
+			barkD = d0;
+			barkLevel = base;
 	}
 	q0.y -= len;
 	float jit0 = (br_hash(vec2(id, base)) - 0.5) * unevenness * 0.6;
@@ -141,7 +162,7 @@ vec4 br_scene(vec2 uv)
 		float id1 = id * 2.0 + (s1 > 0.0 ? 1.0 : 0.0);
 		vec2 q1 = rot(q0, s1 * (ang + jit0));
 		float len2 = len * taper * (1.0 + (br_hash(vec2(id1, 7.0)) - 0.5) * unevenness * 0.4) * (0.35 + 0.65 * frac2);
-		vec2 q2 = rot(q1, br_sway(base + 1.0, id1, t));
+		vec2 q2 = rot(q1, br_sway(base + 1.0, id1, t, gust));
 		float h2 = clamp(q2.y / len2, 0.0, 1.0);
 		float d2 = length(q2 - vec2(0.0, len2 * h2)) - mix(w2, w2 * 0.72, h2);
 		if (d2 < barkD) {
@@ -168,6 +189,7 @@ vec4 br_scene(vec2 uv)
 				cover = max(cover, lc);
 			}
 		}
+	}
 	}
 	// bark: deep coloured wood with a sunlit edge, the twigs lighter than the trunk
 	float bark = smoothstep(px, -px, barkD);
@@ -234,7 +256,8 @@ vec4 feedback(vec2 uv)
 	sky = mix(sky, inp.rgb, inputMix * inp.a);
 	vec2 p = rot(uv - 0.5, rotate * ghostDrift) / mix(1.0, zoom, ghostDrift) + 0.5;
 	vec3 ghost = prev(p).rgb;
-	ghost = hue_rotate(ghost, hueShift);
+	if (hueShift != 0.0)
+		ghost = hue_rotate(ghost, hueShift);
 	// an empty buffer (first frame, new size) opens on clear sky
 	float keep = pow(decay * trailKeep, f60) * step(0.001, dot(prev(uv).rgb, vec3(1.0)));
 	vec3 c = mix(sky, ghost, keep);
