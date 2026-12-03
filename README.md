@@ -5,9 +5,9 @@ source that generates its own imagery, folds it back through itself once per fra
 the result with sliders, eight macros and editable patch code. It can also pull any other OBS source
 into the loop.
 
-![Recur's 20 patches at their defaults, plus the five input-processing patches fed a test picture](docs/contact.png)
+![Recur's 50 patches at their defaults, plus the thirteen input-processing patches fed a test picture](docs/contact.png)
 
-*Every patch at its default preset; the bottom row runs the input-processing patches on a test picture.*
+*Every patch at its default preset; the bottom rows run the input-processing patches on a test picture.*
 
 ## Install (macOS)
 
@@ -136,8 +136,9 @@ Everything the dock sets is a setting of the source, so it saves with the scene 
 
 ## Presets
 
-A preset is a whole look: a patch plus every knob, macro and patch-control value. Recur ships 56 of
-them, at least two per patch, and every patch's defaults are its first preset.
+A preset is a whole look: a patch plus every knob, macro and patch-control value. Recur ships 166 of
+them, at least three per patch, and every patch's defaults are its first preset. Many of them move
+on their own: their LFO routes are part of the preset (see the MOD page).
 
 - **Shipped presets** come inside the plugin (`data/presets/` in this repository).
 - **Your presets** are saved as JSON files in OBS's plugin config folder, on macOS
@@ -175,13 +176,45 @@ wherever the glide has got to.
 | `hyperspace` | The jump to lightspeed: stars stretching into long coloured streaks out of a drifting vanishing point. |
 | `chrome` | A pool of liquid mercury mirroring a vivid chrome studio. |
 | `mandala` | A breathing radial ornament of petal rings on a sunburst ground. |
+| `aurora` | Rippling curtains of the northern lights over a starfield, a dark ridge and a lake. |
+| `caustics` | A sunny pool floor: turquoise tiles under a swimming web of bright caustic light. |
+| `lightning` | A night storm: branching bolts crack down and burn glowing afterimages into the sky. |
+| `dunes` | Ranks of wind-carved dunes under a low sun, sand streaming off the crests. |
+| `harmonograph` | A neon pendulum pen drawing looping figures that spiral inward as the swing dies. |
+| `edgeglow` | Every edge of the picture traced in neon, streaming off into rainbow outlines. Processes the input. |
+| `vector` | Wireframe solids tumbling on a glowing vector display, with phosphor trails. |
+| `lattice` | A raymarched flight through an endless lattice of coloured girders. |
+| `hyperbolic` | A turning hyperbolic tiling in the Poincaré disk, each ring of tiles a new colour. |
+| `moire` | Ring and line gratings beating against each other into rainbow moiré fans. |
+| `dither` | A chunky pixel landscape in a limited palette, shaded with an ordered dither. |
+| `echo` | Stroboscopic echoes: frozen copies of the picture stamped one after another, each a new colour. Processes the input. |
+| `lavalamp` | Glossy wax blobs rising, merging and pinching apart in a glowing lamp. |
+| `galaxy` | A spiral galaxy turning in a coloured nebula, with dust lanes and star-birth knots. |
+| `topo` | A living topographic map: drifting terrain in bold contour bands. |
+| `circuit` | A circuit board routing itself: copper traces laid across the board, pulses racing along them. |
+| `waves` | A ripple tank: drops and dippers send out waves that cross into interference fringes. |
+| `thermal` | The picture through a thermal camera, in an ironbow palette with rising heat. Processes the input. |
+| `life` | A cellular automaton of glowing cells, coloured by age, that never dies out. |
+| `fireworks` | Rockets bursting into shells of sparks that fall under gravity, leaving trails. |
+| `bokeh` | A night city thrown out of focus: big discs of coloured light drifting and breathing. |
+| `horizon` | A neon grid scrolling toward a huge banded sun behind a mountain ridge. |
+| `frost` | Six-armed ice crystals growing in dendrites across a sunset window. |
+| `shatter` | The picture breaking like a pane of glass, its shards slipping and refracting. Processes the input. |
+| `branch` | A recursive tree swaying in the wind, its leaves turning colour and falling. |
+| `ribbons` | Satin ribbons twisting and folding through space, flipping between their two colours. |
+| `halftone` | The picture printed on a risograph: misregistered spot-colour dot screens. Processes the input. |
+| `ascii` | The picture as bright text-mode characters, coloured by the picture. Processes the input. |
+| `rain` | The picture through a rainy window: fogged glass, beads and running drops. Processes the input. |
+| `prism` | The picture split through a turning prism into chromatic ghosts. Processes the input. |
 
 Every patch looks complete without an input. **Input Mix** brings an input into any patch in that
 patch's own way, as its header comment describes (shown through the fringes in `plasma`, sowing growth
 in `reaction`, and so on); in `mirror` it mixes the kaleidoscoped input into the trails. `datamosh`,
-`slitscan`, `pixelsort` and `crt` process the input itself: their **Input Feed** control (1 by
-default) puts the picked input into the effect at once, and **Input Mix** lays the clean, unprocessed
-input back over the result.
+`slitscan`, `pixelsort`, `crt`, `edgeglow`, `echo`, `thermal`, `shatter`, `halftone`, `ascii`, `rain`
+and `prism` process the input itself: their **Input Feed** control (1 by default) puts the picked
+input into the effect at once, and **Input Mix** lays the clean, unprocessed input back over the
+result (in the newer ones on a square-law curve, so halfway brings back a quarter of the clean
+picture; in `edgeglow`, `echo` and `rain` it comes up underneath the lines, copies and drops).
 
 A few patches temper the core Zoom and Rotate so their structure holds together, and give you a
 control for how much: **Zoom Pull** in `marble`, `cells`, `flame` and `datamosh`, **Core Drift
@@ -296,7 +329,10 @@ sh tools/contact.sh out/host docs/contact.png        # the contact sheet above, 
 The build stops with an error when the dock's Qt or obs-frontend-api headers are missing: the dock
 holds the knobs, so run `tools/fetch-deps.sh` first. `-DRECUR_BUILD_DOCK=OFF` builds the plugin
 without the dock. `RECUR_NO_BUDGET=1 build/recur_host_test ...` skips the 8 ms frame-time check, for a
-machine where OBS or another GPU-heavy app is running.
+machine where OBS or another GPU-heavy app is running. `RECUR_PATCH_ONLY=aurora,rain build/recur_host_test
+build/recur.plugin out/host all_patches` checks just those patches (with the test picture too, for input
+patches), and `RECUR_INPUT_MIX=0` sets the Input Mix of those input runs (0.5 by default). New patch or
+preset files reach the built plugin after re-running `cmake -S . -B build`.
 
 ### Building on Windows
 
