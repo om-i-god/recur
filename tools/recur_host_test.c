@@ -2555,6 +2555,23 @@ static void case_pad_bends(void)
 		frame_free(&a);
 		frame_free(&b);
 	}
+	/* a new render size clears the buffers: the freeze ends (it would hold an empty picture) */
+	if (!*why) {
+		obs_data_t *d = obs_data_create();
+		obs_data_set_int(d, "res", 540);
+		obs_source_update(ps, d);
+		frames(ps, 5);
+		obs_data_t *pad = st_pad(ps);
+		if (pad && obs_data_get_bool(pad, "frozen"))
+			snprintf(why, sizeof(why), "a resize did not end the freeze");
+		obs_data_release(pad);
+		obs_data_set_int(d, "res", 720);
+		obs_source_update(ps, d);
+		obs_data_release(d);
+		frames(ps, 10);
+		rfreeze(ps, true); /* frozen again for the preset step below */
+		frames(ps, 3);
+	}
 	/* a preset step within the patch ends the freeze */
 	char was[256] = "";
 	if (!*why) {

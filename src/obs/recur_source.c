@@ -893,6 +893,7 @@ static void rc_fallback(recur_source *f, const char *code)
 }
 
 static void rc_fresh_start(recur_source *f);
+static void rc_modulated(const recur_source *f, float mb[RC_C_COUNT], float mu[RC_MAX_UNIFORMS], unsigned char *routed);
 static void rc_timers_destroy(recur_source *f);
 
 /* Compiles `code`; on success swaps in the new effect + uniforms, on failure keeps the old ones. */
@@ -1335,20 +1336,29 @@ static void rc_pad_step(recur_source *f, float dt)
 	if (keep) {
 		rc_valueset kept = {0};
 		obs_enter_graphics();
+		/* what plays now (LFOs + bends), then the same without the kept bends: the new base is chosen so
+		 * the LFOs on top of it land exactly where the picture is, even where a clamp was in play */
+		float before[RC_C_COUNT], after[RC_C_COUNT], mu[RC_MAX_UNIFORMS];
+		rc_modulated(f, before, mu, NULL);
+		int kc[4], nk = 0;
 		for (int s = 0; s < 2; s++) {
 			if (!(keep & (s ? RC_PAD_KEEP_RIGHT : RC_PAD_KEEP_LEFT)))
 				continue;
 			for (int a = 0; a < 2; a++) {
 				int ax = s * 2 + a;
-				int c = rc_pad_target(f, ax);
-				if (f->pad_bend[ax] != 0.0f) {
-					const rc_control_def *d = rc_control_def_get((rc_control_id)c);
-					f->base[c] = rc_pad_keep(f->base[c], f->pad_bend[ax], d->min, d->max, 0);
-					rc_valueset_set(&kept, d->key, 1, &f->base[c], RC_LERP_FLOAT);
-				}
+				if (f->pad_bend[ax] != 0.0f)
+					kc[nk++] = rc_pad_target(f, ax);
 				f->pad_bend[ax] = 0.0f;
 			}
 			f->pad_armed[s] = 0;
+		}
+		rc_modulated(f, after, mu, NULL);
+		for (int i = 0; i < nk; i++) {
+			int c = kc[i];
+			const rc_control_def *d = rc_control_def_get((rc_control_id)c);
+			float lfo = after[c] - f->base[c]; /* the LFOs' (clamped) part of what plays */
+			f->base[c] = rc_clampf(before[c] - lfo, d->min, d->max);
+			rc_valueset_set(&kept, d->key, 1, &f->base[c], RC_LERP_FLOAT);
 		}
 		obs_leave_graphics();
 		if (f->morphing)
@@ -2891,6 +2901,9 @@ static void rc_clear_tr(gs_texrender_t *tr, int w, int h, float a)
 
 static void rc_make_targets(recur_source *f, int w, int h)
 {
+	/* new (cleared) buffers: a freeze would hold an empty picture, so it ends, and stepping restarts */
+	os_atomic_set_long(&f->frozen, 0);
+	f->frame_no = 0.0;
 	rc_destroy_targets(f);
 	f->gen_tr = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
 	f->in_tr = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
@@ -2903,6 +2916,24 @@ static void rc_make_targets(recur_source *f, int w, int h)
 	f->fb_read = 0;
 	f->tw = w;
 	f->th = h;
+}
+
+/* a patch uniform's effect param: the prelude renames HLSL-only keywords (line, point, sample, ...) to
+ * rc_kw_<name>, so a uniform with such a name is found under that name */
+static gs_eparam_t *rc_param_for(gs_effect_t *e, const char *name)
+{
+	gs_eparam_t *p = gs_effect_get_param_by_name(e, name);
+	if (!p) {
+		static const char *const kw[] = {"line", "point", "triangle", "lineadj", "triangleadj", "precise",
+						 "sample", "centroid", "noperspective", "groupshared", "snorm", "unorm"};
+		for (size_t i = 0; i < sizeof(kw) / sizeof(kw[0]); i++)
+			if (!strcmp(name, kw[i])) {
+				char buf[64];
+				snprintf(buf, sizeof(buf), "rc_kw_%s", name);
+				return gs_effect_get_param_by_name(e, buf);
+			}
+	}
+	return p;
 }
 
 /* every value a pass reads; gs_technique_end clears them all, so this runs before each pass */
@@ -2957,7 +2988,7 @@ static void rc_set_uniforms(recur_source *f, gs_effect_t *e, int w, int h, gs_te
 		return;
 	for (int i = 0; i < f->ulist->count; i++) {
 		const rc_uniform *u = &f->ulist->u[i];
-		gs_eparam_t *up = gs_effect_get_param_by_name(e, u->name);
+		gs_eparam_t *up = rc_param_for(e, u->name);
 		if (!up)
 			continue;
 		struct gs_effect_param_info info;
@@ -3155,6 +3186,7 @@ static void rc_crossfade(gs_effect_t *e, gs_texrender_t *target, gs_texture_t *s
  * stepped quickly) is folded into the new one: one snapshot texture at most. Video thread. */
 static void rc_fresh_start(recur_source *f)
 {
+	os_atomic_set_long(&f->frozen, 0); /* a freeze would hold the cleared buffer */
 	obs_enter_graphics();
 	gs_effect_t *e = f->effect;
 	int w = f->tw, h = f->th;
