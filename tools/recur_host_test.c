@@ -4,7 +4,7 @@
  *   recur_host_test <recur.plugin | recur.dll> <out_dir> [case]
  * Cases (all, in order, when none is given): default_runs broken_code broken_from_start resize input_late
  * uniforms_exposed uniform_kinds input_used input_removed input_renamed alpha_mode input_cycle all_patches dark_input
- * presets_apply preset_edited morph_same_patch morph_retarget preset_save legacy_scene preset_cancel.
+ * presets_apply preset_edited morph_same_patch morph_retarget preset_save legacy_scene preset_cancel lfo_routes.
  * Each prints
  * "PASS <case>" or "FAIL <case>: why"; exits non-zero on any FAIL. Snapped frames go to <out_dir> as .ppm files.
  * macOS uses /Applications/OBS.app. Windows: run from OBS's bin/64bit with OBS_ROOT=<obs dir> and
@@ -1582,6 +1582,35 @@ static obs_source_t *preset_source(const char *name, const char *id, double morp
 /* min/max of a control key from recur_state (core, macros, uniforms); 0 when unknown */
 static int st_range(obs_data_t *st, const char *key, double *mn, double *mx, char *type, size_t tn)
 {
+	/* LFO params (rc_controls' key table) and routes: a route's target must be routable on the patch */
+	static const struct {
+		const char *suffix;
+		double mn, mx;
+	} lk[] = {{"shape", 0, 4}, {"rate", 0.01, 10}, {"sync", 0, 1}, {"div", 0, 7}, {"phase", 0, 1}};
+	snprintf(type, tn, "float");
+	if (!strcmp(key, "bpm")) {
+		*mn = 40.0;
+		*mx = 240.0;
+		return 1;
+	}
+	if (!strncmp(key, "lfo", 3) && key[3] >= '1' && key[3] <= '4' && key[4] == '.') {
+		for (size_t i = 0; i < sizeof(lk) / sizeof(lk[0]); i++)
+			if (!strcmp(key + 5, lk[i].suffix)) {
+				*mn = lk[i].mn;
+				*mx = lk[i].mx;
+				return 1;
+			}
+		return 0;
+	}
+	if (!strncmp(key, "mod.", 4)) {
+		if (key[4] < '1' || key[4] > '4' || key[5] != '.')
+			return 0;
+		obs_data_t *hit = st_find(st, "routable", "key", key + 6);
+		obs_data_release(hit);
+		*mn = -1.0;
+		*mx = 1.0;
+		return hit != NULL;
+	}
 	if (!strncmp(key, "macro", 5) && key[5] >= '1' && key[5] <= '8' && !key[6]) {
 		*mn = 0.0;
 		*mx = 1.0;
@@ -2152,6 +2181,164 @@ static void case_legacy_scene(void)
 	printf("PASS %s\n", c);
 }
 
+/* the modulated value of `key` from recur_state's `effective` (routed controls only); 0 when not routed */
+static int st_effective(obs_source_t *s, const char *key, double *v)
+{
+	obs_data_t *st = rstate(s);
+	obs_data_t *eff = st ? obs_data_get_obj(st, "effective") : NULL;
+	int has = eff && obs_data_has_user_value(eff, key);
+	if (has)
+		*v = obs_data_get_double(eff, key);
+	obs_data_release(eff);
+	obs_data_release(st);
+	return has;
+}
+
+/* the first route (mod.*) user value of `s`'s settings, or "" */
+static void settings_route(obs_source_t *s, char *out, size_t n)
+{
+	obs_data_t *set = obs_source_get_settings(s);
+	out[0] = 0;
+	for (obs_data_item_t *it = obs_data_first(set); it; obs_data_item_next(&it))
+		if (!out[0] && obs_data_item_has_user_value(it) && !strncmp(obs_data_item_get_name(it), "mod.", 4))
+			snprintf(out, n, "%s", obs_data_item_get_name(it));
+	obs_data_release(set);
+}
+
+/* spread of `key`'s modulated value over three snapshots `gap` s apart (-1 when it is not routed) */
+static double effective_spread(obs_source_t *s, const char *key, double gap)
+{
+	double lo = 1e9, hi = -1e9;
+	for (int i = 0; i < 3; i++) {
+		frame f = run_for(s, gap);
+		frame_free(&f);
+		double v;
+		if (!st_effective(s, key, &v))
+			return -1.0;
+		lo = v < lo ? v : lo;
+		hi = v > hi ? v : hi;
+	}
+	return hi - lo;
+}
+
+/* An LFO routed to Zoom moves the rendered zoom, never the setting; a preset with no routes stops it (the
+ * old routes are cleared from the settings); a saved preset carries its routes; a round-4 preset (no LFO
+ * keys) is not edited and does not move. */
+static void case_lfo_routes(void)
+{
+	const char *c = "lfo_routes";
+	obs_source_t *ps = preset_source("lfo_test", "factory/default", 0.0);
+	if (!ps)
+		FAILF(c, "obs_source_create returned NULL");
+	frame f = run_frames(ps, 5);
+	frame_free(&f);
+	ui_drain();
+	obs_data_t *set = obs_source_get_settings(ps);
+	double zoom0 = obs_data_get_double(set, "zoom");
+	obs_data_release(set);
+	obs_data_t *d = obs_data_create();
+	obs_data_set_double(d, "mod.1.zoom", 1.0);
+	obs_data_set_double(d, "lfo1.rate", 2.0);
+	obs_source_update(ps, d);
+	obs_data_release(d);
+	f = run_frames(ps, 60);
+	frame_free(&f);
+	ui_drain();
+	char why[600] = "", route[128];
+	double spread = effective_spread(ps, "zoom", 0.15);
+	obs_data_t *st = rstate(ps);
+	set = obs_source_get_settings(ps);
+	double zoom1 = obs_data_get_double(set, "zoom");
+	double rmn, rmx;
+	char rty[16];
+	int routable = st && st_range(st, "mod.1.zoom", &rmn, &rmx, rty, sizeof(rty)) &&
+		       st_range(st, "mod.2.macro3", &rmn, &rmx, rty, sizeof(rty)) &&
+		       !st_range(st, "mod.1.u.nosuch", &rmn, &rmx, rty, sizeof(rty));
+	obs_data_t *mod = st ? obs_data_get_obj(st, "mod") : NULL;
+	obs_data_array_t *lfos = mod ? obs_data_get_array(mod, "lfos") : NULL;
+	size_t nlfo = lfos ? obs_data_array_count(lfos) : 0;
+	obs_data_array_release(lfos);
+	double bpm = mod ? obs_data_get_double(mod, "bpm") : 0;
+	obs_data_release(mod);
+	int edited = st ? obs_data_get_bool(st, "edited") : -1;
+	obs_data_release(st);
+	obs_data_release(set);
+	if (!(spread > 0.01))
+		snprintf(why, sizeof(why), "routed zoom spread %g over 3 snapshots, want > 0.01", spread);
+	else if (fabs(zoom1 - zoom0) > 1e-9)
+		snprintf(why, sizeof(why), "settings zoom changed %g -> %g under modulation", zoom0, zoom1);
+	else if (nlfo != 4 || fabs(bpm - 120.0) > 1e-6)
+		snprintf(why, sizeof(why), "state mod has %zu lfos at bpm %g, want 4 at 120", nlfo, bpm);
+	else if (edited != 1)
+		snprintf(why, sizeof(why), "edited %d after adding a route, want 1", edited);
+	else if (!routable)
+		snprintf(why, sizeof(why), "state routable does not list zoom and macro3 (or lists u.nosuch)");
+
+	/* saved with its route */
+	char id[256] = "", err[512] = "";
+	if (!*why) {
+		rsave(ps, "LFO Route Test", true, id, sizeof(id), err, sizeof(err));
+		if (!*id)
+			snprintf(why, sizeof(why), "recur_save failed: %s", err);
+	}
+	/* a preset with no routes: no motion, no route left in the settings */
+	if (!*why) {
+		set_preset(ps, "factory/plasma");
+		f = run_frames(ps, 10);
+		frame_free(&f);
+		ui_drain();
+		f = run_frames(ps, 5);
+		frame_free(&f);
+		settings_route(ps, route, sizeof(route));
+		double v;
+		if (*route)
+			snprintf(why, sizeof(why), "after factory/plasma the settings still hold %s", route);
+		else if (st_effective(ps, "zoom", &v))
+			snprintf(why, sizeof(why), "after factory/plasma zoom is still modulated (%g)", v);
+		else if (st_edited(ps) != 0)
+			snprintf(why, sizeof(why), "factory/plasma edited right after applying");
+	}
+	/* the saved preset brings its route back */
+	if (!*why) {
+		set_preset(ps, id);
+		f = run_frames(ps, 10);
+		frame_free(&f);
+		ui_drain();
+		spread = effective_spread(ps, "zoom", 0.15);
+		set = obs_source_get_settings(ps);
+		double amt = obs_data_get_double(set, "mod.1.zoom"), rate = obs_data_get_double(set, "lfo1.rate");
+		obs_data_release(set);
+		if (!(spread > 0.01) || fabs(amt - 1.0) > 1e-6 || fabs(rate - 2.0) > 1e-6)
+			snprintf(why, sizeof(why), "saved preset %s: spread %g, mod.1.zoom %g, lfo1.rate %g", id, spread, amt, rate);
+		else if (st_edited(ps) != 0)
+			snprintf(why, sizeof(why), "saved routed preset edited right after applying");
+	}
+	/* a round-4 preset: unmodulated and not edited */
+	if (!*why) {
+		set_preset(ps, "factory/ink-storm");
+		f = run_frames(ps, 10);
+		frame_free(&f);
+		ui_drain();
+		f = run_frames(ps, 5);
+		frame_free(&f);
+		settings_route(ps, route, sizeof(route));
+		double v;
+		int e = st_edited(ps);
+		if (e != 0)
+			snprintf(why, sizeof(why), "factory/ink-storm edited %d after a routed preset, want 0", e);
+		else if (*route)
+			snprintf(why, sizeof(why), "after factory/ink-storm the settings still hold %s", route);
+		else if (st_effective(ps, "zoom", &v))
+			snprintf(why, sizeof(why), "factory/ink-storm zoom is modulated (%g)", v);
+	}
+	if (*id)
+		rdelete(ps, id);
+	obs_source_release(ps);
+	if (*why)
+		FAILF(c, "%s", why);
+	printf("PASS %s (zoom spread %.4f)\n", c, spread);
+}
+
 /* the properties dialog's Cancel replays the settings from before it opened (clear + update): edits
  * made before then survive, through a chain of preset changes, from a preset and from "(custom)" */
 static void case_preset_cancel(void)
@@ -2599,7 +2786,8 @@ int main(int argc, char **argv)
 		       {"preset_cancel", case_preset_cancel},
 		       {"defaults_cancel", case_defaults_cancel},
 		       {"scene_reload", case_scene_reload},
-		       {"properties_open_dock", case_properties_open_dock}};
+		       {"properties_open_dock", case_properties_open_dock},
+		       {"lfo_routes", case_lfo_routes}};
 	int ran = 0;
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		/* later cases build on default_runs' source */

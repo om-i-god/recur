@@ -147,8 +147,81 @@ static void lerp_n_mismatch(void)
 	rc_valueset_free(&a); rc_valueset_free(&b); rc_valueset_free(&o);
 }
 
+static void lerp_route_fades_in(void)
+{
+	rc_valueset a = {0}, b = {0}, o = {0};
+	set1(&a, "zoom", 1.0f, RC_LERP_FLOAT);
+	set1(&b, "zoom", 1.0f, RC_LERP_FLOAT);
+	set1(&b, "mod.1.zoom", 0.8f, RC_LERP_FLOAT);
+	rc_valueset_lerp(&a, &b, 0.5f, &o);
+	const rc_value *v = rc_valueset_get(&o, "mod.1.zoom");
+	CHECK(v && near(v->v[0], 0.4f), "route fades in: %f", v ? v->v[0] : -1);
+	rc_valueset_free(&a); rc_valueset_free(&b); rc_valueset_free(&o);
+}
+
+static void lerp_route_fades_out(void)
+{
+	rc_valueset a = {0}, b = {0}, o = {0};
+	set1(&a, "zoom", 1.0f, RC_LERP_FLOAT);
+	set1(&a, "mod.1.zoom", 0.8f, RC_LERP_FLOAT);
+	set1(&b, "zoom", 1.0f, RC_LERP_FLOAT);
+	rc_valueset_lerp(&a, &b, 0.5f, &o);
+	const rc_value *v = rc_valueset_get(&o, "mod.1.zoom");
+	CHECK(v && near(v->v[0], 0.4f), "route fades out: %f", v ? v->v[0] : -1);
+	rc_valueset_free(&o);
+	memset(&o, 0, sizeof o);
+	rc_valueset_lerp(&a, &b, 1.0f, &o);
+	v = rc_valueset_get(&o, "mod.1.zoom");
+	CHECK(v && near(v->v[0], 0.0f), "faded out route present at 0");
+	/* other a-only keys are still dropped */
+	set1(&a, "u.gone", 1.0f, RC_LERP_FLOAT);
+	rc_valueset_lerp(&a, &b, 0.5f, &o);
+	CHECK(!rc_valueset_get(&o, "u.gone"), "a-only non-route dropped");
+	rc_valueset_free(&a); rc_valueset_free(&b); rc_valueset_free(&o);
+}
+
+static void differs_absent_route_is_zero(void)
+{
+	rc_valueset p = {0}, c = {0};
+	set1(&p, "zoom", 1.0f, RC_LERP_FLOAT);
+	set1(&p, "mod.2.zoom", 0.0f, RC_LERP_FLOAT);
+	set1(&c, "zoom", 1.0f, RC_LERP_FLOAT);
+	CHECK(rc_valueset_differs(&p, &c, 1e-4f) == 0, "absent route = 0");
+	set1(&p, "mod.2.zoom", 0.3f, RC_LERP_FLOAT);
+	CHECK(rc_valueset_differs(&p, &c, 1e-4f) == 1, "absent route vs 0.3 differs");
+	/* a route only in cur is an edit unless it is 0 */
+	rc_valueset_free(&p);
+	memset(&p, 0, sizeof p);
+	set1(&p, "zoom", 1.0f, RC_LERP_FLOAT);
+	set1(&c, "mod.1.zoom", 0.0f, RC_LERP_FLOAT);
+	CHECK(rc_valueset_differs(&p, &c, 1e-4f) == 0, "cur-only zero route");
+	set1(&c, "mod.1.zoom", 0.5f, RC_LERP_FLOAT);
+	CHECK(rc_valueset_differs(&p, &c, 1e-4f) == 1, "cur-only route is an edit");
+	rc_valueset_free(&p); rc_valueset_free(&c);
+}
+
+static void mod_key_parse(void)
+{
+	int lfo = -1;
+	const char *target = NULL;
+	CHECK(rc_mod_key_parse("mod.3.u.foo", &lfo, &target) == 1 && lfo == 2 && target && !strcmp(target, "u.foo"),
+	      "mod.3.u.foo");
+	CHECK(rc_mod_key_parse("mod.1.zoom", &lfo, &target) == 1 && lfo == 0 && !strcmp(target, "zoom"), "mod.1.zoom");
+	CHECK(rc_mod_key_parse("mod.5.zoom", &lfo, &target) == 0, "lfo 5");
+	CHECK(rc_mod_key_parse("mod.0.zoom", &lfo, &target) == 0, "lfo 0");
+	CHECK(rc_mod_key_parse("mod.1.", &lfo, &target) == 0, "empty target");
+	CHECK(rc_mod_key_parse("mod.12.zoom", &lfo, &target) == 0, "two digits");
+	CHECK(rc_mod_key_parse("modx", &lfo, &target) == 0, "modx");
+	CHECK(rc_mod_key_parse(NULL, &lfo, &target) == 0, "null");
+	CHECK(rc_mod_key_parse("mod.2.x", NULL, NULL) == 1, "null outs");
+}
+
 int main(void)
 {
+	lerp_route_fades_in();
+	lerp_route_fades_out();
+	differs_absent_route_is_zero();
+	mod_key_parse();
 	lerp_aliasing();
 	long_key_rejected();
 	lerp_n_mismatch();

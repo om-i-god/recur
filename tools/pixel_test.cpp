@@ -1,11 +1,18 @@
 /* pixel_test — checks the pixel kit (src/dock/rc_pixel.*): glyph coverage, folding, wrapping, sprites,
- * integer scale, crisp blit. Writes <out>/fonts.png (both fonts, x4) for visual review.
- *   QT_QPA_PLATFORM=offscreen pixel_test [out dir]
+ * integer scale, crisp blit; and the panel's repaint economy under LFO routes (the animation timer runs
+ * only while something on screen moves, and repaints only that). Writes <out>/fonts.png (both fonts, x4).
+ *   QT_QPA_PLATFORM=offscreen pixel_test [out dir] [dock fixtures dir]
  */
+#include "dock/rc_panel.h"
 #include "dock/rc_pixel.h"
 
 #include <QtCore/QDir>
-#include <QtGui/QGuiApplication>
+#include <QtCore/QElapsedTimer>
+#include <QtCore/QFile>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
+#include <QtGui/QMouseEvent>
+#include <QtWidgets/QApplication>
 
 #include <cmath>
 #include <cstdio>
@@ -252,12 +259,141 @@ void writeFonts(const QString &out)
 	check(ok, "fonts_png", out);
 }
 
+/* ------------------------------------------------------------------------------- panel: LFO animation */
+
+void pump(int ms)
+{
+	QElapsedTimer t;
+	t.start();
+	while (t.elapsed() < ms)
+		QApplication::processEvents(QEventLoop::AllEvents, 10);
+}
+
+/* the fixture with only the given routes (key -> amount); every other mod.* value dropped */
+QByteArray withRoutes(const QByteArray &json, const QHash<QString, double> &routes)
+{
+	QJsonObject o = QJsonDocument::fromJson(json).object();
+	QJsonObject v = o.value(QLatin1String("values")).toObject();
+	for (const QString &k : v.keys())
+		if (k.startsWith(QLatin1String("mod.")))
+			v.remove(k);
+	QJsonObject eff;
+	for (auto it = routes.cbegin(); it != routes.cend(); ++it) {
+		v[it.key()] = it.value();
+		const QString target = it.key().section(QLatin1Char('.'), 2);
+		eff[target] = v.value(target).toDouble();
+	}
+	o[QLatin1String("values")] = v;
+	o[QLatin1String("effective")] = eff;
+	return QJsonDocument(o).toJson();
+}
+
+void rightClick(QWidget *w)
+{
+	const QPointF c(w->width() / 2.0, w->height() / 4.0);
+	QMouseEvent press(QEvent::MouseButtonPress, c, w->mapToGlobal(c), Qt::RightButton, Qt::RightButton, Qt::NoModifier);
+	QApplication::sendEvent(w, &press);
+	QMouseEvent rel(QEvent::MouseButtonRelease, c, w->mapToGlobal(c), Qt::RightButton, Qt::NoButton, Qt::NoModifier);
+	QApplication::sendEvent(w, &rel);
+}
+
+void panelAnimation(const QByteArray &mod)
+{
+	using P = RcPanel;
+	/* five pages: ▲ ▼ visit FDBK MACRO PATCH MOD SETUP and wrap */
+	{
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.applyState(withRoutes(mod, {}));
+		QList<int> down, up;
+		for (int i = 0; i < 5; i++) {
+			p.press(P::BtnDown);
+			down << p.tab();
+		}
+		for (int i = 0; i < 5; i++) {
+			p.press(P::BtnUp);
+			up << p.tab();
+		}
+		check(down == QList<int>({P::TabMacros, P::TabPatch, P::TabMod, P::TabSetup, P::TabFeedback}) &&
+			      up == QList<int>({P::TabSetup, P::TabMod, P::TabPatch, P::TabMacros, P::TabFeedback}),
+		      "five_tabs_cycle");
+	}
+	/* no routes, FDBK: no timer, nothing painted for a second */
+	{
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.applyState(withRoutes(mod, {}));
+		p.setTab(P::TabFeedback);
+		pump(100);
+		p.resetPainted();
+		const bool idle0 = !p.animating();
+		pump(1000);
+		check(idle0 && !p.animating() && p.painted().isEmpty(), "idle_no_routes_no_timer",
+		      QString("timer %1 painted %2").arg(p.animating()).arg(p.painted().boundingRect().width()));
+		/* MOD runs the scopes; leaving it (no routes) stops again; hidden never runs */
+		p.setTab(P::TabMod);
+		const bool onMod = p.animating();
+		p.setTab(P::TabFeedback);
+		const bool off = !p.animating();
+		p.setTab(P::TabMod);
+		p.hide();
+		const bool hidden = !p.animating();
+		check(onMod && off && hidden, "mod_page_timer_only_while_shown",
+		      QString("%1 %2 %3").arg(onMod).arg(off).arg(hidden));
+	}
+	/* zoom routed: the timer runs on FDBK and repaints the zoom knob only */
+	{
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.applyState(withRoutes(mod, {{QStringLiteral("mod.2.zoom"), 0.8}}));
+		p.setTab(P::TabFeedback);
+		pump(100);
+		RcControl *zoom = p.control(QStringLiteral("zoom"));
+		RcControl *rot = p.control(QStringLiteral("rotate"));
+		const int z0 = zoom ? zoom->paints() : 0, r0 = rot ? rot->paints() : 0;
+		p.resetPainted();
+		pump(1000);
+		const QRegion painted = p.painted();
+		const bool inside = zoom && QRegion(zoom->geometry()).united(painted) == QRegion(zoom->geometry());
+		check(p.animating() && zoom && zoom->paints() > z0 && rot && rot->paints() == r0 && inside,
+		      "routed_knob_animates_alone",
+		      QString("timer %1 zoom +%2 rotate +%3 inside %4").arg(p.animating()).arg(zoom ? zoom->paints() - z0 : -1)
+			      .arg(rot ? rot->paints() - r0 : -1).arg(inside));
+		/* on MACRO (nothing routed there) the timer stops */
+		p.setTab(P::TabMacros);
+		check(!p.animating(), "timer_stops_without_routed_knob_shown");
+	}
+	/* right-click: a routable knob opens the route popup; a toggle opens nothing */
+	{
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.applyState(withRoutes(mod, {}));
+		p.setTab(P::TabPatch);
+		pump(20);
+		RcControl *toggle = p.control(QStringLiteral("u.thirdRing"));
+		if (toggle)
+			rightClick(toggle);
+		const bool none = toggle && p.routeKey().isEmpty() && p.menu() == P::MenuNone;
+		RcControl *orbit = p.control(QStringLiteral("u.orbit"));
+		if (orbit)
+			rightClick(orbit);
+		const bool opened = orbit && p.routeKey() == QLatin1String("u.orbit") && p.menu() == P::MenuRoute;
+		check(none, "right_click_toggle_opens_nothing");
+		check(opened, "right_click_knob_opens_route", p.routeKey());
+	}
+}
+
 } // namespace
 
 int main(int argc, char **argv)
 {
-	QGuiApplication app(argc, argv);
+	QApplication app(argc, argv);
 	const QString out = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QStringLiteral("pixel_test_png");
+	const QString fixtures = argc > 2 ? QString::fromLocal8Bit(argv[2]) : QStringLiteral("tools/dock_fixtures");
 	glyphCoverage();
 	glyphsDistinct();
 	foldAndWrap();
@@ -266,6 +402,11 @@ int main(int argc, char **argv)
 	scale();
 	blitCrisp();
 	writeFonts(out);
+	QFile mf(fixtures + QStringLiteral("/mod.json"));
+	const QByteArray mod = mf.open(QIODevice::ReadOnly) ? mf.readAll() : QByteArray();
+	check(!mod.isEmpty(), "mod_fixture_found", fixtures);
+	if (!mod.isEmpty())
+		panelAnimation(mod);
 	std::printf("%s\n", g_fail ? "FAILED" : "ALL PASSED");
 	return g_fail ? 1 : 0;
 }

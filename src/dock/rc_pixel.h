@@ -45,6 +45,11 @@ int knobStep(double t); /* 0..31 */
 constexpr int kFaceSize = 20; /* knob, switch and swatch faces are 20x20 */
 const QImage &knobSprite(int step, bool dimmed); /* cached; value ring lit in Darkest (dimmed: Dark) */
 const QImage &switchSprite(bool on, bool dimmed); /* cached */
+/* a knob face's second tick: a 3 px radial mark from the disc out to the ring at `step` (0..31), the
+ * position an LFO moves the knob to (Darkest; dimmed: Dark) */
+void drawModTick(QImage &face, int step, bool dimmed);
+/* a small dial (`size` px, odd): a rimmed disc with a pointer at t (0..1 over 270 degrees, as the knobs) */
+void drawDial(QImage &img, int x, int y, int size, double t);
 
 int scaleFor(QSize viewport);
 void blit(QPainter &p, const QImage &img, QPoint dstDevice, int s);

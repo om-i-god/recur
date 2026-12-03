@@ -48,6 +48,17 @@ void rc_valueset_free(rc_valueset *s)
 	s->count = s->cap = 0;
 }
 
+int rc_mod_key_parse(const char *key, int *lfo, const char **target)
+{
+	if (!key || strncmp(key, "mod.", 4) != 0 || key[4] < '1' || key[4] > '4' || key[5] != '.' || !key[6])
+		return 0;
+	if (lfo)
+		*lfo = key[4] - '1';
+	if (target)
+		*target = key + 6;
+	return 1;
+}
+
 void rc_valueset_lerp(const rc_valueset *a, const rc_valueset *b, float t, rc_valueset *out)
 {
 	if (!out) return;
@@ -62,7 +73,11 @@ void rc_valueset_lerp(const rc_valueset *a, const rc_valueset *b, float t, rc_va
 		const rc_value *vb = &b->items[i];
 		const rc_value *va = rc_valueset_get(a, vb->key);
 		float r[3];
-		if (!va || va->n != vb->n) {
+		if (!va && vb->n == 1 && rc_mod_key_parse(vb->key, NULL, NULL)) {
+			/* a route only in b fades in from amount 0 */
+			r[0] = vb->v[0] * t;
+			r[1] = r[2] = 0.0f;
+		} else if (!va || va->n != vb->n) {
 			memcpy(r, vb->v, sizeof r);
 		} else if (vb->kind == RC_LERP_STEP) {
 			memcpy(r, t >= 0.5f ? vb->v : va->v, sizeof r);
@@ -71,6 +86,14 @@ void rc_valueset_lerp(const rc_valueset *a, const rc_valueset *b, float t, rc_va
 				r[k] = va->v[k] + (vb->v[k] - va->v[k]) * t;
 		}
 		rc_valueset_set(&tmp, vb->key, vb->n, r, vb->kind);
+	}
+	/* a route only in a fades out to amount 0 (and stays, at 0, so the glide's end reads as no route) */
+	for (size_t i = 0; a && i < a->count; i++) {
+		const rc_value *va = &a->items[i];
+		if (va->n != 1 || !rc_mod_key_parse(va->key, NULL, NULL) || rc_valueset_get(b, va->key))
+			continue;
+		float r = va->v[0] * (1.0f - t);
+		rc_valueset_set(&tmp, va->key, 1, &r, RC_LERP_FLOAT);
 	}
 	rc_valueset_free(out);
 	*out = tmp;
@@ -82,9 +105,21 @@ int rc_valueset_differs(const rc_valueset *preset, const rc_valueset *cur, float
 	for (size_t i = 0; i < preset->count; i++) {
 		const rc_value *p = &preset->items[i];
 		const rc_value *c = rc_valueset_get(cur, p->key);
+		if (!c && p->n == 1 && rc_mod_key_parse(p->key, NULL, NULL)) {
+			/* no route in cur = amount 0 */
+			if (fabsf(p->v[0]) > eps) return 1;
+			continue;
+		}
 		if (!c || c->n != p->n) return 1;
 		for (int k = 0; k < p->n; k++)
 			if (fabsf(p->v[k] - c->v[k]) > eps) return 1;
+	}
+	/* a route only in cur (one the preset does not have) differs once it moves anything */
+	for (size_t i = 0; cur && i < cur->count; i++) {
+		const rc_value *c = &cur->items[i];
+		if (c->n == 1 && rc_mod_key_parse(c->key, NULL, NULL) && !rc_valueset_get(preset, c->key) &&
+		    fabsf(c->v[0]) > eps)
+			return 1;
 	}
 	return 0;
 }

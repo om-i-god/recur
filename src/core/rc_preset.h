@@ -19,11 +19,17 @@ void rc_valueset_set(rc_valueset *s, const char *key, int n, const float *v, rc_
 const rc_value *rc_valueset_get(const rc_valueset *s, const char *key);
 void rc_valueset_free(rc_valueset *s);
 /* out = a->b at t in [0,1]; keys only in b take b's value; STEP switches at t >= 0.5.
- * out is replaced (previous contents freed); out may alias a or b. Keys only in a are dropped. */
+ * out is replaced (previous contents freed); out may alias a or b. Keys only in a are dropped.
+ * Route keys (mod.L.<target>) are the exception: one missing on a side counts as amount 0, so a route
+ * fades in (only in b) or out (only in a, kept in out down to 0) over the glide instead of jumping. */
 void rc_valueset_lerp(const rc_valueset *a, const rc_valueset *b, float t, rc_valueset *out);
 /* 1 if any key of `preset` differs from `cur` by more than eps (absolute, per component);
- * a key absent from `cur` counts as differing. Keys only in `cur` are ignored. */
+ * a key absent from `cur` counts as differing. Keys only in `cur` are ignored. Route keys (mod.L.<target>)
+ * absent on either side count as amount 0 there: a route added to or dropped from `cur` is an edit. */
 int rc_valueset_differs(const rc_valueset *preset, const rc_valueset *cur, float eps);
+/* 1 if `key` is a route key "mod.<1-4>.<target>" with a non-empty target: *lfo = 0..3, *target points
+ * into key. 0 otherwise (outputs untouched). */
+int rc_mod_key_parse(const char *key, int *lfo, const char **target);
 /* bitmask over rc_control_id: bit set if `code` references that core control as a whole-word
  * identifier outside comments. */
 unsigned rc_core_usage(const char *code);

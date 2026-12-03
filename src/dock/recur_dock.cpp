@@ -11,6 +11,8 @@
  *   on OBS_FRONTEND_EVENT_EXIT (and a scene's when the dock moves to another scene); signal_handler_
  *   disconnect waits for an emit in flight, so no handler runs after that.
  * - Knob turns write single keys through obs_source_update, coalesced and at most every 16 ms (60 Hz).
+ *   MOD's LFO cells and the route popup write the same way (lfoN.*, bpm, mod.<L>.<key>); TAP calls
+ *   recur_tap. The LFO animation (scopes, routed knobs' ticks) runs in the panel from the polled state.
  * - recur_state is polled every 250 ms (50 ms while the values glide, e.g. a preset morph) and shortly
  *   after each write, only while something shows it: the dock on screen (shown and not tabbed behind
  *   another dock) or the code editor window open.
@@ -103,6 +105,7 @@ public:
 		m_panel->onRevert = [this] { revert(); };
 		m_panel->onDelete = [this] { deletePreset(); };
 		m_panel->onEditCode = [this] { openEditor(); };
+		m_panel->onTap = [this] { tap(); };
 
 		m_poll.setInterval(kPollMs);
 		QObject::connect(&m_poll, &QTimer::timeout, this, [this] { poll(); });
@@ -897,6 +900,19 @@ private:
 			obs_source_release(s);
 		}
 		poll();
+	}
+
+	/* MOD's TAP: the source keeps the taps (recur_tap); the new BPM shows on the poll after */
+	void tap()
+	{
+		flush();
+		if (obs_source_t *s = source()) {
+			calldata_t cd = {};
+			proc_handler_call(obs_source_get_proc_handler(s), "recur_tap", &cd);
+			calldata_free(&cd);
+			obs_source_release(s);
+		}
+		m_afterWrite.start();
 	}
 
 	void deletePreset()

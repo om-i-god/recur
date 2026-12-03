@@ -2,7 +2,8 @@
  * generate -> feedback (ping-pong RGBA16F) -> output at the internal resolution. Presets set the patch,
  * code and values: same code morphs the values, other code crossfades from a snapshot of the last frame
  * while the new patch starts from cleared buffers. The Recur dock plays it through procs (recur_state,
- * recur_save, recur_delete, recur_revert) and obs_source_update.
+ * recur_save, recur_delete, recur_revert, recur_tap) and obs_source_update. Four LFOs move routed controls
+ * on the render path only: modulation never writes the settings.
  *
  * Threads: update, tick and render run on the video thread (create runs update on the UI thread); procs
  * run on the dock's (UI) thread. Settings are written on the UI thread only (rc_queue_settings). What the
@@ -12,6 +13,7 @@
 #include <graphics/graphics.h>
 #include <util/platform.h>
 #include <util/bmem.h>
+#include <util/darray.h>
 #include <util/dstr.h>
 #include <util/threading.h>
 #include <math.h>
@@ -20,6 +22,7 @@
 #include <string.h>
 #include "core/rc_annot.h"
 #include "core/rc_controls.h"
+#include "core/rc_lfo.h"
 #include "core/rc_patch.h"
 #include "core/rc_preset.h"
 #include "core/rc_str.h"
@@ -80,6 +83,12 @@ typedef struct recur_source {
 	rc_uniform_list *ulist; /* the uniforms of `effect` */
 	float uval[RC_MAX_UNIFORMS][3];
 	float base[RC_C_COUNT];
+	/* LFO params and routes, like base/uval: from the settings or a preset's values. mod_routes holds every
+	 * route key (amount in v[0]), dormant ones included: a route to a uniform the patch lacks resolves to
+	 * nothing until a uniform of that name returns */
+	rc_lfo_params lfo_params[RC_LFO_COUNT];
+	float bpm;
+	rc_valueset mod_routes;
 	char *code_seen;  /* last code compiled (good or bad), so unchanged code is not recompiled */
 	char *code_want;  /* latest code applied; an edit compiles once it rests (rc_tick) */
 	char *patch_name; /* `patch` setting last applied */
@@ -114,6 +123,8 @@ typedef struct recur_source {
 	double frame_no; /* a float counter would stall at 2^24 */
 	float last_dt;
 	double hue_phase; /* iHuePhase: Hue Shift accumulated per step, in turns, kept in 0..1 */
+	rc_lfo_state lfo;           /* the LFOs' phases and the beat clock, stepped by tick on the video clock */
+	float lfo_out[RC_LFO_COUNT]; /* their outputs this frame, -1..1 */
 	gs_texrender_t *gen_tr, *in_tr, *fb[2];
 	int fb_read; /* fb[fb_read] holds the latest feedback result */
 	int tw, th;  /* size the texrenders were made for */
@@ -164,6 +175,16 @@ typedef struct recur_source {
 	unsigned pub_ul_gen;       /* the ulist_gen pub_ul was copied at */
 	rc_uniform_list *pub_ul;   /* NULL = no effect yet */
 	rc_valueset pub_live;
+	rc_valueset pub_eff;       /* routed controls' modulated values */
+	rc_lfo_params pub_lfo[RC_LFO_COUNT];
+	float pub_lfo_out[RC_LFO_COUNT];
+	double pub_lfo_cycle[RC_LFO_COUNT];
+	double pub_beat, pub_t;
+	float pub_bpm;
+
+	/* tap tempo (state_mutex): recur_tap's taps; tap_ns = a tap the tick has yet to put on a bar start */
+	rc_tap tap;
+	uint64_t tap_ns;
 } recur_source;
 
 /* ------------------------------------------------------------------------------------------- helpers */
@@ -369,7 +390,86 @@ static long long rc_color_int(const float *v)
 	return c;
 }
 
-/* settings -> values (core controls + `ul`'s uniforms; unset uniforms take their annotation default) */
+/* Route targets: a core control (macros included) or a float/int uniform no macro drives (a macro-bound
+ * uniform moves with its macro; toggles and colours are not routable). Index into base, or RC_C_COUNT +
+ * the uniform's index in `ul`; -1 when `target` is no routable control of `ul`. */
+static int rc_route_target(const rc_uniform_list *ul, const char *target)
+{
+	int c = rc_core_index(target);
+	if (c >= 0)
+		return c;
+	if (!ul || strncmp(target, "u.", 2) != 0)
+		return -1;
+	for (int i = 0; i < ul->count; i++) {
+		const rc_uniform *u = &ul->u[i];
+		if (!strcmp(u->name, target + 2))
+			return !u->macro && (u->type == RC_U_FLOAT || u->type == RC_U_INT) ? RC_C_COUNT + i : -1;
+	}
+	return -1;
+}
+
+static int rc_route_routable(const rc_uniform_list *ul, const char *key)
+{
+	const char *target;
+	return rc_mod_key_parse(key, NULL, &target) && rc_route_target(ul, target) >= 0;
+}
+
+/* the route user values of the settings: those routable over `ul`, or with `all` every one (dormant too) */
+static void rc_routes_from_settings(obs_data_t *st, const rc_uniform_list *ul, int all, rc_valueset *out)
+{
+	for (obs_data_item_t *it = obs_data_first(st); it; obs_data_item_next(&it)) {
+		const char *k = obs_data_item_get_name(it);
+		if (!obs_data_item_has_user_value(it) || obs_data_item_gettype(it) != OBS_DATA_NUMBER ||
+		    !rc_mod_key_parse(k, NULL, NULL) || (!all && !rc_route_routable(ul, k)))
+			continue;
+		float v = rc_clampf((float)obs_data_item_get_double(it), -1.0f, 1.0f);
+		rc_valueset_set(out, k, 1, &v, RC_LERP_FLOAT);
+	}
+}
+
+/* LFO param i of the key table (rc_lfo_key_get) as a value, and back (clamped; STEP keys whole) */
+static float rc_lfo_param_get(const recur_source *f, int i)
+{
+	if (i == 0)
+		return f->bpm;
+	const rc_lfo_params *p = &f->lfo_params[(i - 1) / RC_LK_FIELDS];
+	switch ((i - 1) % RC_LK_FIELDS) {
+	case RC_LK_SHAPE: return (float)p->shape;
+	case RC_LK_RATE: return p->rate_hz;
+	case RC_LK_SYNC: return (float)p->sync;
+	case RC_LK_DIV: return (float)p->div;
+	default: return p->phase;
+	}
+}
+
+static float rc_lfo_key_clamp(const rc_lfo_key *lk, float v)
+{
+	v = rc_clampf(isfinite(v) ? v : lk->def, lk->min, lk->max);
+	return lk->step ? (float)lroundf(v) : v;
+}
+
+static void rc_lfo_param_set(recur_source *f, int i, float v)
+{
+	const rc_lfo_key *lk = rc_lfo_key_get(i);
+	if (!lk)
+		return;
+	v = rc_lfo_key_clamp(lk, v);
+	if (i == 0) {
+		f->bpm = v;
+		return;
+	}
+	rc_lfo_params *p = &f->lfo_params[(i - 1) / RC_LK_FIELDS];
+	switch ((i - 1) % RC_LK_FIELDS) {
+	case RC_LK_SHAPE: p->shape = (int)v; break;
+	case RC_LK_RATE: p->rate_hz = v; break;
+	case RC_LK_SYNC: p->sync = (int)v; break;
+	case RC_LK_DIV: p->div = (int)v; break;
+	default: p->phase = v; break;
+	}
+}
+
+/* settings -> values (core controls + `ul`'s uniforms; unset uniforms take their annotation default; the
+ * LFO params; the routes routable over `ul`) */
 static void rc_values_from_settings(obs_data_t *st, const rc_uniform_list *ul, rc_valueset *out)
 {
 	for (int i = 0; i < RC_C_COUNT; i++) {
@@ -399,6 +499,12 @@ static void rc_values_from_settings(obs_data_t *st, const rc_uniform_list *ul, r
 		rc_valueset_set(out, k.array, 1, v, rc_ukind(u));
 	}
 	dstr_free(&k);
+	for (int i = 0; i < RC_LFO_KEYS; i++) {
+		const rc_lfo_key *lk = rc_lfo_key_get(i);
+		float v = (float)obs_data_get_double(st, lk->key);
+		rc_valueset_set(out, lk->key, 1, &v, lk->step ? RC_LERP_STEP : RC_LERP_FLOAT);
+	}
+	rc_routes_from_settings(st, ul, 0, out);
 }
 
 /* values -> settings user values (`ul` gives the uniforms' kinds) */
@@ -411,14 +517,16 @@ static void rc_values_to_data(const rc_valueset *vs, const rc_uniform_list *ul, 
 			obs_data_set_bool(d, v->key, v->v[0] != 0.0f);
 		else if (u && u->type == RC_U_COLOR && v->n == 3)
 			obs_data_set_int(d, v->key, rc_color_int(v->v));
-		else if (u || rc_core_index(v->key) >= 0)
+		else if (u || rc_core_index(v->key) >= 0 || rc_lfo_key_index(v->key) >= 0 ||
+			 rc_mod_key_parse(v->key, NULL, NULL))
 			obs_data_set_double(d, v->key, v->v[0]);
 	}
 }
 
-/* A preset's complete values: every core control and every uniform of `ul` no macro drives, at its
- * default unless `doc` sets it; clamped to its range, colours 8-bit, ints whole. Keys of `doc` that are
- * no such control are ignored (logged). */
+/* A preset's complete values: every core control, every uniform of `ul` no macro drives and every LFO
+ * param, at its default unless `doc` sets it; clamped to its range, colours 8-bit, ints whole; plus the
+ * routes of `doc` whose target `ul` has (amount -1..1; no route = amount 0, so none is filled in). Keys of
+ * `doc` that are no such control are ignored (logged). */
 static void rc_values_target(const rc_valueset *doc, const rc_uniform_list *ul, rc_valueset *out, const char *id)
 {
 	for (int i = 0; i < RC_C_COUNT; i++) {
@@ -451,6 +559,19 @@ static void rc_values_target(const rc_valueset *doc, const rc_uniform_list *ul, 
 		rc_valueset_set(out, k.array, 1, v, rc_ukind(u));
 	}
 	dstr_free(&k);
+	for (int i = 0; i < RC_LFO_KEYS; i++) {
+		const rc_lfo_key *lk = rc_lfo_key_get(i);
+		const rc_value *pv = rc_valueset_get(doc, lk->key);
+		float v = rc_lfo_key_clamp(lk, pv && pv->n == 1 ? pv->v[0] : lk->def);
+		rc_valueset_set(out, lk->key, 1, &v, lk->step ? RC_LERP_STEP : RC_LERP_FLOAT);
+	}
+	for (size_t i = 0; doc && i < doc->count; i++) {
+		const rc_value *pv = &doc->items[i];
+		if (pv->n != 1 || !isfinite(pv->v[0]) || !rc_route_routable(ul, pv->key))
+			continue;
+		float v = rc_clampf(pv->v[0], -1.0f, 1.0f);
+		rc_valueset_set(out, pv->key, 1, &v, RC_LERP_FLOAT);
+	}
 	for (size_t i = 0; doc && i < doc->count; i++)
 		if (!rc_valueset_get(out, doc->items[i].key))
 			blog(LOG_INFO, "[recur] preset %s: '%s' is not a control of its patch; ignored", id,
@@ -471,9 +592,21 @@ static void rc_values_live(recur_source *f, rc_valueset *out)
 		rc_valueset_set(out, k.array, u->type == RC_U_COLOR ? 3 : 1, f->uval[i], rc_ukind(u));
 	}
 	dstr_free(&k);
+	for (int i = 0; i < RC_LFO_KEYS; i++) {
+		const rc_lfo_key *lk = rc_lfo_key_get(i);
+		float v = rc_lfo_param_get(f, i);
+		rc_valueset_set(out, lk->key, 1, &v, lk->step ? RC_LERP_STEP : RC_LERP_FLOAT);
+	}
+	for (size_t i = 0; i < f->mod_routes.count; i++) {
+		const rc_value *r = &f->mod_routes.items[i];
+		if (rc_route_routable(f->ulist, r->key))
+			rc_valueset_set(out, r->key, 1, r->v, RC_LERP_FLOAT);
+	}
 }
 
-/* sets what the render uses from `vs` (keys it has; graphics context held) */
+/* sets what the render uses from `vs` (keys it has; graphics context held). Every caller passes a
+ * complete set (a preset's values, a morph's blend), so its routes replace the render's: a route it lacks
+ * is no route. */
 static void rc_values_apply(recur_source *f, const rc_valueset *vs)
 {
 	for (int i = 0; i < RC_C_COUNT; i++) {
@@ -490,6 +623,15 @@ static void rc_values_apply(recur_source *f, const rc_valueset *vs)
 				f->uval[i][c] = v->v[c];
 	}
 	dstr_free(&k);
+	for (int i = 0; i < RC_LFO_KEYS; i++) {
+		const rc_value *v = rc_valueset_get(vs, rc_lfo_key_get(i)->key);
+		if (v)
+			rc_lfo_param_set(f, i, v->v[0]);
+	}
+	rc_valueset_free(&f->mod_routes);
+	for (size_t i = 0; i < vs->count; i++)
+		if (vs->items[i].n == 1 && rc_mod_key_parse(vs->items[i].key, NULL, NULL))
+			rc_valueset_set(&f->mod_routes, vs->items[i].key, 1, vs->items[i].v, RC_LERP_FLOAT);
 }
 
 static void rc_valueset_copy(const rc_valueset *from, rc_valueset *to)
@@ -499,11 +641,29 @@ static void rc_valueset_copy(const rc_valueset *from, rc_valueset *to)
 		rc_valueset_set(to, from->items[i].key, from->items[i].n, from->items[i].v, from->items[i].kind);
 }
 
+/* `vals` (from the settings) with a preset's queued values over them. Those are a complete set whose
+ * routes replace the settings' (the write clears them), so a queued set drops every route of `vals`. */
+static void rc_values_overlay(rc_valueset *vals, const rc_valueset *pending)
+{
+	if (!pending->count)
+		return;
+	rc_valueset keep = {0};
+	for (size_t i = 0; i < vals->count; i++)
+		if (!rc_mod_key_parse(vals->items[i].key, NULL, NULL))
+			rc_valueset_set(&keep, vals->items[i].key, vals->items[i].n, vals->items[i].v, vals->items[i].kind);
+	for (size_t i = 0; i < pending->count; i++)
+		rc_valueset_set(&keep, pending->items[i].key, pending->items[i].n, pending->items[i].v,
+				pending->items[i].kind);
+	rc_valueset_free(vals);
+	*vals = keep;
+}
+
 /* a settings write for the UI thread; NULL fields are left as they are */
 typedef struct {
 	obs_weak_source_t *weak;
 	char *code, *err, *input, *patch, *preset;
 	obs_data_t *vals;      /* control values (a preset's), applied over the settings */
+	int clear_routes;      /* unset every route first: a preset's routes replace the old ones */
 	rc_uniform_list *defs; /* the patch uniforms' annotation defaults, for the panel */
 	rc_token *tok;         /* marked done once written, or NULL */
 } rc_settings_task;
@@ -533,6 +693,22 @@ static void rc_settings_task_run(void *param)
 		dstr_free(&k);
 		if (t->err)
 			obs_data_set_string(st, "last_error", t->err);
+		if (t->clear_routes) {
+			/* names first: unsetting while walking the items would free the one in hand */
+			DARRAY(char *) gone;
+			da_init(gone);
+			for (obs_data_item_t *it = obs_data_first(st); it; obs_data_item_next(&it))
+				if (obs_data_item_has_user_value(it) && rc_mod_key_parse(obs_data_item_get_name(it), NULL, NULL))
+				{
+					char *name = bstrdup(obs_data_item_get_name(it));
+					da_push_back(gone, &name);
+				}
+			for (size_t i = 0; i < gone.num; i++) {
+				obs_data_unset_user_value(st, gone.array[i]);
+				bfree(gone.array[i]);
+			}
+			da_free(gone);
+		}
 		if (t->vals)
 			obs_data_apply(st, t->vals);
 		if (t->patch)
@@ -789,6 +965,10 @@ static void rc_read_values(recur_source *f, obs_data_t *st)
 	for (int i = 0; i < RC_C_COUNT; i++)
 		f->base[i] = (float)obs_data_get_double(st, rc_control_def_get((rc_control_id)i)->key);
 	rc_read_uniforms(f, st);
+	for (int i = 0; i < RC_LFO_KEYS; i++)
+		rc_lfo_param_set(f, i, (float)obs_data_get_double(st, rc_lfo_key_get(i)->key));
+	rc_valueset_free(&f->mod_routes);
+	rc_routes_from_settings(st, NULL, 1, &f->mod_routes);
 	f->alpha = obs_data_get_bool(st, "alpha") ? 1.0f : 0.0f;
 	f->alpha_threshold = (float)obs_data_get_double(st, "alpha_threshold");
 	f->alpha_softness = (float)obs_data_get_double(st, "alpha_softness");
@@ -862,9 +1042,7 @@ static void rc_morph_follow(recur_source *f, obs_data_t *st, const rc_valueset *
 {
 	rc_valueset cur = {0};
 	rc_values_from_settings(st, f->ulist, &cur);
-	for (size_t i = 0; i < pending->count; i++)
-		rc_valueset_set(&cur, pending->items[i].key, pending->items[i].n, pending->items[i].v,
-				pending->items[i].kind);
+	rc_values_overlay(&cur, pending);
 	for (size_t i = 0; i < f->morph_to.count; i++) {
 		rc_value *to = &f->morph_to.items[i];
 		const rc_value *c = rc_valueset_get(&cur, to->key);
@@ -876,6 +1054,14 @@ static void rc_morph_follow(recur_source *f, obs_data_t *st, const rc_valueset *
 		if (moved) {
 			memcpy(to->v, c->v, sizeof(to->v));
 			rc_valueset_set(&f->morph_from, to->key, c->n, c->v, c->kind);
+		}
+	}
+	/* a route the target lacks (added mid-morph) joins at its value */
+	for (size_t i = 0; i < cur.count; i++) {
+		const rc_value *c = &cur.items[i];
+		if (rc_mod_key_parse(c->key, NULL, NULL) && !rc_valueset_get(&f->morph_to, c->key)) {
+			rc_valueset_set(&f->morph_to, c->key, c->n, c->v, c->kind);
+			rc_valueset_set(&f->morph_from, c->key, c->n, c->v, c->kind);
 		}
 	}
 	rc_valueset_free(&cur);
@@ -918,10 +1104,7 @@ static void rc_undo_push(recur_source *f, const char *seen, obs_data_t *st)
 	pthread_mutex_lock(&f->state_mutex);
 	u->patch = bstrdup(f->patch_pending ? f->patch_pending : obs_data_get_string(st, "patch"));
 	u->code = bstrdup(f->code_pending ? f->code_pending : obs_data_get_string(st, "code"));
-	for (size_t i = 0; i < f->vals_pending.count; i++) {
-		const rc_value *v = &f->vals_pending.items[i];
-		rc_valueset_set(&u->vals, v->key, v->n, v->v, v->kind);
-	}
+	rc_values_overlay(&u->vals, &f->vals_pending);
 	pthread_mutex_unlock(&f->state_mutex);
 }
 
@@ -942,10 +1125,7 @@ static void rc_undo_push_live(recur_source *f, const char *seen)
 	pthread_mutex_lock(&f->state_mutex);
 	u->patch = bstrdup(f->patch_pending ? f->patch_pending : f->patch_name ? f->patch_name : RC_DEFAULT_PATCH);
 	u->code = bstrdup(f->code_pending ? f->code_pending : f->code_want ? f->code_want : "");
-	for (size_t i = 0; i < f->vals_pending.count; i++) {
-		const rc_value *v = &f->vals_pending.items[i];
-		rc_valueset_set(&u->vals, v->key, v->n, v->v, v->kind);
-	}
+	rc_values_overlay(&u->vals, &f->vals_pending);
 	pthread_mutex_unlock(&f->state_mutex);
 }
 
@@ -1058,10 +1238,12 @@ static int rc_preset_apply(recur_source *f, const char *id, int adopt, int insta
 		t->patch = bstrdup(patch);
 		t->code = bstrdup(code);
 		t->vals = obs_data_create();
+		t->clear_routes = 1; /* the old preset's routes must not move the new one */
 		rc_values_to_data(&play, ul, t->vals);
+		/* already set, exactly; routes are written again, since the old ones are cleared first */
 		for (size_t i = 0; keep && i < play.count; i++)
-			if (obs_data_has_user_value(keep, play.items[i].key))
-				obs_data_erase(t->vals, play.items[i].key); /* already set, exactly */
+			if (obs_data_has_user_value(keep, play.items[i].key) && !rc_mod_key_parse(play.items[i].key, NULL, NULL))
+				obs_data_erase(t->vals, play.items[i].key);
 		t->tok = rc_token_new();
 	}
 	pthread_mutex_lock(&f->state_mutex);
@@ -1272,6 +1454,10 @@ static void rc_defaults(obs_data_t *st)
 	for (int i = 0; i < RC_C_COUNT; i++) {
 		const rc_control_def *d = rc_control_def_get((rc_control_id)i);
 		obs_data_set_default_double(st, d->key, d->def);
+	}
+	for (int i = 0; i < RC_LFO_KEYS; i++) {
+		const rc_lfo_key *lk = rc_lfo_key_get(i);
+		obs_data_set_default_double(st, lk->key, lk->def);
 	}
 }
 
@@ -1513,10 +1699,7 @@ static void rc_now_get(recur_source *f, rc_now *n)
 	pthread_mutex_lock(&f->state_mutex);
 	n->patch = bstrdup(f->patch_pending ? f->patch_pending : obs_data_get_string(st, "patch"));
 	n->code = bstrdup(f->code_pending ? f->code_pending : obs_data_get_string(st, "code"));
-	for (size_t i = 0; i < f->vals_pending.count; i++) {
-		const rc_value *v = &f->vals_pending.items[i];
-		rc_valueset_set(&n->vals, v->key, v->n, v->v, v->kind);
-	}
+	rc_values_overlay(&n->vals, &f->vals_pending);
 	pthread_mutex_unlock(&f->state_mutex);
 	obs_data_release(st);
 }
@@ -1530,7 +1713,8 @@ static void rc_now_free(rc_now *n)
 	rc_valueset_free(&n->live);
 }
 
-/* recur_state(out string json): see the plan's proc table; plus `values` (live) and `snapshots` */
+/* recur_state(out string json): see the plan's proc table; plus `values` (live, LFO params and routes
+ * included), `snapshots`, `mod` (clock + LFOs), `routable` and `effective` (modulated values) */
 static void rc_proc_state(void *data, calldata_t *cd)
 {
 	recur_source *f = data;
@@ -1541,7 +1725,26 @@ static void rc_proc_state(void *data, calldata_t *cd)
 	char *name = f->ps_name ? bstrdup(f->ps_name) : NULL;
 	int edited = id && name &&
 		     (rc_valueset_differs(&f->ps_vals, &now.vals, RC_VALUE_EPS) || !f->ps_code || strcmp(f->ps_code, now.code) != 0);
+	/* the LFOs as the last tick left them: the dock extrapolates from beat/t for its scopes */
+	rc_valueset eff = {0};
+	rc_valueset_copy(&f->pub_eff, &eff);
+	rc_lfo_params lp[RC_LFO_COUNT];
+	float lout[RC_LFO_COUNT];
+	double lcyc[RC_LFO_COUNT];
+	memcpy(lp, f->pub_lfo, sizeof(lp));
+	memcpy(lout, f->pub_lfo_out, sizeof(lout));
+	memcpy(lcyc, f->pub_lfo_cycle, sizeof(lcyc));
+	double beat = f->pub_beat, bt = f->pub_t;
+	float bpm = f->pub_bpm;
+	int lpub = f->pub_ok;
 	pthread_mutex_unlock(&f->state_mutex);
+	if (!lpub) {
+		/* before the first tick: the params the source holds, the clock at zero */
+		memcpy(lp, f->lfo_params, sizeof(lp));
+		memset(lout, 0, sizeof(lout));
+		memset(lcyc, 0, sizeof(lcyc));
+		bpm = f->bpm;
+	}
 	unsigned usage = rc_core_usage(now.code);
 
 	struct dstr j = {0};
@@ -1570,6 +1773,56 @@ static void rc_proc_state(void *data, calldata_t *cd)
 	obs_data_t *mst = obs_source_get_settings(f->self);
 	rc_json_num(&j, obs_data_get_double(mst, "morph"));
 	obs_data_release(mst);
+
+	/* "mod": the clock (bpm, beat at source time t) and each LFO's params, position (cycle) and output */
+	dstr_cat(&j, ",\"mod\":{\"bpm\":");
+	rc_json_num(&j, bpm);
+	dstr_cat(&j, ",\"beat\":");
+	rc_json_num(&j, beat);
+	dstr_cat(&j, ",\"t\":");
+	rc_json_num(&j, bt);
+	dstr_cat(&j, ",\"lfos\":[");
+	for (int i = 0; i < RC_LFO_COUNT; i++) {
+		dstr_catf(&j, "%s{\"shape\":%d,\"rate\":", i ? "," : "", lp[i].shape);
+		rc_json_num(&j, lp[i].rate_hz);
+		dstr_catf(&j, ",\"sync\":%d,\"div\":%d,\"phase\":", lp[i].sync, lp[i].div);
+		rc_json_num(&j, lp[i].phase);
+		dstr_cat(&j, ",\"cycle\":");
+		rc_json_num(&j, lcyc[i] - floor(lcyc[i]));
+		dstr_cat(&j, ",\"value\":");
+		rc_json_num(&j, lout[i]);
+		dstr_cat(&j, "}");
+	}
+	dstr_cat(&j, "]}");
+	/* "routable": the keys a route may target on the running patch, as [{"key": k}] (libobs's JSON reader
+	 * drops arrays of plain strings) */
+	dstr_cat(&j, ",\"routable\":[");
+	for (int i = 0; i < RC_C_COUNT; i++) {
+		dstr_cat(&j, i ? ",{\"key\":" : "{\"key\":");
+		rc_json_str(&j, rc_control_def_get((rc_control_id)i)->key);
+		dstr_cat(&j, "}");
+	}
+	struct dstr rk = {0};
+	for (int i = 0; i < now.ul->count; i++) {
+		const rc_uniform *u = &now.ul->u[i];
+		if (u->macro || (u->type != RC_U_FLOAT && u->type != RC_U_INT))
+			continue;
+		rc_uniform_key(&rk, u);
+		dstr_cat(&j, ",{\"key\":");
+		rc_json_str(&j, rk.array);
+		dstr_cat(&j, "}");
+	}
+	dstr_free(&rk);
+	/* "effective": the modulated value of each routed control (the knob's second tick) */
+	dstr_cat(&j, "],\"effective\":{");
+	for (size_t i = 0; i < eff.count; i++) {
+		if (i)
+			dstr_cat(&j, ",");
+		rc_json_key(&j, eff.items[i].key);
+		rc_json_num(&j, eff.items[i].v[0]);
+	}
+	dstr_cat(&j, "}");
+	rc_valueset_free(&eff);
 
 	dstr_cat(&j, ",\"core\":[");
 	for (int i = 0; i < RC_C_MACRO1; i++) {
@@ -1757,6 +2010,28 @@ static void rc_proc_revert(void *data, calldata_t *cd)
 	obs_source_update(f->self, NULL);
 }
 
+/* recur_tap(): a tap of the dock's TAP cell. Two or more taps less than 2 s apart set `bpm` (the mean of the
+ * last four intervals), written like a knob edit; every tap also puts the beat clock on a bar start at
+ * the tap (tick), so bar-length LFOs line up with the music. Taps are timed on the wall clock here, on
+ * the caller's thread, so a slow frame does not skew them. */
+static void rc_proc_tap(void *data, calldata_t *cd)
+{
+	(void)cd;
+	recur_source *f = data;
+	uint64_t now = os_gettime_ns();
+	float bpm = 0.0f;
+	pthread_mutex_lock(&f->state_mutex);
+	int ok = rc_tap_add(&f->tap, (double)now / 1e9, &bpm);
+	f->tap_ns = now;
+	pthread_mutex_unlock(&f->state_mutex);
+	if (ok) {
+		obs_data_t *d = obs_data_create();
+		obs_data_set_double(d, "bpm", round(bpm * 10.0) / 10.0);
+		obs_source_update(f->self, d);
+		obs_data_release(d);
+	}
+}
+
 static void *rc_create(obs_data_t *settings, obs_source_t *source)
 {
 	recur_source *f = bzalloc(sizeof(*f));
@@ -1773,6 +2048,9 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 		blog(LOG_WARNING, "[recur] missing data/patch/*.effect files");
 	f->res = 720;
 	rc_compute_size(f);
+	rc_lfo_init(&f->lfo, (unsigned)(os_gettime_ns() ^ (uintptr_t)f));
+	for (int i = 0; i < RC_LFO_KEYS; i++)
+		rc_lfo_param_set(f, i, rc_lfo_key_get(i)->def);
 	f->creating = 1;
 	rc_update(f, settings);
 	f->creating = 0;
@@ -1783,6 +2061,7 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 			 rc_proc_save, f);
 	proc_handler_add(ph, "void recur_delete(in string id, out bool ok)", rc_proc_delete, f);
 	proc_handler_add(ph, "void recur_revert()", rc_proc_revert, f);
+	proc_handler_add(ph, "void recur_tap()", rc_proc_tap, f);
 	return f;
 }
 
@@ -1831,6 +2110,8 @@ static void rc_destroy(void *data)
 	bfree(f->preset_seen);
 	rc_valueset_free(&f->vals_pending);
 	rc_valueset_free(&f->pub_live);
+	rc_valueset_free(&f->pub_eff);
+	rc_valueset_free(&f->mod_routes);
 	bfree(f->pub_ul);
 	rc_preset_state_set(f, NULL, NULL, NULL, NULL, NULL, NULL);
 	rc_valueset_free(&f->ps_vals);
@@ -1961,15 +2242,89 @@ static void rc_check_ui(recur_source *f)
 		blog(LOG_WARNING, "[recur] no UI task ran: settings are not written in this host");
 }
 
+/* The values the shaders get: base and the uniforms plus each route's LFO motion (rc_mod_apply: clamped
+ * to the control's range, ints whole). Routes whose target the patch lacks are dormant; at most
+ * RC_MOD_MAX_ROUTES non-zero routes act. routed[i] (optional) is set for each moved control (index as
+ * rc_route_target). Modulation never touches base/uval or the settings. */
+static void rc_modulated(const recur_source *f, float mb[RC_C_COUNT], float mu[RC_MAX_UNIFORMS],
+			 unsigned char *routed)
+{
+	enum { N = RC_C_COUNT + RC_MAX_UNIFORMS };
+	float amt[N][RC_LFO_COUNT];
+	unsigned char hit[N];
+	memcpy(mb, f->base, sizeof(f->base));
+	for (int i = 0; i < RC_MAX_UNIFORMS; i++)
+		mu[i] = f->uval[i][0];
+	memset(hit, 0, sizeof(hit));
+	if (routed)
+		memset(routed, 0, N);
+	int n = 0;
+	for (size_t i = 0; i < f->mod_routes.count && n < RC_MOD_MAX_ROUTES; i++) {
+		const rc_value *r = &f->mod_routes.items[i];
+		int lfo;
+		const char *target;
+		float a = rc_clampf(r->v[0], -1.0f, 1.0f);
+		if (fabsf(a) < 1e-6f || !rc_mod_key_parse(r->key, &lfo, &target))
+			continue;
+		int t = rc_route_target(f->ulist, target);
+		if (t < 0)
+			continue;
+		if (!hit[t]) {
+			hit[t] = 1;
+			memset(amt[t], 0, sizeof(amt[t]));
+		}
+		amt[t][lfo] += a;
+		n++;
+	}
+	for (int t = 0; t < N; t++) {
+		if (!hit[t])
+			continue;
+		if (t < RC_C_COUNT) {
+			const rc_control_def *d = rc_control_def_get((rc_control_id)t);
+			mb[t] = rc_mod_apply(mb[t], d->min, d->max, 0, f->lfo_out, amt[t]);
+		} else {
+			const rc_uniform *u = &f->ulist->u[t - RC_C_COUNT];
+			if (!(u->max > u->min))
+				continue; /* no range to move within */
+			mu[t - RC_C_COUNT] = rc_mod_apply(mu[t - RC_C_COUNT], u->min, u->max, u->type == RC_U_INT, f->lfo_out, amt[t]);
+		}
+		if (routed)
+			routed[t] = 1;
+	}
+}
+
 /* (tick) what recur_state reads: the values rendered now and the running uniforms. This thread is the
  * only writer of base/uval/ulist, so reading them here needs no graphics lock. */
 static void rc_publish(recur_source *f)
 {
-	rc_valueset live = {0};
+	rc_valueset live = {0}, eff = {0};
 	rc_values_live(f, &live);
+	float mb[RC_C_COUNT], mu[RC_MAX_UNIFORMS];
+	unsigned char routed[RC_C_COUNT + RC_MAX_UNIFORMS];
+	rc_modulated(f, mb, mu, routed);
+	struct dstr k = {0};
+	for (int t = 0; t < RC_C_COUNT + RC_MAX_UNIFORMS; t++) {
+		if (!routed[t])
+			continue;
+		if (t < RC_C_COUNT) {
+			rc_valueset_set(&eff, rc_control_def_get((rc_control_id)t)->key, 1, &mb[t], RC_LERP_FLOAT);
+		} else {
+			rc_uniform_key(&k, &f->ulist->u[t - RC_C_COUNT]);
+			rc_valueset_set(&eff, k.array, 1, &mu[t - RC_C_COUNT], RC_LERP_FLOAT);
+		}
+	}
+	dstr_free(&k);
 	pthread_mutex_lock(&f->state_mutex);
 	rc_valueset_free(&f->pub_live);
 	f->pub_live = live;
+	rc_valueset_free(&f->pub_eff);
+	f->pub_eff = eff;
+	memcpy(f->pub_lfo, f->lfo_params, sizeof(f->pub_lfo));
+	memcpy(f->pub_lfo_out, f->lfo_out, sizeof(f->pub_lfo_out));
+	memcpy(f->pub_lfo_cycle, f->lfo.phase, sizeof(f->pub_lfo_cycle));
+	f->pub_beat = f->lfo.beat;
+	f->pub_t = f->time;
+	f->pub_bpm = f->lfo.bpm;
 	if (!f->pub_ok || f->pub_ul_gen != f->ulist_gen) {
 		bfree(f->pub_ul);
 		f->pub_ul = f->ulist ? bmemdup(f->ulist, sizeof(*f->ulist)) : NULL;
@@ -2023,6 +2378,21 @@ static void rc_tick(void *data, float seconds)
 		if (t >= 1.0)
 			rc_morph_stop(f);
 	}
+	/* the LFOs, after the morph (it may change their params): a tap puts the beat on a bar start, so
+	 * the tap is beat 1 (the beat at the tap moves up to the next whole bar) */
+	pthread_mutex_lock(&f->state_mutex);
+	uint64_t tap = f->tap_ns;
+	f->tap_ns = 0;
+	pthread_mutex_unlock(&f->state_mutex);
+	if (tap) {
+		uint64_t now = os_gettime_ns();
+		double ago = now > tap ? (double)(now - tap) / 1e9 : 0.0;
+		double b = f->lfo.beat - ago * (double)f->bpm / 60.0;
+		f->lfo.beat += ceil(b / 4.0) * 4.0 - b;
+	}
+	rc_lfo_step(&f->lfo, f->lfo_params, f->bpm, seconds);
+	for (int i = 0; i < RC_LFO_COUNT; i++)
+		f->lfo_out[i] = rc_lfo_value(&f->lfo, &f->lfo_params[i], i);
 	rc_publish(f);
 }
 
@@ -2070,7 +2440,10 @@ static void rc_set_uniforms(recur_source *f, gs_effect_t *e, int w, int h, gs_te
 			    gs_texture_t *in)
 {
 	float dt = f->last_dt;
-	rc_frame_controls fc = rc_controls_for_frame(f->base, dt);
+	/* modulated copies; dt scaling applies to the modulated value */
+	float mb[RC_C_COUNT], mu[RC_MAX_UNIFORMS];
+	rc_modulated(f, mb, mu, NULL);
+	rc_frame_controls fc = rc_controls_for_frame(mb, dt);
 	set_tex(e, "prevTex", prev);
 	set_tex(e, "genTex", gen);
 	set_tex(e, "inputTex", in);
@@ -2096,7 +2469,12 @@ static void rc_set_uniforms(recur_source *f, gs_effect_t *e, int w, int h, gs_te
 		gs_effect_set_vec2(p, &v);
 	}
 	set_f(e, "iFrame", (float)f->frame_no);
-	static const char *const zero[] = {"iLevel", "iBass", "iMid", "iHigh", "iOnset", "lfo1", "lfo2", "lfo3", "lfo4"};
+	for (int i = 0; i < RC_LFO_COUNT; i++) {
+		snprintf(name, sizeof(name), "lfo%d", i + 1);
+		set_f(e, name, f->lfo_out[i]);
+	}
+	/* audio is a later round */
+	static const char *const zero[] = {"iLevel", "iBass", "iMid", "iHigh", "iOnset"};
 	for (size_t i = 0; i < sizeof(zero) / sizeof(zero[0]); i++)
 		set_f(e, zero[i], 0.0f);
 	/* transparency is the host's job: patches never handle alpha */
@@ -2124,7 +2502,7 @@ static void rc_set_uniforms(recur_source *f, gs_effect_t *e, int w, int h, gs_te
 			else
 				gs_effect_set_float(up, f->uval[i][0] != 0.0f ? 1.0f : 0.0f);
 		} else {
-			float v = rc_uniform_value(u, f->uval[i][0], fc.macro);
+			float v = rc_uniform_value(u, mu[i], fc.macro);
 			if (info.type == GS_SHADER_PARAM_INT)
 				gs_effect_set_int(up, (int)lroundf(v));
 			else
@@ -2363,7 +2741,9 @@ static void rc_render(void *data, gs_effect_t *unused)
 		f->pending_dt = 0.0;
 		f->last_dt = dt < 0.0f ? 0.0f : dt > 0.1f ? 0.1f : dt;
 		/* the knob sets the speed, never the phase: turning it changes how fast the hue moves, never where it is */
-		f->hue_phase += (double)f->base[RC_C_HUESHIFT] * 60.0 * f->last_dt;
+		float mb[RC_C_COUNT], mu[RC_MAX_UNIFORMS];
+		rc_modulated(f, mb, mu, NULL);
+		f->hue_phase += (double)mb[RC_C_HUESHIFT] * 60.0 * f->last_dt;
 		f->hue_phase -= floor(f->hue_phase);
 
 		gs_texture_t *prev = gs_texrender_get_texture(f->fb[f->fb_read]);
