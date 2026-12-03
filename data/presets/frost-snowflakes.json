@@ -1,0 +1,22 @@
+{
+  "name": "Frost — Snowflakes",
+  "patch": "frost.glsl",
+  "values": {
+    "macro1": 0.6,
+    "macro2": 1.0,
+    "macro3": 0.3,
+    "macro4": 0.35,
+    "macro5": 0.6,
+    "macro6": 0.3,
+    "macro7": 0.8,
+    "macro8": 0.4,
+    "u.crystalSize": 24,
+    "u.crystalLife": 8,
+    "u.edgeFrost": 0.0,
+    "u.sceneHue": 0.55
+  },
+  "tags": [
+    "simulation",
+    "nature"
+  ]
+}

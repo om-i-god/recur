@@ -1,0 +1,31 @@
+{
+  "name": "Horizon — Night Drive",
+  "patch": "horizon.glsl",
+  "values": {
+    "macro1": 0.8,
+    "macro2": 0.6,
+    "macro3": 0.5,
+    "macro4": 0.4,
+    "macro5": 0.5,
+    "macro6": 0.6,
+    "macro7": 0.7,
+    "macro8": 0.8,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.04,
+    "u.roadBend": 0.4,
+    "mod.1.u.roadBend": 0.4,
+    "lfo2.shape": 1,
+    "lfo2.sync": 1,
+    "lfo2.div": 3,
+    "bpm": 120,
+    "mod.2.macro1": 0.2,
+    "lfo3.shape": 0,
+    "lfo3.rate": 0.02,
+    "mod.3.macro5": 0.15
+  },
+  "tags": [
+    "retro",
+    "landscape",
+    "moving"
+  ]
+}

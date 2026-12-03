@@ -1,0 +1,20 @@
+{
+  "name": "Horizon — Dawn",
+  "patch": "horizon.glsl",
+  "values": {
+    "macro1": 0.2,
+    "macro2": 0.3,
+    "macro3": 0.65,
+    "macro4": 0.9,
+    "macro5": 0.35,
+    "macro6": 0.3,
+    "macro7": 1.0,
+    "macro8": 0.4,
+    "u.roadBend": 0.0,
+    "u.stars": 0.1
+  },
+  "tags": [
+    "retro",
+    "landscape"
+  ]
+}

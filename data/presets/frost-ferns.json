@@ -1,0 +1,25 @@
+{
+  "name": "Frost — Window Ferns",
+  "patch": "frost.glsl",
+  "values": {
+    "macro1": 0.8,
+    "macro2": 0.0,
+    "macro3": 1.0,
+    "macro4": 0.8,
+    "macro5": 0.5,
+    "macro6": 0.6,
+    "macro7": 0.5,
+    "macro8": 0.6,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.05,
+    "mod.1.macro5": 0.25,
+    "lfo2.shape": 1,
+    "lfo2.rate": 0.02,
+    "mod.2.macro7": 0.4
+  },
+  "tags": [
+    "simulation",
+    "nature",
+    "moving"
+  ]
+}

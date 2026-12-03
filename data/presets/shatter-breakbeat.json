@@ -1,0 +1,25 @@
+{
+  "name": "Shatter — Breakbeat",
+  "patch": "shatter.glsl",
+  "values": {
+    "macro1": 0.6,
+    "macro2": 1.0,
+    "macro3": 1.0,
+    "macro4": 0.4,
+    "macro5": 1.0,
+    "macro6": 0.8,
+    "macro7": 0.2,
+    "macro8": 0.3,
+    "u.crackSpeed": 1.0,
+    "lfo1.shape": 3,
+    "lfo1.sync": 1,
+    "lfo1.div": 5,
+    "bpm": 120,
+    "mod.1.macro5": -0.4
+  },
+  "tags": [
+    "glitch",
+    "input",
+    "moving"
+  ]
+}
