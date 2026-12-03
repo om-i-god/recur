@@ -13,7 +13,8 @@
  * before its snap (preset_<stem>.ppm); RECUR_PRESET_ONLY=text limits it to the ids containing text;
  * RECUR_STATE_DUMP=1 also writes each preset's raw recur_state JSON to <out_dir>/state_<stem>.json (the dock
  * preview's fixtures). RECUR_PATCH_ONLY=<id>[,<id>...] limits all_patches to those patches (shipped or not; input
- * patches among them also run with the test picture). RECUR_NO_BUDGET=1 skips the 8 ms frame budget (a software GPU, or OBS running alongside):
+ * patches among them also run with the test picture); RECUR_INPUT_MIX=<0..1> sets Input Mix for those input runs
+ * (default 0.5). RECUR_NO_BUDGET=1 skips the 8 ms frame budget (a software GPU, or OBS running alongside):
  * every patch must still compile, render and move. On a software GPU (D3D11 on the Microsoft Basic Render
  * Driver / WARP, or RECUR_SOFTWARE_GPU=1) the frame-rate-dependent checks print SKIP: hue_phase, and
  * dark_input's datamosh smear and slitscan history (its seeding is still checked).
@@ -1152,7 +1153,7 @@ static int run_patch(const char *name, const char *input, const char *snap, doub
 	obs_data_set_int(s, "res", 720);
 	if (input) {
 		obs_data_set_string(s, "input_source", input);
-		obs_data_set_double(s, "inputMix", 0.5);
+		obs_data_set_double(s, "inputMix", getenv("RECUR_INPUT_MIX") ? atof(getenv("RECUR_INPUT_MIX")) : 0.5);
 	}
 	obs_source_t *ps = obs_source_create("recur_source", "patch_under_test", s, NULL);
 	obs_data_release(s);
@@ -1312,7 +1313,13 @@ static void case_all_patches(void)
 	} shipped[] = {{"default", 0},  {"kali", 0},     {"warp", 0},     {"mirror", 1},     {"reaction", 0},
 		       {"marble", 0},   {"truchet", 0},  {"cells", 0},    {"plasma", 0},     {"tunnel", 0},
 		       {"flame", 0},    {"julia", 0},    {"datamosh", 1}, {"slitscan", 1},   {"pixelsort", 1},
-		       {"crt", 1},      {"ink", 0},      {"hyperspace", 0}, {"chrome", 0},   {"mandala", 0}};
+		       {"crt", 1},      {"ink", 0},      {"hyperspace", 0}, {"chrome", 0},   {"mandala", 0},
+		       {"aurora", 0}, {"caustics", 0}, {"lightning", 0}, {"dunes", 0}, {"harmonograph", 0},
+		       {"edgeglow", 1}, {"vector", 0}, {"lattice", 0}, {"hyperbolic", 0}, {"moire", 0},
+		       {"dither", 0}, {"echo", 1}, {"lavalamp", 0}, {"galaxy", 0}, {"topo", 0},
+		       {"circuit", 0}, {"waves", 0}, {"thermal", 1}, {"life", 0}, {"fireworks", 0},
+		       {"bokeh", 0}, {"horizon", 0}, {"frost", 0}, {"shatter", 1}, {"branch", 0},
+		       {"ribbons", 0}, {"halftone", 1}, {"ascii", 1}, {"rain", 1}, {"prism", 1}};
 	const size_t n_shipped = sizeof(shipped) / sizeof(shipped[0]);
 	/* RECUR_PATCH_ONLY=<id>[,<id>...]: only those patches (shipped or not); no missing-patch check */
 	const char *only = getenv("RECUR_PATCH_ONLY");

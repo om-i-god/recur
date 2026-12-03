@@ -24,8 +24,11 @@ command -v ffmpeg >/dev/null 2>&1 || {
 }
 
 PATCHES=${RECUR_CONTACT_PATCHES:-"default kali warp mirror reaction marble truchet cells plasma tunnel flame julia datamosh slitscan
-pixelsort crt ink hyperspace chrome mandala"}
-INPUT_PATCHES=${RECUR_CONTACT_INPUT-"mirror datamosh slitscan pixelsort crt"}
+pixelsort crt ink hyperspace chrome mandala aurora caustics lightning dunes harmonograph edgeglow vector lattice
+hyperbolic moire dither echo lavalamp galaxy topo circuit waves thermal life fireworks bokeh horizon frost shatter branch
+ribbons halftone ascii rain prism"}
+INPUT_PATCHES=${RECUR_CONTACT_INPUT-"mirror datamosh slitscan pixelsort crt edgeglow echo thermal shatter halftone ascii rain
+prism"}
 TW=320
 TH=180
 COLS=5
