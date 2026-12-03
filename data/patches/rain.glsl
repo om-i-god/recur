@@ -52,8 +52,9 @@ vec4 generate(vec2 uv)
 	// a hot sky: violet overhead to pink and orange at the horizon, with a low sun
 	vec3 c = mix(hsv2rgb(vec3(fract(cityPalette + 0.04), 0.9, 1.0)), hsv2rgb(vec3(fract(cityPalette + 0.25), 0.85, 0.75)), smoothstep(0.25, 1.0, p.y));
 	c += hsv2rgb(vec3(fract(cityPalette + 0.62), 0.5, 1.0)) * exp(-length((p - vec2(asp * 0.62, 0.42)) * vec2(1.0, 1.4)) * 7.0);
-	// two rows of towers, the near row taller, with lit windows
-	for (int r = 0; r < 2; r++) {
+	// two rows of towers, the near row taller, with lit windows; a near tower covers the far row
+	// completely, so the near row is tried first and the far one only where it misses
+	for (int r = 1; r >= 0; r--) {
 		float fr = float(r);
 		float bw = 0.09 - 0.03 * fr;
 		float bx = floor(p.x / bw + fr * 0.5);
@@ -63,27 +64,36 @@ vec4 generate(vec2 uv)
 			vec3 wall = hsv2rgb(vec3(fract(cityPalette + 0.2 + 0.08 * hb), 0.75, 0.32 + 0.18 * fr));
 			vec2 wcell = floor(vec2(p.x / (bw * 0.34), p.y / 0.055));
 			vec2 wf = fract(vec2(p.x / (bw * 0.34), p.y / 0.055));
-			float lit = step(0.4, rn_hash(wcell + floor(t * 0.15 + rn_hash(wcell) * 5.0) * 0.37));
 			float win = step(0.25, wf.x) * step(wf.x, 0.75) * step(0.3, wf.y) * step(wf.y, 0.8);
-			vec3 wcol = hsv2rgb(vec3(fract(cityPalette + 0.62 + 0.35 * step(0.7, rn_hash(wcell * 1.3))), 0.85, 1.0));
-			c = wall + wcol * win * lit * 1.1;
-			// a neon sign on some towers
-			float sg = step(0.55, hb);
+			c = wall;
+			// (only the window panes need their light worked out)
+			if (win > 0.0) {
+				float lit = step(0.4, rn_hash(wcell + floor(t * 0.15 + rn_hash(wcell) * 5.0) * 0.37));
+				vec3 wcol = hsv2rgb(vec3(fract(cityPalette + 0.62 + 0.35 * step(0.7, rn_hash(wcell * 1.3))), 0.85, 1.0));
+				c += wcol * lit * 1.1;
+			}
+			// a neon sign on some towers (a ring that never reaches more than 0.04 from its centre line)
 			vec2 sp = vec2(fract(p.x / bw) - 0.5, p.y - top + 0.08);
-			float sign = smoothstep(0.012, 0.0, abs(length(sp * vec2(1.0, 1.6)) - 0.22 * bw / 0.09 * 0.12)) * sg;
-			c += hsv2rgb(vec3(fract(cityPalette + 0.45 + hb), 0.8, 1.0)) * sign * (0.7 + 0.3 * sin(t * 3.0 + bx));
+			if (hb >= 0.55 && abs(sp.y) < 0.04) {
+				float sign = smoothstep(0.012, 0.0, abs(length(sp * vec2(1.0, 1.6)) - 0.22 * bw / 0.09 * 0.12));
+				c += hsv2rgb(vec3(fract(cityPalette + 0.45 + hb), 0.8, 1.0)) * sign * (0.7 + 0.3 * sin(t * 3.0 + bx));
+			}
+			break;
 		}
 	}
 	// the street: passing car lights, red one way and white-gold the other
-	float street = smoothstep(0.1, 0.08, p.y);
-	c = mix(c, hsv2rgb(vec3(fract(cityPalette + 0.15), 0.6, 0.3)), street);
-	for (int k = 0; k < 6; k++) {
-		float fk = float(k);
-		float dir = fk < 3.0 ? 1.0 : -1.0;
-		float x = fract(rn_hash(vec2(fk, 2.0)) + dir * t * (0.05 + 0.04 * rn_hash(vec2(fk, 5.0)))) * (asp + 0.4) - 0.2;
-		vec2 d = (p - vec2(x, 0.05 + 0.03 * step(0.0, dir))) * vec2(1.0, 3.0);
-		vec3 lc = dir > 0.0 ? vec3(1.0, 0.15, 0.2) : vec3(1.0, 0.9, 0.6);
-		c += lc * exp(-dot(d, d) * 2500.0) * 2.0;
+	// (the street and its car lights sit below y = 0.1; the lights' glow is gone by 0.14)
+	if (p.y < 0.14) {
+		float street = smoothstep(0.1, 0.08, p.y);
+		c = mix(c, hsv2rgb(vec3(fract(cityPalette + 0.15), 0.6, 0.3)), street);
+		for (int k = 0; k < 6; k++) {
+			float fk = float(k);
+			float dir = fk < 3.0 ? 1.0 : -1.0;
+			float x = fract(rn_hash(vec2(fk, 2.0)) + dir * t * (0.05 + 0.04 * rn_hash(vec2(fk, 5.0)))) * (asp + 0.4) - 0.2;
+			vec2 d = (p - vec2(x, 0.05 + 0.03 * step(0.0, dir))) * vec2(1.0, 3.0);
+			vec3 lc = dir > 0.0 ? vec3(1.0, 0.15, 0.2) : vec3(1.0, 0.9, 0.6);
+			c += lc * exp(-dot(d, d) * 2500.0) * 2.0;
+		}
 	}
 	return vec4(c, 1.0);
 }
@@ -139,6 +149,11 @@ vec3 rn_beads(vec2 uv, float clear)
 	vec2 p = vec2(uv.x * asp, uv.y) * 34.0;
 	vec2 cell = floor(p);
 	vec2 f = fract(p) - 0.5;
+	float fogged = 1.0 - clear;
+	float show = step(rn_hash(cell + 9.1), mix(0.1, 0.8, condensation) * mix(0.2, 1.0, fogged));
+	// most cells hold no bead: stop before working one out
+	if (show <= 0.0)
+		return vec3(0.0);
 	float h1 = rn_hash(cell);
 	float h2 = rn_hash(cell + 5.3);
 	vec2 o = (vec2(h1, h2) - 0.5) * 0.5;
@@ -146,8 +161,6 @@ vec3 rn_beads(vec2 uv, float clear)
 	float life = fract(iTime * 0.06 + h1 * 3.0 + h2);
 	float big = step(0.93, h2);
 	float r = mix(0.08, 0.22, h1 * h1) * (1.0 + 1.2 * big) * smoothstep(0.0, 0.03, life) * step(life, 0.97);
-	float fogged = 1.0 - clear;
-	float show = step(rn_hash(cell + 9.1), mix(0.1, 0.8, condensation) * mix(0.2, 1.0, fogged));
 	vec2 d = (f - o) / max(r, 1e-3);
 	float m = smoothstep(1.0, 0.7, length(d)) * show * step(0.001, r);
 	return vec3(d, m);
@@ -172,13 +185,15 @@ vec4 feedback(vec2 uv)
 	clear *= pow(mix(1.0, decay, mix(0.15, 1.0, fogReturn)), f60);
 	vec4 d = rn_drops(uv, input(uv).a * inputFeed);
 	clear = max(clear, smoothstep(0.0, 0.6, d.z) * 0.95);
-	return vec4(clear, 0.5, 0.0, 1.0);
+	// b = this frame's drop mask, so the output works the drops out only where there is one
+	return vec4(clear, 0.5, d.z, 1.0);
 }
 
 vec4 output(vec2 uv)
 {
 	vec2 res = iResolution;
-	float clear = prev(uv).r;
+	vec4 glass = prev(uv);
+	float clear = glass.r;
 	float asp = res.x / res.y;
 	// the scene through fogged glass: blurred (a golden-angle disc) and misted
 	float rad = mix(4.0, 26.0, fog) * res.y / 720.0;
@@ -186,11 +201,13 @@ vec4 output(vec2 uv)
 	// each pixel turns the disc by its own random angle: a smooth, frosted blur, never stepped
 	float spin = rn_hash(uv * res) * 6.28318;
 	float feedA = input(uv).a * inputFeed;
+	// one sin / cos per pixel: the taps step round by the golden angle (cos, sin of 2.39996)
+	vec2 dir = vec2(cos(spin), sin(spin));
 	for (int i = 0; i < 7; i++) {
 		float fi = float(i);
-		float a = fi * 2.39996 + spin;
 		float rr = sqrt((fi + 0.5) / 7.0) * rad;
-		vec2 bu = uv + vec2(cos(a), sin(a)) * rr / res;
+		vec2 bu = uv + dir * rr / res;
+		dir = vec2(-0.737367 * dir.x - 0.675493 * dir.y, 0.675493 * dir.x - 0.737367 * dir.y);
 		// one texture per tap where the source is plainly the input or plainly the built-in scene
 		if (feedA < 0.01)
 			blur += gen(bu).rgb;
@@ -224,9 +241,11 @@ vec4 output(vec2 uv)
 		float across = abs(fract(sp.x / sw) - 0.5) * 2.0;
 		float streak = smoothstep(0.0, 0.8, along) * smoothstep(1.0, 0.94, along) * smoothstep(0.75, 0.3, across) * step(sh1, mix(0.15, 0.75, rainAmt));
 		// a thin lens: the picture bent aside and darkened at its sides, a bright glint down its core
-		vec3 sc = rn_source(uv + vec2(0.012 * (1.0 + refraction), -0.02)) * mix(0.45, 1.3, smoothstep(0.7, 0.2, across));
-		sc += vec3(0.6) * glint * smoothstep(0.35, 0.0, across) * smoothstep(0.3, 1.0, along);
-		c = mix(c, sc, streak * feedA);
+		if (streak > 0.0) {
+			vec3 sc = rn_source(uv + vec2(0.012 * (1.0 + refraction), -0.02)) * mix(0.45, 1.3, smoothstep(0.7, 0.2, across));
+			sc += vec3(0.6) * glint * smoothstep(0.35, 0.0, across) * smoothstep(0.3, 1.0, along);
+			c = mix(c, sc, streak * feedA);
+		}
 	}
 	// small beads: tiny lenses, each showing a nudged bit of the scene
 	vec3 b = rn_beads(uv, clear);
@@ -237,7 +256,7 @@ vec4 output(vec2 uv)
 		c = mix(c, bc, b.z);
 	}
 	// the running drops: lenses that show the scene sharp, flipped and shrunk
-	vec4 d = rn_drops(uv, feedA);
+	vec4 d = glass.b > 0.0 ? rn_drops(uv, feedA) : vec4(0.0);
 	if (d.z > 0.0) {
 		vec2 off = d.xy * d.w * vec2(1.0 / asp, 1.0);
 		vec3 dc = rn_source(uv - off * mix(1.0, 4.0, refraction) * mix(1.0, 2.5, feedA));
