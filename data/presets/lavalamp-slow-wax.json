@@ -1,0 +1,19 @@
+{
+  "name": "Lava Lamp — Slow Wax",
+  "patch": "lavalamp.glsl",
+  "values": {
+    "macro1": 0.2,
+    "macro2": 0.75,
+    "macro3": 0.8,
+    "macro4": 0.15,
+    "macro5": 0.5,
+    "macro6": 0.85,
+    "macro7": 0.3,
+    "macro8": 0.5
+  },
+  "tags": [
+    "fluid",
+    "retro",
+    "calm"
+  ]
+}
