@@ -1,0 +1,21 @@
+{
+  "name": "Vector — Green Phosphor",
+  "patch": "vector.glsl",
+  "values": {
+    "macro1": 0.35,
+    "macro2": 0.55,
+    "macro3": 0.95,
+    "macro4": 0.86,
+    "macro5": 0.4,
+    "macro6": 0.3,
+    "macro7": 0.4,
+    "u.hueSpread": 0.04,
+    "u.afterglow": 0.15,
+    "u.graticule": 0.7,
+    "u.glass": 0.6
+  },
+  "tags": [
+    "vector",
+    "geometry"
+  ]
+}

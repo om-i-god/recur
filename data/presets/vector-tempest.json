@@ -1,0 +1,31 @@
+{
+  "name": "Vector — Tempest",
+  "patch": "vector.glsl",
+  "values": {
+    "macro1": 0.75,
+    "macro2": 0.6,
+    "macro3": 0.75,
+    "macro4": 0.15,
+    "macro5": 0.8,
+    "macro6": 1.0,
+    "macro7": 0.8,
+    "u.afterglow": 0.8,
+    "u.echoPull": 0.7,
+    "zoom": 1.015,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.05,
+    "mod.1.macro2": 0.3,
+    "lfo2.shape": 1,
+    "lfo2.sync": 1,
+    "lfo2.div": 3,
+    "mod.2.macro5": 0.25,
+    "lfo3.shape": 0,
+    "lfo3.rate": 0.03,
+    "mod.3.macro4": 0.2
+  },
+  "tags": [
+    "vector",
+    "geometry",
+    "moving"
+  ]
+}
