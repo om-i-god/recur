@@ -64,10 +64,35 @@ vec3 dt_ramp(float t, float cool)
 }
 
 // new cloud for this moment: banks of noise above the horizon, carried by the wind
+// The ridge lines only change across x, so the generate pass works them out once per column, in
+// the bottom two rows (below the horizon, where there are no clouds): the bottom row holds the far
+// range (g) and the near hills (b), the row above it the shore (g). The output reads them back.
+float dt_scroll()
+{
+	return iTime * (0.02 + 0.3 * scrollSpeed);
+}
+
+vec4 dt_ridges(vec2 qx)
+{
+	// qx.x = scene x at this column (q.x), qx.y = row from the bottom
+	return gen(vec2(qx.x * iResolution.y / iResolution.x, 1.0 - (qx.y + 0.5) / iResolution.y));
+}
+
 vec4 generate(vec2 uv)
 {
 	float asp = iResolution.x / iResolution.y;
 	float y = 1.0 - uv.y;
+	float row = y * iResolution.y;
+	if (row < 2.0) {
+		float x = uv.x * asp;
+		float scroll = dt_scroll();
+		if (row < 1.0)
+			return vec4(0.0, dt_fbm(x * (1.2 + rugged) + scroll * 0.15, 1.0), dt_fbm(x * 2.4 + scroll * 0.4, 5.0), 1.0);
+		return vec4(0.0, dt_fbm(x * 3.0 + scroll * 0.8, 9.0), 0.0, 1.0);
+	}
+	// clouds only live above horizon + 0.04 (the density is faded to nothing below it)
+	if (y <= horizon + 0.04)
+		return vec4(0.0, 0.0, 0.0, 1.0);
 	float drift = iTime * (0.004 + 0.05 * wind);
 	vec2 q = vec2(uv.x * asp - drift, y);
 	float n = noise(q * vec2(3.0, 9.0)) * 0.55 + noise(q * vec2(7.0, 19.0) + 3.1) * 0.3 + noise(q * vec2(15.0, 40.0) + 7.7) * 0.15;
@@ -109,12 +134,18 @@ vec2 dt_upper(vec2 q, vec2 sun, float clouds, float scroll)
 	shade = mix(shade, 1.0, step(sd, 0.075));
 	vec2 r = vec2(shade, 0.0);
 	float amp = 0.08 + 0.18 * rugged;
+	// (dt_fbm stays under 1, so above horizon + 0.03 + amp there are no peaks to work out)
+	if (q.y >= horizon + 0.03 + amp)
+		return r;
+	vec4 rg = dt_ridges(vec2(q.x, 0.0));
 	// the far range: a violet silhouette with a sunlit crest, paler again in the haze at its foot
-	float hf = horizon + 0.03 + amp * dt_fbm(q.x * (1.2 + rugged) + scroll * 0.15, 1.0);
+	float hf = horizon + 0.03 + amp * rg.g;
 	if (q.y < hf)
 		r = vec2(0.46 - 0.16 * smoothstep(hf - 0.008, hf - 0.04, q.y) + 0.12 * smoothstep(horizon + 0.05, horizon, q.y), 0.0);
 	// the nearer hills, in the land colours
-	float hm = horizon + 0.005 + amp * 0.45 * dt_fbm(q.x * 2.4 + scroll * 0.4, 5.0);
+	if (q.y >= horizon + 0.005 + amp * 0.45)
+		return r;
+	float hm = horizon + 0.005 + amp * 0.45 * rg.b;
 	if (q.y < hm)
 		r = vec2(0.42 + 0.1 * noise(q * vec2(30.0, 60.0)), 1.0);
 	return r;
@@ -130,11 +161,15 @@ vec4 output(vec2 uv)
 	// scene coordinates: x across in height units, y up
 	vec2 q = vec2(cuv.x * asp, 1.0 - cuv.y);
 	float t = iTime;
-	float scroll = t * (0.02 + 0.3 * scrollSpeed);
+	float scroll = dt_scroll();
 	vec2 sun = vec2(asp * 0.62, horizon + mix(0.06, 0.42, sunHeight));
 	vec2 sh = vec2(0.0, 0.0);
 	// the near shore and its trees
-	float shore = horizon * 0.42 + 0.02 * dt_fbm(q.x * 3.0 + scroll * 0.8, 9.0);
+	// (the shore line stays under horizon * 0.42 + 0.02 and the pines under 0.4 above it: higher up
+	// neither is needed, and a stand-in shore keeps every test below false)
+	float shoreMax = horizon * 0.42 + 0.02;
+	bool nearShore = q.y < shoreMax + 0.41;
+	float shore = nearShore ? horizon * 0.42 + 0.02 * dt_ridges(vec2(q.x, 1.0)).g : shoreMax;
 	if (q.y >= horizon) {
 		sh = dt_upper(q, sun, prev(cuv).r, scroll);
 	} else if (q.y > shore) {
@@ -151,19 +186,21 @@ vec4 output(vec2 uv)
 		sh = vec2(0.5 + 0.15 * noise(q * vec2(40.0, 80.0) + vec2(scroll * 30.0, 0.0)) - 0.25 * (shore - q.y) / shore, 1.0);
 	}
 	// pines on the near shore, scrolling past fastest; lit on the side facing the sun
-	float tx = q.x * 5.0 + scroll * 2.2;
-	float ti = floor(tx);
-	float tf = fract(tx) - 0.5;
-	float th = rc_hash(vec2(ti, 3.0));
-	float base = shore - 0.02;
-	float top = base + mix(0.18, 0.42, rc_hash(vec2(ti, 7.0)));
-	float yy = (top - q.y) / (top - base);
-	float tier = fract(yy * 4.0);
-	float wdt = (0.06 + 0.12 * yy) * (0.6 + 0.4 * tier) * 5.0 * 0.45;
-	if (th < trees && q.y > base - 0.05 && q.y < top && abs(tf) < wdt)
-		sh = vec2(0.2 + 0.22 * step(0.0, tf * sign(sun.x - q.x)) * step(0.4, tier), 1.0);
-	if (th < trees && q.y <= base && q.y > base - 0.05 && abs(tf) < 0.04)
-		sh = vec2(0.12, 0.0);
+	if (nearShore) {
+		float tx = q.x * 5.0 + scroll * 2.2;
+		float ti = floor(tx);
+		float tf = fract(tx) - 0.5;
+		float th = rc_hash(vec2(ti, 3.0));
+		float base = shore - 0.02;
+		float top = base + mix(0.18, 0.42, rc_hash(vec2(ti, 7.0)));
+		float yy = (top - q.y) / (top - base);
+		float tier = fract(yy * 4.0);
+		float wdt = (0.06 + 0.12 * yy) * (0.6 + 0.4 * tier) * 5.0 * 0.45;
+		if (th < trees && q.y > base - 0.05 && q.y < top && abs(tf) < wdt)
+			sh = vec2(0.2 + 0.22 * step(0.0, tf * sign(sun.x - q.x)) * step(0.4, tier), 1.0);
+		if (th < trees && q.y <= base && q.y > base - 0.05 && abs(tf) < 0.04)
+			sh = vec2(0.12, 0.0);
+	}
 	// the input, pixelated into the same palette
 	vec4 inp = input(cuv);
 	sh.x = mix(sh.x, luma(inp.rgb), inputMix * inp.a);
