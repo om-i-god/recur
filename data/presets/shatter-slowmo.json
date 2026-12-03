@@ -1,0 +1,23 @@
+{
+  "name": "Shatter — Slow Motion",
+  "patch": "shatter.glsl",
+  "values": {
+    "macro1": 1.0,
+    "macro2": 0.6,
+    "macro3": 0.15,
+    "macro4": 0.6,
+    "macro5": 0.6,
+    "macro6": 0.7,
+    "macro7": 0.5,
+    "macro8": 0.9,
+    "u.crackSpeed": 0.2,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.05,
+    "mod.1.macro4": 0.4
+  },
+  "tags": [
+    "glitch",
+    "input",
+    "moving"
+  ]
+}
