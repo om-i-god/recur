@@ -444,6 +444,32 @@ const QImage &switchSprite(bool on, bool dimmed)
 	return im;
 }
 
+void drawModTick(QImage &face, int step, bool dimmed)
+{
+	const double t = std::clamp(step, 0, 31) / 31.0;
+	const double a = (135.0 + 270.0 * t) * kPi / 180.0;
+	const QRgb ink = dimmed ? shade(Dark) : shade(Darkest);
+	for (double r : {6.25, 7.25, 8.25})
+		put(face, (int)std::floor(kKnobC + r * std::cos(a)), (int)std::floor(kKnobC + r * std::sin(a)), ink);
+}
+
+void drawDial(QImage &img, int x0, int y0, int size, double t)
+{
+	t = std::clamp(std::isfinite(t) ? t : 0.0, 0.0, 1.0);
+	const double c = size / 2.0, r = size / 2.0;
+	for (int y = 0; y < size; y++)
+		for (int x = 0; x < size; x++) {
+			const double d = std::hypot(x + 0.5 - c, y + 0.5 - c);
+			if (d <= r)
+				put(img, x0 + x, y0 + y, d > r - 1.0 ? shade(Darkest) : shade(Light));
+		}
+	const double a = (135.0 + 270.0 * t) * kPi / 180.0;
+	for (int k = 0; k <= 16; k++) {
+		const double rr = k * (r - 1.0) / 16.0;
+		put(img, x0 + (int)std::floor(c + rr * std::cos(a)), y0 + (int)std::floor(c + rr * std::sin(a)), shade(Darkest));
+	}
+}
+
 int scaleFor(QSize v)
 {
 	return std::max(1, std::min(v.width() / kHandheldW, v.height() / kHandheldH));

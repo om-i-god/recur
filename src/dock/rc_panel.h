@@ -17,15 +17,16 @@
 #include <QtGui/QRegion>
 #include <QtWidgets/QWidget>
 
+#include <array>
 #include <functional>
 
 class QJsonArray;
 
 class RcPanel : public QWidget {
 public:
-	enum Tab { TabFeedback, TabMacros, TabPatch, TabSetup };
+	enum Tab { TabFeedback, TabMacros, TabPatch, TabMod, TabSetup, TabCount };
 	enum Button { BtnUp, BtnDown, BtnLeft, BtnRight, BtnA, BtnB, BtnStart, BtnSelect };
-	enum Menu { MenuNone, MenuPresets, MenuSources, MenuInputs, MenuConfirmDelete };
+	enum Menu { MenuNone, MenuPresets, MenuSources, MenuInputs, MenuConfirmDelete, MenuRoute };
 
 	explicit RcPanel(QWidget *parent = nullptr);
 
@@ -54,6 +55,8 @@ public:
 	std::function<void(const QString &id)> onPreset;
 	std::function<void(const QString &name)> onInput;
 	std::function<void()> onSave, onSaveAs, onRevert, onDelete, onEditCode;
+	/* MOD's TAP cell: the dock calls recur_tap */
+	std::function<void()> onTap;
 	/* a picker is about to open: refresh its list */
 	std::function<void()> onSourcesPopup, onInputsPopup;
 
@@ -72,7 +75,8 @@ public:
 	QStringList presetOrder() const { return m_presetOrder; }
 	void stepPreset(int dir);
 
-	/* screen pages: FDBK (core knobs), MACRO, PATCH (8 controls a page), SETUP (source, input, glide) */
+	/* screen pages: FDBK (core knobs), MACRO, PATCH (8 controls a page), MOD (the four LFOs, BPM, TAP),
+	 * SETUP (source, input, glide) */
 	int tab() const { return m_tab; }
 	void setTab(int tab);
 	int patchPage() const { return m_page; }
@@ -91,6 +95,26 @@ public:
 	int menuCursor() const { return m_menuCursor; }
 	int menuFirstRow() const { return m_menuFirst; }
 	int menuRowsVisible() const;
+	/* LFO routing. Right-click on a routable knob (a key in the state's "routable") opens the route popup
+	 * (menu() == MenuRoute): LFO 1-4 cells, one amount knob (-100..100 %) for the selected LFO, CLEAR.
+	 * ◀ ▶ pick the LFO, ▲ ▼ step the amount by 10, SELECT clears, A / B / Escape close. Writes go out as
+	 * onSet("mod.<lfo>.<key>", amount -1..1). openRoute() does nothing for a key that is not routable. */
+	void openRoute(const QString &key);
+	QString routeKey() const { return m_routeKey; }
+	int routeLfo() const { return m_routeSel; }
+	RcKnob *routeKnob() const { return m_routeKnob; }
+	/* the LFO amounts (-1..1) routed to `key` (all zero when none) */
+	std::array<double, 4> routes(const QString &key) const;
+	/* LFO i's current output (-1..1), extrapolated from the last state with the LFO's parameters */
+	double lfoValue(int i) const;
+	/* the one animation timer (≤ 15 fps): runs only while the panel is visible, no menu is open and MOD is
+	 * shown or a routed knob is; it repaints the scopes / those knobs only when what they show moved */
+	bool animating() const { return m_anim.isActive(); }
+	/* MOD's parts in widget coordinates (see rc_handheld.h): what = 0 shape, 1 rate, 2 sync, 3 scope,
+	 * 4 route line (`line` 0/1), 5 BPM, 6 TAP; route popup: 7 LFO cell `lfo`, 8 CLEAR */
+	enum ModPart { PartShape, PartRate, PartSync, PartScope, PartRoute, PartBpm, PartTap, PartRouteLfo, PartRouteClear };
+	QRect modRect(int part, int lfo = 0, int line = 0) const;
+
 	/* where things are drawn, in widget coordinates; menuRowRect is empty for a row scrolled out of view */
 	QRect nameBarRect() const;
 	QRect sourceFieldRect() const;
@@ -121,6 +145,10 @@ protected:
 	void showEvent(QShowEvent *e) override;
 	void hideEvent(QHideEvent *e) override;
 	void mousePressEvent(QMouseEvent *e) override;
+	void mouseMoveEvent(QMouseEvent *e) override;
+	void mouseReleaseEvent(QMouseEvent *e) override;
+	void mouseDoubleClickEvent(QMouseEvent *e) override;
+	bool event(QEvent *e) override;
 	void keyPressEvent(QKeyEvent *e) override;
 	void wheelEvent(QWheelEvent *e) override;
 	bool eventFilter(QObject *watched, QEvent *e) override;
@@ -158,6 +186,59 @@ private:
 	void scrollMenuToCursor();
 	QPoint toLogical(QPoint widgetPos) const;
 	QRect toWidget(const QRect &logical) const;
+
+	/* LFOs and routes (MOD page, route popup, modulated ticks) */
+	struct Lfo {
+		int shape = 0, sync = 0, div = 3;
+		double rate = 0.1, phase = 0;
+		double cycle = 0;  /* phase (no offset) at time t */
+		double t = 0;      /* m_clock seconds the cycle / value hold at */
+		double value = 0, prevValue = 0; /* random: eases prevValue -> value over the poll interval */
+	};
+	void applyMod(const QJsonObject &st);
+	double nowS() const;
+	double cyclesPerSec(int i) const;
+	double lfoCycleAt(int i, double t) const;
+	double lfoValueAt(int i, double t) const;
+	bool held(const QString &key) const;
+	void hold(const QString &key);
+	int markerFor(const QString &key) const;
+	void updateModKnobs(bool visibleOnly);
+	bool wantAnim() const;
+	void updateAnim();
+	void animTick();
+	bool refreshScope(int i, double t, bool advance = false);
+	void setLfoParam(int i, const char *name, double v);
+	void setRouteAmount(int lfo, double amount);
+	void clearRoute();
+	void selectRouteLfo(int lfo);
+	void jumpTo(const QString &key);
+	QString rateText(int i) const;
+	QString shortName(const QString &key) const;
+	QStringList routeLines(int lfo, QStringList *keys = nullptr) const;
+	int modPartAt(QPoint logical, int *lfo, int *line) const;
+	void routePress(Button b);
+
+	QElapsedTimer m_clock;
+	Lfo m_lfo[4];
+	double m_bpm = 120, m_beat = 0, m_beatT = 0, m_lastModT = -1, m_rndSpan = 0.25;
+	QHash<QString, std::array<double, 4>> m_routes; /* target key -> amount per LFO; only non-zero rows */
+	QStringList m_routable;                         /* in state order */
+	QHash<QString, QElapsedTimer> m_userHold;      /* settings keys the hand wrote lately: polls leave them */
+	QTimer m_anim;
+	QImage m_scope[4];
+	QString m_scopeKey[4];
+	QVector<int> m_rndHist[4]; /* random LFOs: the trace (scope rows) */
+	bool m_beatOn = false;
+	bool m_tapDown = false;
+	RcKnob *m_routeKnob = nullptr;
+	QString m_routeKey;
+	int m_routeSel = 0;
+	struct Drag {
+		int part = -1, lfo = 0;
+		double acc = 0;
+		QPointF last;
+	} m_drag;
 
 	bool m_empty = true;
 	int m_tab = TabFeedback;

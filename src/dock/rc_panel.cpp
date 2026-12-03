@@ -12,9 +12,15 @@
 #include <QtGui/QPainter>
 #include <QtGui/QWheelEvent>
 #include <QtWidgets/QScrollArea>
+#include <QtWidgets/QToolTip>
+
+extern "C" {
+#include "core/rc_lfo.h"
+}
 
 #include <algorithm>
 #include <cmath>
+#include <type_traits>
 
 std::function<QString(const char *, const char *)> RcPanel::text = [](const char *, const char *fallback) {
 	return QString::fromUtf8(fallback);
@@ -30,6 +36,30 @@ constexpr int kBlinkMs = 250;    /* LED toggles: 2 Hz */
 constexpr double kSlowMs = 8.0;  /* over this the LED blinks */
 constexpr int kPerPage = 8;      /* PATCH controls per page */
 constexpr double kGlideDef = 2.0;
+constexpr int kAnimMs = 67;      /* the LFO animation: 15 fps */
+constexpr int kHoldMs = 700;     /* a poll leaves a setting the hand just wrote alone this long */
+constexpr int kScopeRows = 15;   /* the scope's inner height */
+constexpr int kScopeCols = 20;   /* and width */
+
+const char *kShapeNames[] = {"SIN", "TRI", "SAW", "SQR", "RND"};
+const char *kDivNames[] = {"8 BARS", "4 BARS", "2 BARS", "1 BAR", "1/2", "1/4", "1/8", "1/16"};
+/* spec defaults: L1 sine 0.1 Hz, L2 tri 1 bar synced, L3 random 0.5 Hz, L4 saw 1/4 synced */
+const double kRateDef[] = {0.1, 1.0, 0.5, 1.0};
+
+/* the free rate's dial position: log over 0.01..10 Hz */
+double rateToT(double hz)
+{
+	return std::log(std::clamp(hz, (double)RC_LFO_RATE_MIN, (double)RC_LFO_RATE_MAX) / RC_LFO_RATE_MIN) /
+	       std::log((double)RC_LFO_RATE_MAX / RC_LFO_RATE_MIN);
+}
+
+double tToRate(double t)
+{
+	const double hz = RC_LFO_RATE_MIN * std::pow((double)RC_LFO_RATE_MAX / RC_LFO_RATE_MIN, std::clamp(t, 0.0, 1.0));
+	/* two significant figures under 1 Hz is plenty to read and to set */
+	const double q = hz < 0.1 ? 0.001 : hz < 1.0 ? 0.01 : 0.05;
+	return std::clamp(std::round(hz / q) * q, (double)RC_LFO_RATE_MIN, (double)RC_LFO_RATE_MAX);
+}
 
 /* the core knobs' short names on the screen (the state's long label stays the tooltip) */
 QString coreShortLabel(const QString &key, const QString &label)
@@ -108,6 +138,7 @@ RcPanel::RcPanel(QWidget *parent) : QWidget(parent)
 	m_pressTimer.setInterval(kPressMs);
 	QObject::connect(&m_pressTimer, &QTimer::timeout, this, [this] {
 		m_pressed = -1;
+		m_tapDown = false;
 		refreshChrome();
 	});
 	m_blink.setInterval(kBlinkMs);
@@ -130,6 +161,17 @@ RcPanel::RcPanel(QWidget *parent) : QWidget(parent)
 	m_glide->setLabel(QStringLiteral("GLIDE"));
 	m_glide->setToolTip(T_("Dock.GlideTip", "Glide: seconds a preset change takes to morph"));
 	m_defs[QStringLiteral("morph")] = {kGlideDef};
+
+	m_clock.start();
+	m_anim.setInterval(kAnimMs);
+	QObject::connect(&m_anim, &QTimer::timeout, this, [this] { animTick(); });
+	m_routeKnob = new RcKnob(this);
+	m_routeKnob->setRange(-100.0, 100.0, 1.0, true);
+	m_routeKnob->setDefault(0.0);
+	m_routeKnob->setLabel(QStringLiteral("AMOUNT"));
+	m_routeKnob->setToolTip(T_("Dock.RouteAmountTip", "How far the LFO swings this knob, either way (-100..100 %)"));
+	m_routeKnob->onChange = [this](double v) { setRouteAmount(m_routeSel, v / 100.0); };
+	adopt(m_routeKnob);
 
 	setEmpty(T_("Dock.NoSource", "No Recur source. Add one to a scene (Sources → + → Recur)."));
 }
@@ -207,7 +249,7 @@ int RcPanel::patchPages() const
 
 void RcPanel::setTab(int tab)
 {
-	tab = std::clamp(tab, (int)TabFeedback, (int)TabSetup);
+	tab = std::clamp(tab, (int)TabFeedback, (int)TabCount - 1);
 	if (tab == m_tab)
 		return;
 	m_tab = tab;
@@ -220,6 +262,10 @@ void RcPanel::press(Button b)
 {
 	m_pressed = b;
 	m_pressTimer.start();
+	if (m_menu == MenuRoute) {
+		routePress(b);
+		return;
+	}
 	if (m_menu != MenuNone) {
 		menuPress(b);
 		return;
@@ -232,7 +278,7 @@ void RcPanel::press(Button b)
 		} else if (m_tab == TabPatch && m_page + dir >= 0 && m_page + dir < patchPages()) {
 			m_page += dir;
 		} else {
-			m_tab = (m_tab + dir + 4) % 4;
+			m_tab = (m_tab + dir + TabCount) % TabCount;
 			m_page = m_tab == TabPatch && dir < 0 ? patchPages() - 1 : 0;
 		}
 		layoutControls();
@@ -322,8 +368,27 @@ void RcPanel::keyPressEvent(QKeyEvent *e)
 
 void RcPanel::wheelEvent(QWheelEvent *e)
 {
-	if (m_menu == MenuNone || m_menu == MenuConfirmDelete) {
-		if (m_menu == MenuConfirmDelete)
+	if (m_menu == MenuNone && !m_empty && m_tab == TabMod) {
+		int lfo = 0, line = 0;
+		const int part = modPartAt(toLogical(e->position().toPoint()), &lfo, &line);
+		const int d = e->angleDelta().y() ? e->angleDelta().y() : e->angleDelta().x();
+		if ((part == PartRate || part == PartBpm) && d && e->phase() != Qt::ScrollMomentum) {
+			m_wheelAcc += d;
+			const int notches = m_wheelAcc / 120;
+			m_wheelAcc -= notches * 120;
+			if (notches && part == PartBpm) {
+				setLfoParam(-1, "bpm", std::clamp(std::round(m_bpm) + notches, (double)RC_BPM_MIN, (double)RC_BPM_MAX));
+			} else if (notches && m_lfo[lfo].sync) {
+				setLfoParam(lfo, "div", std::clamp(m_lfo[lfo].div + notches, 0, RC_LFO_DIVS - 1));
+			} else if (notches) {
+				setLfoParam(lfo, "rate", tToRate(rateToT(m_lfo[lfo].rate) + notches / 60.0));
+			}
+			e->accept();
+			return;
+		}
+	}
+	if (m_menu == MenuNone || m_menu == MenuConfirmDelete || m_menu == MenuRoute) {
+		if (m_menu == MenuConfirmDelete || m_menu == MenuRoute)
 			e->accept(); /* the confirm holds the screen: the dock does not scroll under it */
 		else
 			QWidget::wheelEvent(e);
@@ -358,6 +423,16 @@ void RcPanel::mousePressEvent(QMouseEvent *e)
 			press((Button)b);
 			return;
 		}
+	if (m_menu == MenuRoute) {
+		for (int i = 0; i < 4; i++)
+			if (rchh::routeLfoRect(i).contains(lp)) {
+				selectRouteLfo(i);
+				return;
+			}
+		if (rchh::routeClearRect().contains(lp))
+			clearRoute();
+		return;
+	}
 	if (m_menu != MenuNone) {
 		/* a row picks; anywhere else on (or off) the screen does nothing */
 		if (m_menu == MenuConfirmDelete)
@@ -397,17 +472,167 @@ void RcPanel::mousePressEvent(QMouseEvent *e)
 		}
 	}
 	if (!m_empty)
-		for (int t = TabFeedback; t <= TabSetup; t++)
+		for (int t = TabFeedback; t < TabCount; t++)
 			if (rchh::tabRect(t).contains(lp)) {
 				setTab(t);
 				return;
 			}
+	if (!m_empty && m_tab == TabMod) {
+		int lfo = 0, line = 0;
+		const int part = modPartAt(lp, &lfo, &line);
+		switch (part) {
+		case PartShape:
+			setLfoParam(lfo, "shape", (m_lfo[lfo].shape + 1) % RC_LFO_SHAPES);
+			break;
+		case PartSync:
+			setLfoParam(lfo, "sync", m_lfo[lfo].sync ? 0 : 1);
+			break;
+		case PartRate:
+		case PartBpm:
+			m_drag = {part, lfo, part == PartBpm ? m_bpm : m_lfo[lfo].sync ? (double)m_lfo[lfo].div : rateToT(m_lfo[lfo].rate),
+				  e->position()};
+			break;
+		case PartScope:
+			/* Shift-drag sideways: the phase offset */
+			if (e->modifiers() & Qt::ShiftModifier)
+				m_drag = {part, lfo, m_lfo[lfo].phase, e->position()};
+			break;
+		case PartRoute: {
+			QStringList keys;
+			routeLines(lfo, &keys);
+			if (line < keys.size())
+				jumpTo(keys[line]);
+			break;
+		}
+		case PartTap:
+			m_tapDown = true;
+			m_pressTimer.start();
+			refreshChrome();
+			if (onTap)
+				onTap();
+			break;
+		default:
+			break;
+		}
+	}
+}
+
+void RcPanel::mouseMoveEvent(QMouseEvent *e)
+{
+	if (m_drag.part < 0 || m_tab != TabMod || m_menu != MenuNone || m_empty) {
+		QWidget::mouseMoveEvent(e);
+		return;
+	}
+	const QPointF d = (e->position() - m_drag.last) / std::max(1, m_scale);
+	m_drag.last = e->position();
+	const double fine = (e->modifiers() & Qt::ShiftModifier) && m_drag.part != PartScope ? 10.0 : 1.0;
+	const int i = m_drag.lfo;
+	switch (m_drag.part) {
+	case PartBpm:
+		/* 0.5 BPM a logical pixel; Shift: 0.05, kept to tenths */
+		m_drag.acc = std::clamp(m_drag.acc - d.y() * 0.5 / fine, (double)RC_BPM_MIN, (double)RC_BPM_MAX);
+		setLfoParam(-1, "bpm", fine > 1 ? std::round(m_drag.acc * 10.0) / 10.0 : std::round(m_drag.acc));
+		break;
+	case PartRate:
+		if (m_lfo[i].sync) {
+			/* a division every 8 logical pixels; up = faster */
+			m_drag.acc = std::clamp(m_drag.acc - d.y() / (8.0 * fine), 0.0, (double)RC_LFO_DIVS - 1);
+			setLfoParam(i, "div", std::round(m_drag.acc));
+		} else {
+			/* the whole 0.01..10 Hz span in 100 logical pixels (a knob's kDragSpan at scale 2) */
+			m_drag.acc = std::clamp(m_drag.acc - d.y() / (100.0 * fine), 0.0, 1.0);
+			setLfoParam(i, "rate", tToRate(m_drag.acc));
+		}
+		break;
+	case PartScope: {
+		/* one cycle per two scope widths */
+		m_drag.acc += d.x() / (2.0 * kScopeCols);
+		const double ph = m_drag.acc - std::floor(m_drag.acc);
+		setLfoParam(i, "phase", std::round(ph * 100.0) / 100.0);
+		break;
+	}
+	default:
+		break;
+	}
+	e->accept();
+}
+
+void RcPanel::mouseReleaseEvent(QMouseEvent *e)
+{
+	m_drag = Drag();
+	QWidget::mouseReleaseEvent(e);
+}
+
+void RcPanel::mouseDoubleClickEvent(QMouseEvent *e)
+{
+	/* MOD: a double-click on a rate or the BPM puts it back to its default */
+	if (e->button() == Qt::LeftButton && !m_empty && m_menu == MenuNone && m_tab == TabMod) {
+		int lfo = 0, line = 0;
+		const int part = modPartAt(toLogical(e->position().toPoint()), &lfo, &line);
+		if (part == PartBpm) {
+			setLfoParam(-1, "bpm", 120.0);
+			return;
+		}
+		if (part == PartRate) {
+			if (m_lfo[lfo].sync)
+				setLfoParam(lfo, "div", lfo == 3 ? 5 : 3);
+			else
+				setLfoParam(lfo, "rate", kRateDef[lfo]);
+			return;
+		}
+	}
+	mousePressEvent(e);
+}
+
+bool RcPanel::event(QEvent *e)
+{
+	if (e->type() == QEvent::ToolTip && !m_empty && m_menu == MenuNone && m_tab == TabMod) {
+		auto *he = static_cast<QHelpEvent *>(e);
+		int lfo = 0, line = 0;
+		QString tip;
+		switch (modPartAt(toLogical(he->pos()), &lfo, &line)) {
+		case PartShape: tip = T_("Dock.ModShapeTip", "LFO shape: click for the next (sine, triangle, saw, square, random)"); break;
+		case PartRate:
+			tip = T_("Dock.ModRateTip", "Rate: drag up or down (Shift: fine), double-click to reset. Hz when free, a "
+						    "length in bars when synced");
+			break;
+		case PartSync: tip = T_("Dock.ModSyncTip", "S: sync this LFO to the BPM"); break;
+		case PartScope:
+			tip = T_("Dock.ModScopeTip", "The LFO's wave and where it is now. Shift-drag sideways: phase offset");
+			break;
+		case PartRoute:
+			tip = T_("Dock.ModRoutesTip", "What this LFO moves: click a line to go to that knob. Right-click any "
+						      "knob to route an LFO to it");
+			break;
+		case PartBpm: tip = T_("Dock.ModBpmTip", "Tempo for synced LFOs: drag up or down (Shift: fine)"); break;
+		case PartTap:
+			tip = T_("Dock.ModTapTip", "Tap the beat: sets the BPM, and the last tap becomes beat 1 of a bar");
+			break;
+		default: break;
+		}
+		if (tip.isEmpty())
+			QToolTip::hideText();
+		else
+			QToolTip::showText(he->globalPos(), tip, this);
+		return true;
+	}
+	return QWidget::event(e);
 }
 
 bool RcPanel::eventFilter(QObject *watched, QEvent *e)
 {
 	/* the controls: a click on one focuses the panel; keys reach the panel whoever holds them */
 	if (watched != this && dynamic_cast<RcControl *>(watched)) {
+		/* right-click: a routable knob opens its route popup; any other control ignores it */
+		if ((e->type() == QEvent::MouseButtonPress || e->type() == QEvent::MouseButtonDblClick) &&
+		    static_cast<QMouseEvent *>(e)->button() == Qt::RightButton) {
+			setFocus(Qt::MouseFocusReason);
+			if (watched != m_routeKnob && m_menu == MenuNone)
+				openRoute(m_controls.key(static_cast<RcControl *>(watched)));
+			return true;
+		}
+		if (e->type() == QEvent::ContextMenu)
+			return true;
 		if (e->type() == QEvent::MouseButtonPress || e->type() == QEvent::MouseButtonDblClick) {
 			setFocus(Qt::MouseFocusReason);
 		} else if (e->type() == QEvent::KeyPress) {
@@ -453,12 +678,21 @@ void RcPanel::layoutControls()
 				if (RcControl *c = m_controls.value(m_patchKeys[i], nullptr))
 					at.insert(c, rchh::cellPos(i % kPerPage));
 			break;
+		case TabMod:
+			break;
 		default:
 			at.insert(m_glide, rchh::glidePos());
 			break;
 		}
 	}
 	const QPoint o = origin();
+	m_routeKnob->setScale(m_scale);
+	if (!m_empty && m_menu == MenuRoute) {
+		m_routeKnob->move(o + rchh::routeKnobPos() * m_scale);
+		m_routeKnob->setVisible(true);
+	} else {
+		m_routeKnob->setVisible(false);
+	}
 	for (RcControl *c : std::as_const(m_controls)) {
 		c->setScale(m_scale);
 		const auto it = at.constFind(c);
@@ -469,6 +703,7 @@ void RcPanel::layoutControls()
 		c->move(o + it.value() * m_scale);
 		c->setVisible(true);
 	}
+	updateAnim();
 }
 
 void RcPanel::refreshChrome()
@@ -488,7 +723,34 @@ void RcPanel::refreshChrome()
 	c.patchName = patchDisplayName(m_patch);
 	c.sourceField = m_sourceName.isEmpty() ? T_("Dock.Pick", "(pick a source)") : m_sourceName;
 	c.inputField = m_inputCurrent.isEmpty() ? T_("InputSource.None", "None") : m_inputCurrent;
-	if (m_menu == MenuConfirmDelete) {
+	if (m_tab == TabMod && !m_empty) {
+		for (int i = 0; i < 4; i++) {
+			rchh::Chrome::ModRow r;
+			r.shape = QLatin1String(kShapeNames[std::clamp(m_lfo[i].shape, 0, 4)]);
+			r.rate = rateText(i);
+			r.sync = m_lfo[i].sync != 0;
+			r.dial = r.sync ? m_lfo[i].div / (double)(RC_LFO_DIVS - 1) : rateToT(m_lfo[i].rate);
+			r.routes = routeLines(i);
+			c.modRows.append(r);
+		}
+		c.bpm = std::fabs(m_bpm - std::round(m_bpm)) < 0.05 ? QString::number((int)std::round(m_bpm))
+								    : QString::number(m_bpm, 'f', 1);
+		c.bpmDial = (m_bpm - RC_BPM_MIN) / (RC_BPM_MAX - RC_BPM_MIN);
+		c.tapDown = m_tapDown;
+	}
+	if (m_menu == MenuRoute) {
+		c.menu = rchh::Chrome::Route;
+		c.routeTitle = shortName(m_routeKey);
+		const auto amt = routes(m_routeKey);
+		for (int i = 0; i < 4; i++)
+			c.routeAmt[i] = (int)std::lround(amt[i] * 100.0);
+		c.routeSel = m_routeSel;
+		const int a = c.routeAmt[m_routeSel];
+		c.routeAmount = (a > 0 ? QStringLiteral("+") : QString()) + QString::number(a) + QStringLiteral("%");
+		c.routeInfo = QStringLiteral("LFO %1: %2 %3")
+				      .arg(m_routeSel + 1)
+				      .arg(QLatin1String(kShapeNames[std::clamp(m_lfo[m_routeSel].shape, 0, 4)]), rateText(m_routeSel));
+	} else if (m_menu == MenuConfirmDelete) {
 		c.menu = rchh::Chrome::Confirm;
 		c.confirmName = m_presetNames.value(m_confirmId);
 	} else if (m_menu != MenuNone) {
@@ -571,6 +833,21 @@ void RcPanel::paintEvent(QPaintEvent *e)
 	const QRect r = e->rect() & QRect(o, m_chromeScaled.size());
 	if (!r.isEmpty())
 		p.drawImage(r.topLeft(), m_chromeScaled, r.translated(-o));
+	/* MOD: the scopes and the beat lamp, over the chrome */
+	if (!m_empty && m_menu == MenuNone && m_tab == TabMod) {
+		const double t = nowS();
+		for (int i = 0; i < 4; i++) {
+			const QRect sr = toWidget(rchh::modScopeInner(i));
+			if (!e->rect().intersects(sr))
+				continue;
+			if (m_scope[i].isNull())
+				refreshScope(i, t);
+			rcpx::blit(p, m_scope[i], sr.topLeft(), m_scale);
+		}
+		const QRect br = toWidget(rchh::modBeatRect());
+		if (e->rect().intersects(br))
+			p.fillRect(br, QColor::fromRgb(rcpx::shade(m_beatOn ? rcpx::Darkest : rcpx::Light)));
+	}
 }
 
 /* ------------------------------------------------------------------------------------------------ state */
@@ -588,12 +865,14 @@ void RcPanel::showEvent(QShowEvent *e)
 {
 	QWidget::showEvent(e);
 	updateWarning();
+	updateAnim();
 }
 
 void RcPanel::hideEvent(QHideEvent *e)
 {
 	QWidget::hideEvent(e);
 	updateWarning(); /* hidden: the LED timer stops */
+	updateAnim();    /* and so does the LFO animation */
 }
 
 void RcPanel::updateWarning()
@@ -622,6 +901,9 @@ void RcPanel::setEmpty(const QString &message)
 	m_presetValues.clear();
 	m_edited = false;
 	m_holdId.clear();
+	m_routeKey.clear();
+	m_routes.clear();
+	m_routable.clear();
 	if (m_menu != MenuNone) {
 		m_menu = MenuNone;
 		m_menuRows.clear();
@@ -788,8 +1070,15 @@ bool RcPanel::applyState(const QByteArray &json)
 		rebuildMenuRows();
 	}
 
+	applyMod(st);
+	if (m_menu == MenuRoute && !m_routable.contains(m_routeKey))
+		closeMenu();
+
 	bool moved = false;
 	applyValues(st.value(QLatin1String("values")).toObject(), &moved);
+	updateModKnobs(false);
+	if (m_menu == MenuRoute && !m_routeKnob->busy())
+		m_routeKnob->setValue(std::round(routes(m_routeKey)[m_routeSel] * 100.0));
 	/* glide time: a setting of the source, not a value that glides */
 	if (!m_glide->busy()) {
 		const double g = st.value(QLatin1String("morph")).toDouble(kGlideDef);
@@ -799,6 +1088,7 @@ bool RcPanel::applyState(const QByteArray &json)
 	if (relayout)
 		layoutControls();
 	updateWarning();
+	updateAnim();
 	return moved;
 }
 
@@ -951,6 +1241,8 @@ void RcPanel::rebuildPatch(const QJsonArray &uniforms)
 QStringList RcPanel::menuItems() const
 {
 	QStringList out;
+	if (m_menu == MenuRoute)
+		return {QStringLiteral("ROUTE"), m_routeKey};
 	if (m_menu == MenuConfirmDelete) {
 		out << QStringLiteral("DELETE?") << m_presetNames.value(m_confirmId) << QStringLiteral("A:YES B:NO");
 		return out;
@@ -1043,6 +1335,7 @@ void RcPanel::closeMenu()
 	if (m_menu == MenuNone)
 		return;
 	m_menu = MenuNone;
+	m_routeKey.clear();
 	m_menuRows.clear();
 	m_menuCursor = -1;
 	m_menuFirst = 0;
@@ -1199,4 +1492,509 @@ void RcPanel::menuSelect()
 	refreshChrome();
 	if (onPreset)
 		onPreset(id);
+}
+
+/* -------------------------------------------------------------------------------------------- LFOs */
+
+double RcPanel::nowS() const
+{
+	return m_clock.nsecsElapsed() / 1e9;
+}
+
+bool RcPanel::held(const QString &key) const
+{
+	const auto it = m_userHold.constFind(key);
+	return it != m_userHold.constEnd() && it->isValid() && it->elapsed() < kHoldMs;
+}
+
+void RcPanel::hold(const QString &key)
+{
+	m_userHold[key].start();
+}
+
+double RcPanel::cyclesPerSec(int i) const
+{
+	const Lfo &l = m_lfo[i];
+	if (l.sync)
+		return m_bpm / 60.0 / rc_lfo_div_beats(l.div);
+	return std::clamp(l.rate, (double)RC_LFO_RATE_MIN, (double)RC_LFO_RATE_MAX);
+}
+
+double RcPanel::lfoCycleAt(int i, double t) const
+{
+	return m_lfo[i].cycle + std::max(0.0, t - m_lfo[i].t) * cyclesPerSec(i);
+}
+
+double RcPanel::lfoValueAt(int i, double t) const
+{
+	const Lfo &l = m_lfo[i];
+	if (l.shape == RC_LFO_RANDOM) {
+		/* the dock cannot know the next random target: it eases from the value before to the last one over
+		 * one poll interval (a poll behind, smooth) */
+		double k = std::clamp((t - l.t) / std::max(0.05, m_rndSpan), 0.0, 1.0);
+		k = k * k * (3.0 - 2.0 * k);
+		return l.prevValue + (l.value - l.prevValue) * k;
+	}
+	return rc_lfo_shape_at(l.shape, lfoCycleAt(i, t) + l.phase, 0.0f, 0.0f);
+}
+
+double RcPanel::lfoValue(int i) const
+{
+	return i >= 0 && i < 4 ? lfoValueAt(i, nowS()) : 0.0;
+}
+
+std::array<double, 4> RcPanel::routes(const QString &key) const
+{
+	return m_routes.value(key, {0.0, 0.0, 0.0, 0.0});
+}
+
+int RcPanel::markerFor(const QString &key) const
+{
+	const auto it = m_routes.constFind(key);
+	if (it == m_routes.constEnd())
+		return 0;
+	int n = 0, which = 0;
+	for (int i = 0; i < 4; i++)
+		if ((*it)[i] != 0.0) {
+			n++;
+			which = i + 1;
+		}
+	return n > 1 ? 5 : which;
+}
+
+/* the state's "mod" (clock + LFOs), "routable", and the mod.L.<key> values */
+void RcPanel::applyMod(const QJsonObject &st)
+{
+	const double t = nowS();
+	const QJsonObject mod = st.value(QLatin1String("mod")).toObject();
+	if (!mod.isEmpty()) {
+		if (m_lastModT >= 0)
+			m_rndSpan = std::clamp(t - m_lastModT, 0.05, 1.0);
+		m_lastModT = t;
+		if (!held(QStringLiteral("bpm")))
+			m_bpm = mod.value(QLatin1String("bpm")).toDouble(m_bpm);
+		m_beat = mod.value(QLatin1String("beat")).toDouble(m_beat);
+		m_beatT = t;
+		const QJsonArray lfos = mod.value(QLatin1String("lfos")).toArray();
+		for (int i = 0; i < 4 && i < lfos.size(); i++) {
+			const QJsonObject o = lfos[i].toObject();
+			Lfo &l = m_lfo[i];
+			const double shown = lfoValueAt(i, t);
+			auto take = [&](const char *name, auto *field, double def) {
+				if (!held(QStringLiteral("lfo%1.%2").arg(i + 1).arg(QLatin1String(name))))
+					*field = (std::remove_pointer_t<decltype(field)>)o.value(QLatin1String(name)).toDouble(def);
+			};
+			take("shape", &l.shape, l.shape);
+			take("sync", &l.sync, l.sync);
+			take("div", &l.div, l.div);
+			take("rate", &l.rate, l.rate);
+			take("phase", &l.phase, l.phase);
+			l.shape = std::clamp(l.shape, 0, RC_LFO_SHAPES - 1);
+			l.div = std::clamp(l.div, 0, RC_LFO_DIVS - 1);
+			l.cycle = o.value(QLatin1String("cycle")).toDouble();
+			l.prevValue = std::isfinite(shown) ? shown : 0.0;
+			l.value = o.value(QLatin1String("value")).toDouble();
+			l.t = t;
+		}
+	}
+	m_routable.clear();
+	for (const QJsonValue &v : st.value(QLatin1String("routable")).toArray())
+		m_routable.append(v.isObject() ? v.toObject().value(QLatin1String("key")).toString() : v.toString());
+
+	/* routes: mod.<1-4>.<target> = amount; one the hand just set keeps its local value */
+	QHash<QString, std::array<double, 4>> next;
+	const QJsonObject values = st.value(QLatin1String("values")).toObject();
+	for (auto it = values.constBegin(); it != values.constEnd(); ++it) {
+		const QString &k = it.key();
+		if (!k.startsWith(QLatin1String("mod.")) || k.size() < 7 || k[5] != QLatin1Char('.'))
+			continue;
+		const int lfo = k[4].digitValue() - 1;
+		if (lfo < 0 || lfo > 3 || held(k))
+			continue;
+		const double a = std::clamp(it.value().toDouble(), -1.0, 1.0);
+		if (a != 0.0)
+			next[k.mid(6)][lfo] = a;
+	}
+	for (auto it = m_userHold.cbegin(); it != m_userHold.cend(); ++it) {
+		const QString &k = it.key();
+		if (!k.startsWith(QLatin1String("mod.")) || !held(k))
+			continue;
+		const int lfo = k[4].digitValue() - 1;
+		const QString target = k.mid(6);
+		const double a = m_routes.value(target, {0, 0, 0, 0})[lfo];
+		if (a != 0.0)
+			next[target][lfo] = a;
+	}
+	m_routes = next;
+}
+
+/* the routed knobs' second tick (and marker); visibleOnly: the animation's pass */
+void RcPanel::updateModKnobs(bool visibleOnly)
+{
+	const double t = nowS();
+	float lfo[RC_LFO_COUNT];
+	for (int i = 0; i < 4; i++)
+		lfo[i] = (float)lfoValueAt(i, t);
+	for (auto it = m_controls.cbegin(); it != m_controls.cend(); ++it) {
+		auto *k = dynamic_cast<RcKnob *>(it.value());
+		if (!k || (visibleOnly && !k->isVisible()))
+			continue;
+		const int marker = markerFor(it.key());
+		if (!marker) {
+			if (k->modMarker())
+				k->setMod(k->value(), 0);
+			continue;
+		}
+		const auto a = routes(it.key());
+		const float amt[RC_LFO_COUNT] = {(float)a[0], (float)a[1], (float)a[2], (float)a[3]};
+		k->setMod(rc_mod_apply((float)k->value(), (float)k->minimum(), (float)k->maximum(), k->isInt(), lfo, amt), marker);
+	}
+}
+
+bool RcPanel::wantAnim() const
+{
+	if (m_empty || m_menu != MenuNone || !isVisible())
+		return false;
+	if (m_tab == TabMod)
+		return true;
+	for (auto it = m_routes.cbegin(); it != m_routes.cend(); ++it)
+		if (RcControl *c = m_controls.value(it.key(), nullptr); c && c->isVisible() && markerFor(it.key()))
+			return true;
+	return false;
+}
+
+void RcPanel::updateAnim()
+{
+	const bool want = wantAnim();
+	if (want && !m_anim.isActive())
+		m_anim.start();
+	else if (!want && m_anim.isActive())
+		m_anim.stop();
+}
+
+void RcPanel::animTick()
+{
+	if (!wantAnim()) {
+		m_anim.stop();
+		return;
+	}
+	const double t = nowS();
+	if (m_tab == TabMod) {
+		for (int i = 0; i < 4; i++)
+			if (refreshScope(i, t, true))
+				update(toWidget(rchh::modScopeInner(i)));
+		const double beat = m_beat + std::max(0.0, t - m_beatT) * m_bpm / 60.0;
+		const bool on = beat - std::floor(beat) < 0.2;
+		if (on != m_beatOn) {
+			m_beatOn = on;
+			update(toWidget(rchh::modBeatRect()));
+		}
+		return;
+	}
+	updateModKnobs(true);
+}
+
+/* LFO i's scope (kScopeCols x kScopeRows): one cycle of its wave, phase offset included, with a dot where it
+ * is now; a random LFO draws the trace of its recent output instead (`advance`: the animation's tick moves
+ * the trace on a column). True when the picture changed. */
+bool RcPanel::refreshScope(int i, double t, bool advance)
+{
+	const Lfo &l = m_lfo[i];
+	auto row = [](double v) { return (int)std::lround((1.0 - std::clamp(v, -1.0, 1.0)) * 0.5 * (kScopeRows - 3)) + 1; };
+	const double v = lfoValueAt(i, t);
+	QString key;
+	QVector<int> trace;
+	int dotX = 0;
+	if (l.shape == RC_LFO_RANDOM) {
+		QVector<int> &h = m_rndHist[i];
+		if (h.isEmpty())
+			h.fill(row(v), kScopeCols);
+		if (advance) {
+			h.removeFirst();
+			h.append(row(v));
+		}
+		trace = h;
+		dotX = kScopeCols - 2;
+		key = QStringLiteral("r");
+		for (int y : trace)
+			key += QChar(u'a' + y);
+	} else {
+		m_rndHist[i].clear();
+		for (int x = 0; x < kScopeCols; x++)
+			trace.append(row(rc_lfo_shape_at(l.shape, (x + 0.5) / kScopeCols + l.phase, 0.0f, 0.0f)));
+		const double c = lfoCycleAt(i, t);
+		dotX = std::clamp((int)std::floor((c - std::floor(c)) * kScopeCols), 0, kScopeCols - 1);
+		key = QStringLiteral("%1|%2|%3").arg(l.shape).arg(std::lround(l.phase * kScopeCols)).arg(dotX);
+	}
+	const int dotY = l.shape == RC_LFO_RANDOM ? trace[dotX] : row(v);
+	key += QStringLiteral("|%1").arg(dotY);
+	if (key == m_scopeKey[i] && !m_scope[i].isNull())
+		return false;
+	m_scopeKey[i] = key;
+	QImage im(kScopeCols, kScopeRows, QImage::Format_ARGB32);
+	im.fill(rcpx::shade(rcpx::Lightest));
+	/* the zero line, dotted */
+	for (int x = 0; x < kScopeCols; x += 2)
+		im.setPixel(x, kScopeRows / 2, rcpx::shade(rcpx::Light));
+	/* the wave: each column joined to the one before (square edges read as edges) */
+	for (int x = 0; x < kScopeCols; x++) {
+		const int y = trace[x], py = x ? trace[x - 1] : y;
+		for (int yy = std::min(y, py); yy <= std::max(y, py); yy++)
+			im.setPixel(x, yy, rcpx::shade(rcpx::Dark));
+	}
+	/* the dot: 3x3 */
+	for (int dy = -1; dy <= 1; dy++)
+		for (int dx = -1; dx <= 1; dx++) {
+			const int x = dotX + dx, y = dotY + dy;
+			if (x >= 0 && y >= 0 && x < kScopeCols && y < kScopeRows)
+				im.setPixel(x, y, rcpx::shade(rcpx::Darkest));
+		}
+	m_scope[i] = im;
+	return true;
+}
+
+/* a MOD write: `name` is the setting after "lfoN." (i -1: the source's "bpm"). The local copy changes now
+ * (a poll in the next kHoldMs leaves it alone) and the extrapolation is re-based so nothing jumps. */
+void RcPanel::setLfoParam(int i, const char *name, double v)
+{
+	const double t = nowS();
+	const QString key = i < 0 ? QString::fromLatin1(name) : QStringLiteral("lfo%1.%2").arg(i + 1).arg(QLatin1String(name));
+	/* re-base every LFO at now (a BPM change moves all the synced ones) */
+	for (int j = 0; j < 4; j++) {
+		const double val = lfoValueAt(j, t);
+		m_lfo[j].cycle = lfoCycleAt(j, t);
+		m_lfo[j].prevValue = m_lfo[j].value = val;
+		m_lfo[j].t = t;
+	}
+	m_beat += std::max(0.0, t - m_beatT) * m_bpm / 60.0;
+	m_beatT = t;
+	if (i < 0) {
+		if (v == m_bpm)
+			return;
+		m_bpm = v;
+	} else {
+		Lfo &l = m_lfo[i];
+		const QLatin1String n(name);
+		double *dfield = n == QLatin1String("rate") ? &l.rate : n == QLatin1String("phase") ? &l.phase : nullptr;
+		int *ifield = n == QLatin1String("shape") ? &l.shape : n == QLatin1String("sync") ? &l.sync : n == QLatin1String("div") ? &l.div : nullptr;
+		if (dfield) {
+			if (*dfield == v)
+				return;
+			*dfield = v;
+		} else if (ifield) {
+			if (*ifield == (int)v)
+				return;
+			*ifield = (int)v;
+		}
+		if (n == QLatin1String("sync") && l.sync) {
+			/* synced phase follows the beat: start from where the beat puts it (as the source will) */
+			l.cycle = m_beat / rc_lfo_div_beats(l.div);
+		}
+	}
+	hold(key);
+	refreshChrome();
+	if (m_tab == TabMod)
+		for (int j = 0; j < 4; j++)
+			if (refreshScope(j, t))
+				update(toWidget(rchh::modScopeInner(j)));
+	if (onSet)
+		onSet(key, QVariant(v));
+}
+
+void RcPanel::openRoute(const QString &key)
+{
+	if (m_empty || key.isEmpty() || !m_routable.contains(key) || !dynamic_cast<RcKnob *>(m_controls.value(key, nullptr)))
+		return;
+	if (m_menu != MenuNone)
+		closeMenu();
+	m_routeKey = key;
+	const auto a = routes(key);
+	m_routeSel = 0;
+	for (int i = 0; i < 4; i++)
+		if (a[i] != 0.0) {
+			m_routeSel = i;
+			break;
+		}
+	m_menu = MenuRoute;
+	m_routeKnob->setValue(std::round(a[m_routeSel] * 100.0));
+	layoutControls();
+	refreshChrome();
+}
+
+void RcPanel::selectRouteLfo(int lfo)
+{
+	m_routeSel = std::clamp(lfo, 0, 3);
+	m_routeKnob->setValue(std::round(routes(m_routeKey)[m_routeSel] * 100.0));
+	refreshChrome();
+}
+
+void RcPanel::setRouteAmount(int lfo, double amount)
+{
+	if (m_routeKey.isEmpty())
+		return;
+	amount = std::clamp(amount, -1.0, 1.0);
+	auto a = routes(m_routeKey);
+	const QString key = QStringLiteral("mod.%1.%2").arg(lfo + 1).arg(m_routeKey);
+	hold(key);
+	if (a[lfo] == amount)
+		return;
+	a[lfo] = amount;
+	if (a[0] == 0.0 && a[1] == 0.0 && a[2] == 0.0 && a[3] == 0.0)
+		m_routes.remove(m_routeKey);
+	else
+		m_routes[m_routeKey] = a;
+	updateModKnobs(false);
+	refreshChrome();
+	if (onSet)
+		onSet(key, QVariant(amount));
+}
+
+void RcPanel::clearRoute()
+{
+	for (int i = 0; i < 4; i++) {
+		/* every LFO's key is written 0, even one already at 0: a preset value the dock has not seen yet */
+		const QString key = QStringLiteral("mod.%1.%2").arg(i + 1).arg(m_routeKey);
+		hold(key);
+		if (onSet)
+			onSet(key, QVariant(0.0));
+	}
+	m_routes.remove(m_routeKey);
+	m_routeKnob->setValue(0.0);
+	updateModKnobs(false);
+	refreshChrome();
+}
+
+void RcPanel::routePress(Button b)
+{
+	switch (b) {
+	case BtnLeft: selectRouteLfo((m_routeSel + 3) % 4); break;
+	case BtnRight: selectRouteLfo((m_routeSel + 1) % 4); break;
+	case BtnUp:
+	case BtnDown: {
+		const double cur = std::round(routes(m_routeKey)[m_routeSel] * 100.0);
+		const double next = std::clamp(cur + (b == BtnUp ? 10.0 : -10.0), -100.0, 100.0);
+		m_routeKnob->setValue(next);
+		setRouteAmount(m_routeSel, next / 100.0);
+		refreshChrome();
+		break;
+	}
+	case BtnSelect: clearRoute(); break;
+	case BtnA:
+	case BtnB: closeMenu(); break;
+	default: refreshChrome(); break;
+	}
+}
+
+/* a route's knob: its page (PATCH: the page it sits on) */
+void RcPanel::jumpTo(const QString &key)
+{
+	int tab = -1, page = 0;
+	if (m_coreKeys.contains(key)) {
+		tab = TabFeedback;
+	} else if (key.startsWith(QLatin1String("macro"))) {
+		tab = TabMacros;
+	} else if (const int at = (int)m_patchKeys.indexOf(key); at >= 0) {
+		tab = TabPatch;
+		page = at / kPerPage;
+	}
+	if (tab < 0)
+		return;
+	m_tab = tab;
+	m_page = page;
+	layoutControls();
+	refreshChrome();
+}
+
+QString RcPanel::rateText(int i) const
+{
+	const Lfo &l = m_lfo[i];
+	if (l.sync)
+		return QLatin1String(kDivNames[std::clamp(l.div, 0, RC_LFO_DIVS - 1)]);
+	const double r = l.rate;
+	return QString::number(r, 'f', r < 10.0 ? 2 : 1) + QStringLiteral("HZ");
+}
+
+/* a control's name as the route lines and the popup title show it: short core names, M1..M8, the patch
+ * control's label */
+QString RcPanel::shortName(const QString &key) const
+{
+	static const QHash<QString, QString> core = {
+		{QStringLiteral("zoom"), QStringLiteral("ZOOM")},      {QStringLiteral("rotate"), QStringLiteral("ROT")},
+		{QStringLiteral("decay"), QStringLiteral("DECAY")},    {QStringLiteral("hueShift"), QStringLiteral("HUE")},
+		{QStringLiteral("saturation"), QStringLiteral("SAT")}, {QStringLiteral("inputMix"), QStringLiteral("MIX")},
+		{QStringLiteral("brightness"), QStringLiteral("BRT")},
+	};
+	if (core.contains(key))
+		return core.value(key);
+	if (key.startsWith(QLatin1String("macro")))
+		return QStringLiteral("M") + key.mid(5);
+	if (RcControl *c = m_controls.value(key, nullptr))
+		return rcpx::fold(c->labelLines().join(QLatin1Char(' ')));
+	return rcpx::fold(key.startsWith(QLatin1String("u.")) ? key.mid(2) : key);
+}
+
+/* LFO `lfo`'s route lines ("NAME\tAMOUNT"), targets in the state's routable order: at most two; a third
+ * route turns the second line into "+N MORE". `keys` gets the target each line jumps to. */
+QStringList RcPanel::routeLines(int lfo, QStringList *keys) const
+{
+	QStringList targets;
+	for (const QString &k : m_routable)
+		if (routes(k)[lfo] != 0.0)
+			targets.append(k);
+	for (auto it = m_routes.cbegin(); it != m_routes.cend(); ++it)
+		if (it.value()[lfo] != 0.0 && !targets.contains(it.key()))
+			targets.append(it.key());
+	QStringList lines;
+	for (int n = 0; n < targets.size() && n < 2; n++) {
+		const int pct = (int)std::lround(routes(targets[n])[lfo] * 100.0);
+		lines.append(shortName(targets[n]) + QLatin1Char('\t') + (pct > 0 ? QStringLiteral("+") : QString()) +
+			     QString::number(pct));
+	}
+	if (targets.size() > 2)
+		lines[1] = QStringLiteral("+%1 MORE").arg(targets.size() - 1);
+	if (keys)
+		*keys = targets.mid(0, 2);
+	return lines;
+}
+
+int RcPanel::modPartAt(QPoint lp, int *lfo, int *line) const
+{
+	for (int i = 0; i < 4; i++) {
+		*lfo = i;
+		if (rchh::modShapeRect(i).contains(lp))
+			return PartShape;
+		if (rchh::modRateRect(i).contains(lp))
+			return PartRate;
+		if (rchh::modSyncRect(i).contains(lp))
+			return PartSync;
+		if (rchh::modScopeRect(i).contains(lp))
+			return PartScope;
+		for (int l = 0; l < 2; l++)
+			if (rchh::modRouteRect(i, l).contains(lp)) {
+				*line = l;
+				return PartRoute;
+			}
+	}
+	*lfo = 0;
+	if (rchh::modBpmRect().contains(lp))
+		return PartBpm;
+	if (rchh::modTapRect().contains(lp))
+		return PartTap;
+	return -1;
+}
+
+QRect RcPanel::modRect(int part, int lfo, int line) const
+{
+	switch (part) {
+	case PartShape: return toWidget(rchh::modShapeRect(lfo));
+	case PartRate: return toWidget(rchh::modRateRect(lfo));
+	case PartSync: return toWidget(rchh::modSyncRect(lfo));
+	case PartScope: return toWidget(rchh::modScopeRect(lfo));
+	case PartRoute: return toWidget(rchh::modRouteRect(lfo, line));
+	case PartBpm: return toWidget(rchh::modBpmRect());
+	case PartTap: return toWidget(rchh::modTapRect());
+	case PartRouteLfo: return toWidget(rchh::routeLfoRect(lfo));
+	case PartRouteClear: return toWidget(rchh::routeClearRect());
+	default: return QRect();
+	}
 }

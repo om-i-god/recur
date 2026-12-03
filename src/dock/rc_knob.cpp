@@ -133,6 +133,7 @@ const QImage &RcControl::cellImage() const
 	QPainter p(&m_cell);
 	p.drawImage(kFaceX, m_pressed ? 1 : 0, faceImage());
 	p.end();
+	decorate(m_cell);
 	const QRgb ink = rcpx::shade(m_dimmed ? rcpx::Dark : rcpx::Darkest);
 	const rcpx::Font f = rcpx::Font::Small;
 	if (value) {
@@ -240,14 +241,47 @@ QString RcKnob::valueText() const
 	return QString::number(m_value, 'f', digits);
 }
 
+void RcKnob::setMod(double modulated, int marker)
+{
+	marker = std::clamp(marker, 0, 5);
+	if (std::isfinite(modulated))
+		m_mod = std::clamp(modulated, m_min, m_max);
+	m_marker = marker;
+	refresh(); /* a move within one tick step paints nothing */
+}
+
+int RcKnob::modStep() const
+{
+	return m_marker ? rcpx::knobStep((m_mod - m_min) / (m_max - m_min)) : -1;
+}
+
 QString RcKnob::faceKey() const
 {
-	return QString::number(rcpx::knobStep((m_value - m_min) / (m_max - m_min)));
+	QString k = QString::number(rcpx::knobStep((m_value - m_min) / (m_max - m_min)));
+	if (m_marker)
+		k += QStringLiteral("m%1.%2").arg(m_marker).arg(modStep());
+	return k;
 }
 
 QImage RcKnob::faceImage() const
 {
-	return rcpx::knobSprite(rcpx::knobStep((m_value - m_min) / (m_max - m_min)), m_dimmed);
+	QImage im = rcpx::knobSprite(rcpx::knobStep((m_value - m_min) / (m_max - m_min)), m_dimmed);
+	if (m_marker)
+		rcpx::drawModTick(im, modStep(), m_dimmed);
+	return im;
+}
+
+/* the LFO marker: a 5x7 tag in the cell's top-left corner, the LFO number (or '+') knocked out of it */
+void RcKnob::decorate(QImage &cell) const
+{
+	if (!m_marker)
+		return;
+	const QRgb ink = rcpx::shade(m_dimmed ? rcpx::Dark : rcpx::Darkest);
+	for (int y = 0; y < 7; y++)
+		for (int x = 0; x < 5; x++)
+			cell.setPixel(x, y, ink);
+	const QString t = m_marker >= 5 ? QStringLiteral("+") : QString::number(m_marker);
+	rcpx::drawText(cell, 1, 1, rcpx::Font::Small, t, rcpx::shade(rcpx::Lightest));
 }
 
 

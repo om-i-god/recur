@@ -4,8 +4,9 @@
  *   QT_QPA_PLATFORM=offscreen QT_QPA_PLATFORM_PLUGIN_PATH=/Applications/OBS.app/Contents/PlugIns/platforms \
  *     dock_preview <fixtures dir> <out dir>
  * Writes <out>/<fixture>_<tab>_<width>.png (the handheld as the dock's scroll area shows it, one per screen
- * page fdbk/macro/patch/setup) at 320 and 480 px, plus empty_320.png, empty_setup_320.png and
- * paging_patch_320.png, menu_presets_320.png, menu_confirm_320.png and menu_sources_320.png; prints "PASS <check>" / "FAIL <check>: why" and
+ * page fdbk/macro/patch/mod/setup) at 320 and 480 px, plus empty_320.png, empty_setup_320.png and
+ * paging_patch_320.png, menu_presets_320.png, menu_confirm_320.png, menu_sources_320.png and
+ * route_popup_<320|480>.png (the LFO route popup on mod.json's Zoom); prints "PASS <check>" / "FAIL <check>: why" and
  * exits non-zero on any FAIL. Fixtures: tools/dock_fixtures (captured with the host test's
  * RECUR_STATE_DUMP=1, plus a hand-written one with colour, int and toggle controls).
  * With RECUR_WRITE_DOC_PNG=1 it also writes the README's docs/dock.png (next to the fixtures' tools/ dir).
@@ -84,13 +85,13 @@ void savePng(const QPixmap &pm, const QString &path)
 		check(false, "png_written", path);
 }
 
-const char *kTabNames[] = {"fdbk", "macro", "patch", "setup"};
+const char *kTabNames[] = {"fdbk", "macro", "patch", "mod", "setup"};
 
 /* the handheld as the dock shows it (the scroll area), one PNG per tab, at 320 and 480 px wide */
 void render(const QString &name, const QByteArray &json, const QString &outDir)
 {
 	for (int w : {320, 480}) {
-		for (int t = 0; t < 4; t++) {
+		for (int t = 0; t < RcPanel::TabCount; t++) {
 			auto *dock = new RcPanel;
 			dock->setSources({{QStringLiteral("a"), QStringLiteral("Recur 1")}, {QStringLiteral("b"), QStringLiteral("Recur 2")}},
 					 QStringLiteral("a"));
@@ -456,33 +457,31 @@ void handheld(const QByteArray &kali, const QByteArray &user)
 		p.applyState(kali);
 		QApplication::processEvents();
 
+		const QList<int> wantDown({P::TabMacros, P::TabPatch, P::TabMod, P::TabSetup, P::TabFeedback});
+		const QList<int> wantUp({P::TabSetup, P::TabMod, P::TabPatch, P::TabMacros, P::TabFeedback});
 		QList<int> seq;
-		for (int i = 0; i < 4; i++) {
+		for (int i = 0; i < 5; i++) {
 			p.press(P::BtnDown);
 			seq << p.tab();
 		}
 		QList<int> up;
-		for (int i = 0; i < 4; i++) {
+		for (int i = 0; i < 5; i++) {
 			p.press(P::BtnUp);
 			up << p.tab();
 		}
-		check(seq == QList<int>({P::TabMacros, P::TabPatch, P::TabSetup, P::TabFeedback}) &&
-			      up == QList<int>({P::TabSetup, P::TabPatch, P::TabMacros, P::TabFeedback}),
-		      "tabs_by_buttons");
+		check(seq == wantDown && up == wantUp, "tabs_by_buttons");
 
 		seq.clear();
 		up.clear();
-		for (int i = 0; i < 4; i++) {
+		for (int i = 0; i < 5; i++) {
 			key(&p, Qt::Key_Down);
 			seq << p.tab();
 		}
-		for (int i = 0; i < 4; i++) {
+		for (int i = 0; i < 5; i++) {
 			key(&p, Qt::Key_Up);
 			up << p.tab();
 		}
-		check(seq == QList<int>({P::TabMacros, P::TabPatch, P::TabSetup, P::TabFeedback}) &&
-			      up == QList<int>({P::TabSetup, P::TabPatch, P::TabMacros, P::TabFeedback}),
-		      "tabs_by_keys");
+		check(seq == wantDown && up == wantUp, "tabs_by_keys");
 
 		p.setTab(P::TabFeedback);
 		const bool fd = p.control("zoom") && p.control("zoom")->isVisible() && p.control("u.tunnel") &&
@@ -533,7 +532,7 @@ void handheld(const QByteArray &kali, const QByteArray &user)
 		const QRgb ok[4] = {rcpx::shade(rcpx::Darkest), rcpx::shade(rcpx::Dark), rcpx::shade(rcpx::Light),
 				    rcpx::shade(rcpx::Lightest)};
 		QString bad;
-		for (int t = 0; t < 4 && bad.isEmpty(); t++) {
+		for (int t = 0; t < P::TabCount && bad.isEmpty(); t++) {
 			p.setTab(t);
 			QApplication::processEvents();
 			const QImage im = p.grab(p.screenRect()).toImage();
@@ -563,7 +562,7 @@ void handheld(const QByteArray &kali, const QByteArray &user)
 		const bool page2 = p.tab() == P::TabPatch && p.patchPage() == 1 && p.control("u.c8")->isVisible() &&
 				   !p.control("u.c0")->isVisible();
 		p.press(P::BtnDown);
-		const bool setup = p.tab() == P::TabSetup;
+		const bool setup = p.tab() == P::TabMod; /* after PATCH's last page: MOD */
 		p.press(P::BtnUp);
 		const bool back = p.tab() == P::TabPatch && p.patchPage() == 1;
 		p.press(P::BtnUp);
@@ -622,7 +621,7 @@ void handheld(const QByteArray &kali, const QByteArray &user)
 				ok = false;
 				why += QString("%1x%2->%3 ").arg(cs.size.width()).arg(cs.size.height()).arg(d->scale());
 			}
-			for (int t = 0; t < 4; t++) {
+			for (int t = 0; t < P::TabCount; t++) {
 				d->setTab(t);
 				QApplication::processEvents();
 				for (RcControl *c : visibleControls(*d))
@@ -725,6 +724,142 @@ void handheld(const QByteArray &kali, const QByteArray &user)
 		check(grabbed && zoom->isVisible() && !zoom->busy(), "hidden_mid_drag_lets_go",
 		      QString("grabbed %1 visible %2 busy %3").arg(grabbed).arg(zoom->isVisible()).arg(zoom->busy()));
 	}
+}
+
+/* round 5: the MOD page and LFO routing (fixture mod.json: plasma with six routes) */
+void click(QWidget *w, QPoint pos, Qt::KeyboardModifiers mods = Qt::NoModifier)
+{
+	mouse(w, QEvent::MouseButtonPress, pos, mods);
+	mouse(w, QEvent::MouseButtonRelease, pos, mods);
+}
+
+void rightClick(QWidget *w)
+{
+	const QPointF c(w->width() / 2.0, w->height() / 4.0);
+	QMouseEvent press(QEvent::MouseButtonPress, c, w->mapToGlobal(c), Qt::RightButton, Qt::RightButton, Qt::NoModifier);
+	QApplication::sendEvent(w, &press);
+	QMouseEvent rel(QEvent::MouseButtonRelease, c, w->mapToGlobal(c), Qt::RightButton, Qt::NoButton, Qt::NoModifier);
+	QApplication::sendEvent(w, &rel);
+}
+
+void modPage(const QByteArray &mod)
+{
+	using P = RcPanel;
+	/* the popup as the dock shows it, at both widths */
+	for (int w : {320, 480}) {
+		auto *dock = new RcPanel;
+		dock->setSources({{QStringLiteral("a"), QStringLiteral("Recur 1")}}, QStringLiteral("a"));
+		dock->applyState(mod);
+		QWidget *wrap = rc_panel_wrap(dock);
+		wrap->resize(w, w * rcpx::kHandheldH / rcpx::kHandheldW + 24);
+		wrap->show();
+		QApplication::processEvents();
+		dock->openRoute(QStringLiteral("zoom"));
+		QApplication::processEvents();
+		check(dock->menu() == P::MenuRoute, "route_popup_opens");
+		savePng(wrap->grab(), QStringLiteral("%1/route_popup_%2.png").arg(g_out).arg(w));
+		delete wrap;
+	}
+	RcPanel p;
+	p.resize(320, 520);
+	p.show();
+	p.applyState(mod);
+	QApplication::processEvents();
+	QHash<QString, QVariant> sets;
+	int setCount = 0;
+	p.onSet = [&](const QString &k, const QVariant &v) {
+		sets.insert(k, v);
+		setCount++;
+	};
+	int taps = 0;
+	p.onTap = [&] { taps++; };
+
+	/* markers: one LFO -> its number, several -> '+' */
+	auto *zoom = dynamic_cast<RcKnob *>(p.control(QStringLiteral("zoom")));
+	auto *hue = dynamic_cast<RcKnob *>(p.control(QStringLiteral("hueShift")));
+	auto *m3 = dynamic_cast<RcKnob *>(p.control(QStringLiteral("macro3")));
+	auto *rot = dynamic_cast<RcKnob *>(p.control(QStringLiteral("rotate")));
+	check(zoom && hue && m3 && rot && zoom->modMarker() == 5 && hue->modMarker() == 1 && m3->modMarker() == 2 &&
+		      rot->modMarker() == 0 && p.routes(QStringLiteral("zoom"))[2] == -0.2,
+	      "route_markers", zoom ? QString::number(zoom->modMarker()) : QString());
+	check(setCount == 0, "mod_state_does_not_write");
+
+	p.setTab(P::TabMod);
+	QApplication::processEvents();
+	click(&p, p.modRect(P::PartShape, 0).center());
+	click(&p, p.modRect(P::PartSync, 0).center());
+	check(sets.value(QStringLiteral("lfo1.shape")).toDouble() == 1.0 && sets.value(QStringLiteral("lfo1.sync")).toDouble() == 1.0,
+	      "mod_shape_and_sync_cells");
+	/* drag the free rate of LFO 3 up: faster; LFO 2 (synced) up: a shorter division */
+	auto dragAt = [&](QPoint at, QPoint by, Qt::KeyboardModifiers mods = Qt::NoModifier) {
+		mouse(&p, QEvent::MouseButtonPress, at, mods);
+		for (int i = 1; i <= 5; i++)
+			mouse(&p, QEvent::MouseMove, at + by * i / 5, mods);
+		mouse(&p, QEvent::MouseButtonRelease, at + by, mods);
+	};
+	dragAt(p.modRect(P::PartRate, 2).center(), QPoint(0, -40));
+	dragAt(p.modRect(P::PartRate, 1).center(), QPoint(0, -40));
+	check(sets.value(QStringLiteral("lfo3.rate")).toDouble() > 0.5 && sets.value(QStringLiteral("lfo2.div")).toDouble() > 3.0,
+	      "mod_rate_drag", QString("%1 %2").arg(sets.value("lfo3.rate").toDouble()).arg(sets.value("lfo2.div").toDouble()));
+	dragAt(p.modRect(P::PartBpm).center(), QPoint(0, -20));
+	const double bpm = sets.value(QStringLiteral("bpm")).toDouble();
+	check(bpm > 124 && bpm == std::round(bpm), "mod_bpm_drag", QString::number(bpm));
+	/* plain drag on a scope does nothing; Shift-drag sets the phase */
+	sets.remove(QStringLiteral("lfo4.phase"));
+	dragAt(p.modRect(P::PartScope, 3).center(), QPoint(30, 0));
+	const bool plain = !sets.contains(QStringLiteral("lfo4.phase"));
+	dragAt(p.modRect(P::PartScope, 3).center(), QPoint(30, 0), Qt::ShiftModifier);
+	const double ph = sets.value(QStringLiteral("lfo4.phase")).toDouble();
+	check(plain && ph > 0.0 && ph < 1.0, "mod_scope_shift_drag_phase", QString::number(ph));
+	click(&p, p.modRect(P::PartTap).center());
+	check(taps == 1, "mod_tap");
+	/* a route line jumps to its knob's page */
+	click(&p, p.modRect(P::PartRoute, 1, 0).center()); /* LFO 2: M3 */
+	const bool toMacro = p.tab() == P::TabMacros;
+	p.setTab(P::TabMod);
+	click(&p, p.modRect(P::PartRoute, 2, 1).center()); /* LFO 3: ZOOM, then ORBIT */
+	const bool toPatch = p.tab() == P::TabPatch && p.control(QStringLiteral("u.orbit"))->isVisible();
+	check(toMacro && toPatch, "mod_route_jumps", QString("%1 %2").arg(toMacro).arg(toPatch));
+
+	/* the route popup: right-click zoom -> LFO 1 selected (its first route); ▶ ▲ set LFO 2 +10 %;
+	 * CLEAR writes all four to 0; Escape closes */
+	p.setTab(P::TabFeedback);
+	QApplication::processEvents();
+	rightClick(zoom);
+	const bool opened = p.menu() == P::MenuRoute && p.routeKey() == QLatin1String("zoom") && p.routeLfo() == 0 &&
+			    p.routeKnob()->isVisible() && std::lround(p.routeKnob()->value()) == 30 && !zoom->isVisible();
+	p.press(P::BtnRight);
+	p.press(P::BtnUp);
+	const bool lfo2 = p.routeLfo() == 1 && std::fabs(sets.value(QStringLiteral("mod.2.zoom")).toDouble() - 0.1) < 1e-9 &&
+			  p.routes(QStringLiteral("zoom"))[1] == 0.1;
+	click(&p, p.modRect(P::PartRouteLfo, 2).center());
+	const bool lfo3 = p.routeLfo() == 2 && std::lround(p.routeKnob()->value()) == -20;
+	drag(p.routeKnob(), -30);
+	const bool turned = sets.value(QStringLiteral("mod.3.zoom")).toDouble() > -0.2;
+	setCount = 0;
+	click(&p, p.modRect(P::PartRouteClear).center());
+	bool cleared = setCount == 4;
+	for (int i = 1; i <= 4; i++)
+		cleared = cleared && sets.value(QStringLiteral("mod.%1.zoom").arg(i)).toDouble() == 0.0;
+	cleared = cleared && zoom->modMarker() == 0;
+	key(&p, Qt::Key_Escape);
+	const bool closed = p.menu() == P::MenuNone && p.routeKey().isEmpty() && zoom->isVisible() && !p.routeKnob()->isVisible();
+	check(opened && lfo2 && lfo3 && turned && cleared && closed, "route_popup_edits",
+	      QString("open %1 lfo2 %2 lfo3 %3 turned %4 cleared %5 closed %6").arg(opened).arg(lfo2).arg(lfo3).arg(turned)
+		      .arg(cleared).arg(closed));
+	/* not routable: SETUP's GLIDE; and the popup's own knob */
+	p.setTab(P::TabSetup);
+	QApplication::processEvents();
+	rightClick(p.control(QStringLiteral("morph")));
+	check(p.menu() == P::MenuNone, "right_click_glide_opens_nothing");
+	/* the popup closes when the patch changes under it */
+	p.setTab(P::TabFeedback);
+	rightClick(hue);
+	const bool open2 = p.menu() == P::MenuRoute;
+	QJsonObject o = QJsonDocument::fromJson(mod).object();
+	o[QLatin1String("patch")] = QStringLiteral("other.glsl");
+	p.applyState(QJsonDocument(o).toJson());
+	check(open2 && p.menu() == P::MenuNone, "route_popup_closes_on_patch_change");
 }
 
 /* Task 4: the in-screen menus — presets, source, input, delete confirm */
@@ -1278,19 +1413,20 @@ void look(const QList<QByteArray> &all, const QByteArray &kali, const QByteArray
 	}
 }
 
-/* docs/dock.png: the four pages and the preset menu at the 480 px dock width, 3 + 2 on the dark neutral */
-void writeDocPng(const QByteArray &kali, const QByteArray &user, const QString &path)
+/* docs/dock.png: the five pages and the preset menu at the 480 px dock width, 3 + 3 on the dark neutral
+ * (MOD from the routed fixture) */
+void writeDocPng(const QByteArray &kali, const QByteArray &user, const QByteArray &mod, const QString &path)
 {
 	using P = RcPanel;
 	QList<QImage> tiles;
-	for (int t = P::TabFeedback; t <= P::TabSetup + 1; t++) {
+	for (int t = P::TabFeedback; t <= P::TabCount; t++) {
 		RcPanel p;
 		p.setSources({{QStringLiteral("a"), QStringLiteral("Recur 1")}}, QStringLiteral("a"));
 		p.setInputs({QStringLiteral("Webcam")}, QStringLiteral("Webcam"));
 		p.resize(480, 780);
 		p.show();
-		p.applyState(t == P::TabPatch || t > P::TabSetup ? user : kali);
-		if (t <= P::TabSetup) {
+		p.applyState(t == P::TabMod ? mod : t == P::TabPatch || t == P::TabCount ? user : kali);
+		if (t < P::TabCount) {
 			p.setTab(t);
 		} else {
 			mouse(&p, QEvent::MouseButtonPress, p.nameBarRect().center());
@@ -1304,11 +1440,8 @@ void writeDocPng(const QByteArray &kali, const QByteArray &user, const QString &
 	out.fill(QColor(0x2c, 0x2c, 0x34));
 	{
 		QPainter painter(&out);
-		for (int i = 0; i < tiles.size(); i++) {
-			const int row = i / 3, col = i % 3;
-			const int x = row == 0 ? gap + col * (w + gap) : gap + (w + gap) / 2 + col * (w + gap);
-			painter.drawImage(QPoint(x, gap + row * (h + gap)), tiles[i]);
-		}
+		for (int i = 0; i < tiles.size(); i++)
+			painter.drawImage(QPoint(gap + (i % 3) * (w + gap), gap + (i / 3) * (h + gap)), tiles[i]);
 	}
 	check(out.save(path), "doc_png_written", path);
 }
@@ -1342,13 +1475,17 @@ int main(int argc, char **argv)
 		interact(kali, plasma, user);
 		handheld(kali, user);
 		menus(kali, user);
+		const QByteArray mod = readFile(fixtures + QStringLiteral("/mod.json"));
+		check(!mod.isEmpty(), "mod_fixture_found");
+		if (!mod.isEmpty())
+			modPage(mod);
 		QList<QByteArray> all;
 		for (const QString &f : files)
 			all << readFile(fixtures + QLatin1Char('/') + f);
 		look(all, kali, user);
 		/* RECUR_WRITE_DOC_PNG=1: also write the README's screenshot to <repo>/docs/dock.png */
-		if (qEnvironmentVariableIntValue("RECUR_WRITE_DOC_PNG") == 1)
-			writeDocPng(kali, user, QFileInfo(fixtures).absoluteDir().absoluteFilePath(QStringLiteral("../docs/dock.png")));
+		if (qEnvironmentVariableIntValue("RECUR_WRITE_DOC_PNG") == 1 && !mod.isEmpty())
+			writeDocPng(kali, user, mod, QFileInfo(fixtures).absoluteDir().absoluteFilePath(QStringLiteral("../docs/dock.png")));
 	}
 	std::printf(g_fail ? "DOCK PREVIEW FAILED (%d)\n" : "DOCK PREVIEW PASSED\n", g_fail);
 	return g_fail ? 1 : 0;

@@ -196,8 +196,8 @@ void drawNameBar(QImage &im, const Chrome &c)
 
 void drawTabs(QImage &im, int active)
 {
-	static const char *names[] = {"FDBK", "MACRO", "PATCH", "SETUP"};
-	for (int i = 0; i < 4; i++) {
+	static const char *names[] = {"FDBK", "MACRO", "PATCH", "MOD", "SETUP"};
+	for (int i = 0; i < PageCount; i++) {
 		const QRect r = tabRect(i);
 		const bool on = i == active;
 		fill(im, r, g(on ? rcpx::Darkest : rcpx::Lightest));
@@ -262,9 +262,92 @@ void drawMenu(QImage &im, const Chrome &c)
 		textRight(im, kScreen.right() - 2, kFooterY, Font::Small, QStringLiteral("SEL:DEL"), ink);
 }
 
+void drawMod(QImage &im, const Chrome &c)
+{
+	const QRgb ink = g(rcpx::Darkest);
+	for (int i = 0; i < c.modRows.size() && i < 4; i++) {
+		const Chrome::ModRow &r = c.modRows[i];
+		const QRect row = modRow(i);
+		/* the LFO's number, then a framed shape cell */
+		rcpx::drawText(im, row.left() + 1, row.top() + 6, Font::Big, QString::number(i + 1), ink);
+		const QRect sh = modShapeRect(i);
+		frame(im, sh, ink);
+		textCentred(im, sh, sh.top() + 4, Font::Small, r.shape, ink);
+		/* rate: a dial and its value */
+		const QRect rt = modRateRect(i);
+		rcpx::drawDial(im, rt.left(), rt.top() + 1, 11, r.dial);
+		rcpx::drawText(im, rt.left() + 13, rt.top() + 4, Font::Small, fit(Font::Small, r.rate, rt.width() - 13), ink);
+		/* S: solid when synced to the BPM */
+		const QRect sy = modSyncRect(i);
+		if (r.sync)
+			fill(im, sy, ink);
+		frame(im, sy, ink);
+		rcpx::drawText(im, sy.left() + 3, sy.top() + 3, Font::Small, QStringLiteral("S"), r.sync ? g(rcpx::Lightest) : ink);
+		/* the scope's frame and zero line (the wave and its dot are the panel's) */
+		const QRect sc = modScopeRect(i);
+		frame(im, sc, ink);
+		/* routes: two lines, or a dash */
+		if (r.routes.isEmpty())
+			rcpx::drawText(im, modRouteRect(i, 0).left() + 1, modRouteRect(i, 0).top() + 4, Font::Small, QStringLiteral("-"),
+				       g(rcpx::Dark));
+		for (int l = 0; l < r.routes.size() && l < 2; l++) {
+			/* "NAME\tAMOUNT": the amount right-aligned, the name cut to what is left */
+			const QRect rr = modRouteRect(i, l);
+			const QString name = r.routes[l].section(QLatin1Char('\t'), 0, 0), amt = r.routes[l].section(QLatin1Char('\t'), 1);
+			const int aw = amt.isEmpty() ? 0 : rcpx::textWidth(Font::Small, amt) + 3;
+			rcpx::drawText(im, rr.left() + 1, rr.top() + 1, Font::Small, rcpx::fitWidth(Font::Small, name, rr.width() - 1 - aw, false), ink);
+			if (!amt.isEmpty())
+				textRight(im, rr.right(), rr.top() + 1, Font::Small, amt, ink);
+		}
+		/* a dotted rule between rows */
+		if (i < 3)
+			for (int x = row.left() + 1; x < row.right(); x += 2)
+				put(im, x, row.bottom() + 1, g(rcpx::Light));
+	}
+	/* BPM (dial + value) and TAP */
+	const QRect b = modBpmRect();
+	rcpx::drawText(im, b.left() + 1, b.top() + 4, Font::Small, QStringLiteral("BPM"), ink);
+	rcpx::drawDial(im, b.left() + 16, b.top() + 1, 11, c.bpmDial);
+	rcpx::drawText(im, b.left() + 30, b.top() + 3, Font::Big, c.bpm, ink);
+	rcpx::drawText(im, 66, b.top() + 4, Font::Small, QStringLiteral("SHIFT:PHASE"), g(rcpx::Dark));
+	const QRect tap = modTapRect();
+	fill(im, tap, c.tapDown ? g(rcpx::Light) : ink);
+	frame(im, tap, ink);
+	textCentred(im, tap, tap.top() + 3, Font::Big, QStringLiteral("TAP"), c.tapDown ? ink : g(rcpx::Lightest));
+}
+
+void drawRoute(QImage &im, const Chrome &c)
+{
+	const QRgb ink = g(rcpx::Darkest);
+	fill(im, kNameBar, ink);
+	textCentred(im, kNameBar, kNameBar.top() + 2, Font::Big, QStringLiteral("ROUTE ") + shownName(c.routeTitle), g(rcpx::Lightest));
+	rcpx::drawText(im, kScreen.left() + 4, routeLfoRect(0).top() + 4, Font::Big, QStringLiteral("LFO"), ink);
+	for (int i = 0; i < 4; i++) {
+		const QRect r = routeLfoRect(i);
+		const bool lit = c.routeAmt[i] != 0;
+		fill(im, r, lit ? ink : g(rcpx::Lightest));
+		frame(im, r, ink);
+		textCentred(im, r, r.top() + 4, Font::Big, QString::number(i + 1), lit ? g(rcpx::Lightest) : ink);
+		if (i == c.routeSel)
+			fill(im, QRect(r.left(), r.bottom() + 2, r.width(), 2), ink);
+	}
+	const QRect cl = routeClearRect();
+	const int tx = cl.left() - 1;
+	rcpx::drawText(im, tx, routeKnobPos().y() + 3, Font::Big, c.routeAmount, ink);
+	rcpx::drawText(im, tx, routeKnobPos().y() + 14, Font::Small, fit(Font::Small, c.routeInfo, kScreen.right() - 2 - tx), g(rcpx::Dark));
+	frame(im, cl, ink);
+	textCentred(im, cl, cl.top() + 3, Font::Big, QStringLiteral("CLEAR"), ink);
+	rcpx::drawText(im, kScreen.left() + 2, kFooterY, Font::Small, QStringLiteral("◀▶ LFO ▲▼ AMOUNT"), g(rcpx::Dark));
+	textRight(im, kScreen.right() - 2, kFooterY, Font::Small, QStringLiteral("B:DONE"), g(rcpx::Dark));
+}
+
 void drawScreen(QImage &im, const Chrome &c)
 {
 	fill(im, kScreen, g(rcpx::Lightest));
+	if (c.menu == Chrome::Route) {
+		drawRoute(im, c);
+		return;
+	}
 	if (c.menu != Chrome::NoMenu) {
 		drawMenu(im, c);
 		return;
@@ -297,6 +380,8 @@ void drawScreen(QImage &im, const Chrome &c)
 		}
 		rcpx::drawText(im, kScreen.left() + 2, kFooterY, Font::Small,
 			       fit(Font::Small, c.patchName, right - (kScreen.left() + 2)), g(rcpx::Dark));
+	} else if (c.tab == Mod) {
+		drawMod(im, c);
 	} else if (c.tab == Setup) {
 		drawField(im, QStringLiteral("SOURCE"), kSourceLabelY, kSourceField, c.sourceField);
 		drawField(im, QStringLiteral("INPUT"), kInputLabelY, kInputField, c.inputField);
@@ -393,7 +478,19 @@ QString Chrome::baseKey() const
 				   menuKinds,                QString::number(menuCursor),
 				   QString::number(moreAbove * 2 + moreBelow), QString::number(canDelete),
 				   confirmName};
-	return parts.join(QLatin1Char('\x1f'));
+	QString k = parts.join(QLatin1Char('\x1f'));
+	if (tab == Mod)
+		for (const ModRow &r : modRows)
+			k += QStringLiteral("\x1e%1|%2|%3|%4|%5").arg(r.shape, r.rate).arg(rcpx::knobStep(r.dial)).arg(r.sync)
+				     .arg(r.routes.join(QLatin1Char('|')));
+	if (tab == Mod)
+		k += QStringLiteral("\x1e") + bpm + QLatin1Char('|') + QString::number(rcpx::knobStep(bpmDial)) +
+		     QLatin1Char('|') + QString::number(tapDown);
+	if (menu == Route)
+		k += QStringLiteral("\x1e%1|%2|%3|%4,%5,%6,%7|%8")
+			     .arg(routeTitle, routeAmount, routeInfo)
+			     .arg(routeAmt[0]).arg(routeAmt[1]).arg(routeAmt[2]).arg(routeAmt[3]).arg(routeSel);
+	return k;
 }
 
 QImage build(const Chrome &c)
@@ -435,7 +532,8 @@ void drawStrip(QImage &im, const Chrome &c)
 QRect stripRect() { return kStrip; }
 QRect screen() { return kScreen; }
 QRect nameBar() { return kNameBar; }
-QRect tabRect(int tab) { return QRect(kGridX + kCellStepX * tab, kTabsY, 32, kTabH); }
+/* five tabs 26 wide, 1 px apart: x 13..146, the screen's content width */
+QRect tabRect(int tab) { return QRect(kGridX + 27 * tab, kTabsY, 26, kTabH); }
 QPoint cellPos(int index) { return QPoint(kGridX + kCellStepX * (index % 4), kGridY + kCellStepY * (index / 4)); }
 QPoint glidePos() { return kGlide; }
 QRect sourceFieldRect(bool empty) { return empty ? kSourceField.translated(0, -8) : kSourceField; }
@@ -443,6 +541,22 @@ QRect inputFieldRect() { return kInputField; }
 int menuRows() { return kMenuRows; }
 int menuArrowX() { return kMenuRow.left() + kMenuRowWArrows; }
 QRect menuRow(int i) { return kMenuRow.translated(0, i * kMenuRowH); }
+
+/* MOD: four 19 px rows from y 47 (a dotted rule between), the BPM row at the bottom */
+QRect modRow(int i) { return QRect(13, 47 + 20 * i, 134, 19); }
+QRect modShapeRect(int i) { return QRect(21, modRow(i).top() + 3, 19, 13); }
+QRect modRateRect(int i) { return QRect(42, modRow(i).top() + 3, 36, 13); }
+QRect modSyncRect(int i) { return QRect(80, modRow(i).top() + 3, 9, 13); }
+QRect modScopeRect(int i) { return QRect(91, modRow(i).top() + 1, 22, 17); }
+QRect modScopeInner(int i) { return modScopeRect(i).adjusted(1, 1, -1, -1); }
+QRect modRouteRect(int i, int line) { return QRect(114, modRow(i).top() + 3 + 7 * line, 33, 7); }
+QRect modBpmRect() { return QRect(13, 128, 49, 13); }
+QRect modTapRect() { return QRect(122, 129, 25, 12); }
+QRect modBeatRect() { return QRect(117, 133, 3, 3); }
+
+QRect routeLfoRect(int i) { return QRect(40 + 27 * i, 40, 21, 15); }
+QRect routeClearRect() { return QRect(66, 98, 37, 13); }
+QPoint routeKnobPos() { return QPoint(22, 64); }
 
 QRect buttonRect(int btn)
 {

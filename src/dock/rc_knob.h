@@ -59,6 +59,8 @@ protected:
 	virtual QImage faceImage() const = 0;
 	/* the text that replaces the label while busy */
 	virtual QString valueLabel() const = 0;
+	/* drawn over the finished cell (outside the face): the knob's LFO marker. Part of faceKey(). */
+	virtual void decorate(QImage &) const {}
 
 	QString m_label;
 	QStringList m_lines;
@@ -90,6 +92,16 @@ public:
 	double maximum() const { return m_max; }
 	QString valueText() const;
 
+	/* LFO routing: `marker` 0 = not routed (no tick, no marker), 1..4 = the one LFO driving it, 5 = several
+	 * ('+'). The face then shows a second tick (between disc and ring) at `modulated`, the value the LFOs
+	 * move it to. Repaints only when the tick's step or the marker changes; never calls onChange. */
+	void setMod(double modulated, int marker);
+	int modMarker() const { return m_marker; }
+	double modValue() const { return m_mod; }
+	/* the tick's face step (0..31), -1 when not routed */
+	int modStep() const;
+	bool isInt() const { return m_int; }
+
 	std::function<void(double)> onChange;
 
 	/* pixels of vertical drag across the whole range (Shift: 10x that) */
@@ -99,6 +111,7 @@ protected:
 	QString faceKey() const override;
 	QImage faceImage() const override;
 	QString valueLabel() const override { return valueText(); }
+	void decorate(QImage &cell) const override;
 	void mousePressEvent(QMouseEvent *e) override;
 	void mouseMoveEvent(QMouseEvent *e) override;
 	void mouseReleaseEvent(QMouseEvent *e) override;
@@ -115,6 +128,8 @@ private:
 	double m_dragAcc = 0;
 	double m_lastY = 0;
 	double m_wheelAcc = 0;
+	double m_mod = 0;
+	int m_marker = 0;
 };
 
 class RcSwitch : public RcControl {

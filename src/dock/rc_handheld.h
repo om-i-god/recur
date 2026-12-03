@@ -5,6 +5,8 @@
 
 #include <QtCore/QRect>
 #include <QtCore/QString>
+#include <QtCore/QStringList>
+#include <QtCore/QVector>
 #include <QtGui/QImage>
 
 namespace rchh {
@@ -12,7 +14,7 @@ namespace rchh {
 /* the buttons, in RcPanel::Button order */
 enum Btn { Up, Down, Left, Right, A, B, Start, Select, BtnCount };
 /* the screen pages, in RcPanel::Tab order */
-enum Page { Feedback, Macros, Patch, Setup };
+enum Page { Feedback, Macros, Patch, Mod, Setup, PageCount };
 
 /* what the chrome shows; key() changes exactly when the image would */
 struct Chrome {
@@ -30,7 +32,7 @@ struct Chrome {
 	QString sourceField, inputField; /* SETUP */
 	/* the in-screen menu over the screen: a list (rows shown, 'h' header / 'r' row each) or a delete
 	 * confirm for `confirmName` */
-	enum MenuMode { NoMenu, List, Confirm };
+	enum MenuMode { NoMenu, List, Confirm, Route };
 	int menu = NoMenu;
 	QStringList menuRows;
 	QString menuKinds;
@@ -38,6 +40,22 @@ struct Chrome {
 	bool moreAbove = false, moreBelow = false;
 	bool canDelete = false; /* footer adds SEL:DEL (the cursor is on the current user preset) */
 	QString confirmName;
+	/* MOD: one row per LFO (the scopes are the panel's, drawn over the chrome), the BPM */
+	struct ModRow {
+		QString shape, rate; /* "SIN", "0.25HZ" / "1 BAR" */
+		double dial = 0;     /* the rate dial, 0..1 */
+		bool sync = false;
+		QStringList routes; /* at most two lines, already shortened ("ZOOM+30", "+2 MORE") */
+	};
+	QVector<ModRow> modRows;
+	QString bpm;
+	double bpmDial = 0;
+	bool tapDown = false; /* TAP shows pressed */
+	/* the route popup (menu == Route): the control's name, each LFO's amount in percent, the selected LFO
+	 * (0..3), the amount text and a line about the selected LFO ("SIN 0.25HZ") */
+	QString routeTitle, routeAmount, routeInfo;
+	int routeAmt[4] = {0, 0, 0, 0};
+	int routeSel = 0;
 	QString key() const;
 	/* everything but the bezel strip (source, readout, LED): when only stripKey() changed, drawStrip()
 	 * over the last image is the whole update */
@@ -62,5 +80,22 @@ int menuRows(); /* list rows that fit */
 QRect menuRow(int i); /* the i-th shown row */
 int menuArrowX();     /* the left edge of the ▲ ▼ column when a list scrolls */
 QRect buttonRect(int btn);
+
+/* MOD page (logical): LFO i's row (0..3) and its parts; a route line (0, 1) of its summary */
+QRect modRow(int i);
+QRect modShapeRect(int i);
+QRect modRateRect(int i); /* dial + value: drag here */
+QRect modSyncRect(int i);
+QRect modScopeRect(int i); /* the frame; scopeInner() is what the panel draws into */
+QRect modScopeInner(int i);
+QRect modRouteRect(int i, int line);
+QRect modBpmRect(); /* dial + value: drag here */
+QRect modTapRect();
+QRect modBeatRect(); /* the beat lamp beside TAP (the panel's) */
+
+/* the route popup */
+QRect routeLfoRect(int i);
+QRect routeClearRect();
+QPoint routeKnobPos();
 
 } // namespace rchh

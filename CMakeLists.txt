@@ -196,15 +196,19 @@ if(RC_OBS_OK)
     # dock_preview: the panel from canned recur_state JSON, offscreen -> PNGs + synthetic input checks
     rc_qt_tool(dock_preview "Core;Gui;Widgets" tools/dock_preview.cpp src/dock/rc_panel.cpp src/dock/rc_handheld.cpp
       src/dock/rc_knob.cpp src/dock/rc_pixel.cpp)
+    target_link_libraries(dock_preview PRIVATE rc_core)
     # code_preview: the code editor widget offscreen (typing, echo-safe sync, errors, highlighting) -> PNGs
     rc_qt_tool(code_preview "Core;Gui;Widgets" tools/code_preview.cpp src/dock/rc_code.cpp)
-    # pixel_test: the pixel kit (palette, bitmap fonts, sprites, integer scale); writes pixel_test_png/fonts.png
-    rc_qt_tool(pixel_test "Core;Gui" tools/pixel_test.cpp src/dock/rc_pixel.cpp)
+    # pixel_test: the pixel kit (palette, bitmap fonts, sprites, integer scale) and the panel's animation
+    # economy (LFO routes); writes pixel_test_png/fonts.png
+    rc_qt_tool(pixel_test "Core;Gui;Widgets" tools/pixel_test.cpp src/dock/rc_panel.cpp src/dock/rc_handheld.cpp
+      src/dock/rc_knob.cpp src/dock/rc_pixel.cpp)
+    target_link_libraries(pixel_test PRIVATE rc_core)
     # Windows: the tools need OBS's Qt dlls beside them (CI runs them from OBS's bin/64bit), so ctest skips them
     if(APPLE)
       add_test(NAME dock_preview COMMAND dock_preview "${CMAKE_SOURCE_DIR}/tools/dock_fixtures" "${CMAKE_BINARY_DIR}/dock_preview_png")
       add_test(NAME code_preview COMMAND code_preview "${CMAKE_SOURCE_DIR}/data/patches/cells.glsl" "${CMAKE_BINARY_DIR}/code_preview_png")
-      add_test(NAME pixel_test COMMAND pixel_test "${CMAKE_BINARY_DIR}/pixel_test_png")
+      add_test(NAME pixel_test COMMAND pixel_test "${CMAKE_BINARY_DIR}/pixel_test_png" "${CMAKE_SOURCE_DIR}/tools/dock_fixtures")
       set_tests_properties(dock_preview code_preview pixel_test PROPERTIES ENVIRONMENT "${RC_QPA}")
     endif()
   endif()
