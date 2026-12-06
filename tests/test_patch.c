@@ -213,6 +213,8 @@ static void sim_generated(void)
 	CHECK(strstr(s, "float4 velocity(float2 uv)") && strstr(s, "float4 trailAt(float2 px)"), "helpers");
 	CHECK(strstr(s, "rcState1.SampleLevel(rcSimWrap") && strstr(s, "rcState0.SampleLevel(rcSampler"), "samplers");
 	CHECK(count_of(s, "struct Splat") == 1, "Splat once");
+	CHECK(strstr(s, "float4 agentsRebin(float2 uv)") && !strstr(s, "trailRebin") && !strstr(s, "velocityRebin"),
+	      "Rebin for the agent table only");
 	CHECK(strstr(s, "technique Step0") && strstr(s, "technique Step1") && strstr(s, "technique Step2") &&
 		      !strstr(s, "technique Step3"),
 	      "step techniques");

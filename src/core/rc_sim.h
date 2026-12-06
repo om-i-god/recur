@@ -19,12 +19,19 @@
  *        (`pos`, 0..1 over the target, wrapped with frac) and what it adds there (`color`). Each texel of
  *        <target> becomes the sum of the colours of the agents that land in it, on top of its previous
  *        value with `accumulate`, else on a cleared buffer.
- *        Agents are binned: the agent in table texel b must land within one texel of b's own area of the
- *        target (b scaled to the target, +-1 texel of the table). Each target texel gathers the 3x3 table
- *        texels around its own, so splats cost 9 agent reads per target texel whatever the agent count,
- *        and the result is the same on every backend. An agent step that moves agents further than that
- *        hands them on to the neighbouring texel (see README "Simulation patches"). The table should be
- *        no larger than its target (one agent per bin, bins at least a texel of the target).
+ *        Agents are binned: the table covers the whole picture, so table texel b is a bin, and the agent
+ *        in b must land within one texel of b (in table texels). Each target texel gathers the 3x3 table
+ *        texels around its own bin, so a splat costs 9 agent reads per target texel whatever the agent
+ *        count, and looks the same on every backend (libobs 33's D3D11 binds textures to the pixel stage
+ *        only, so agents cannot be read in a vertex shader there). The table should be no larger than its
+ *        target (bins at least a texel of the target).
+ *        Agent tables get one more helper, `float4 <name>Rebin(float2 uv)`, for a step that runs after
+ *        the agents move (`// @step rebin -> agents` with `vec4 rebin(vec2 uv) { return agentsRebin(uv); }`):
+ *        it returns the agent that now belongs in texel uv, taking the agent convention .xy = position
+ *        (0..1 over the picture, wrapped with frac) and .w > 0 = alive (0 = an empty texel). The texel's
+ *        own agent stays if it is still inside; otherwise the first neighbour (in a fixed order) whose
+ *        agent moved in takes the texel, so agents that collide merge into one and an empty texel returns
+ *        0. A patch keeps its population by respawning into empty texels.
  *
  * Steps run in declaration order once per simulation tick, before Generate: ticks are a fixed 1/60 s of
  * the source's time, at most 2 per rendered frame (a slow frame catches up, a long stall is dropped),
@@ -35,7 +42,7 @@
  *   float4 <name>At(float2 px)  the exact texel at integer pixel px of the buffer (clamped / wrapped)
  *   float2 <name>Size           the buffer's size in texels
  *   float2 <name>Texel          1 / <name>Size
- * and, when any step scatters, `struct Splat { float2 pos; float4 color; };`.
+ * and, when any step scatters, `struct Splat { float2 pos; float4 color; };` (plus <name>Rebin, above).
  * Engine uniforms: iStep (repeat index in a step, else 0), iSeed (0..1, new at every fresh start). In
  * steps iDelta is the tick (1/60 s) and iTime the tick's own time.
  *

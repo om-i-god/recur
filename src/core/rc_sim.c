@@ -347,6 +347,24 @@ void rc_sim_emit_states(const rc_sim_decl *d, rc_buf *b)
 	}
 	if (scatter)
 		rc_buf_append(b, "struct Splat {\n\tfloat2 pos;\n\tfloat4 color;\n};\n");
+	/* agent tables (scatter sources): <name>Rebin hands agents that moved on to the texel they are now in */
+	for (int i = 0; i < d->nstates; i++) {
+		int source = 0;
+		for (int k = 0; k < d->nsteps; k++)
+			source |= d->st[k].scatter && d->st[k].source == i;
+		if (!source)
+			continue;
+		const char *n = d->s[i].name;
+		rc_buf_printf(b, "float4 %sRebin(float2 uv)\n{\n", n);
+		rc_buf_printf(b, "\tfloat2 rcBin = floor(uv * %sSize);\n", n);
+		rc_buf_append(b, "\tfor (int rcK = 0; rcK < 9; rcK++) {\n");
+		rc_buf_append(b, "\t\tfloat rcO = rc_mod(float(rcK) + 4.0, 9.0); /* own texel first, then the 8 around it */\n");
+		rc_buf_append(b, "\t\tfloat2 rcN = rcBin + float2(rc_mod(rcO, 3.0), floor(rcO / 3.0)) - 1.0;\n");
+		rc_buf_printf(b, "\t\tfloat4 rcA = %sAt(rc_mod(rcN, %sSize));\n", n, n);
+		rc_buf_printf(b, "\t\tfloat2 rcD = floor(frac(rcA.xy) * %sSize) - rcBin;\n", n);
+		rc_buf_append(b, "\t\tif (rcA.w > 0.0 && abs(rcD.x) + abs(rcD.y) < 0.5)\n\t\t\treturn rcA;\n\t}\n");
+		rc_buf_append(b, "\treturn float4(0.0, 0.0, 0.0, 0.0);\n}\n");
+	}
 }
 
 void rc_sim_emit_steps(const rc_sim_decl *d, rc_buf *b)

@@ -234,6 +234,8 @@ typedef struct recur_source {
 	int sim_ok;        /* the buffers match `sim` at the current size: states may be bound */
 	int sim_clear;     /* clear the buffers before the next tick */
 	int sim_istep;     /* iStep of the pass being drawn */
+	int sim_mod_cached; /* the step passes of a frame share one set of modulated values */
+	float sim_mb[RC_C_COUNT], sim_mu[RC_MAX_UNIFORMS];
 	double sim_acc;    /* source time not yet ticked */
 	float sim_seed;    /* iSeed */
 	double forced_dt;  /* RECUR_SIM_DT (host tests): every step takes this frame time; 0 = real time */
@@ -3018,7 +3020,12 @@ static void rc_set_uniforms(recur_source *f, gs_effect_t *e, int w, int h, gs_te
 	float dt = f->last_dt;
 	/* modulated copies; dt scaling applies to the modulated value */
 	float mb[RC_C_COUNT], mu[RC_MAX_UNIFORMS];
-	rc_modulated(f, mb, mu, NULL);
+	if (f->sim_mod_cached) {
+		memcpy(mb, f->sim_mb, sizeof(mb));
+		memcpy(mu, f->sim_mu, sizeof(mu));
+	} else {
+		rc_modulated(f, mb, mu, NULL);
+	}
 	rc_frame_controls fc = rc_controls_for_frame(mb, dt);
 	set_tex(e, "prevTex", prev);
 	set_tex(e, "genTex", gen);
@@ -3189,6 +3196,8 @@ static void rc_sim_run(recur_source *f, gs_effect_t *e, int w, int h, double dt,
 	if (f->sim_acc < 0.0 || f->sim_acc >= RC_SIM_TICK)
 		f->sim_acc = f->sim_acc < 0.0 ? 0.0 : fmod(f->sim_acc, RC_SIM_TICK);
 	char tech[16];
+	rc_modulated(f, f->sim_mb, f->sim_mu, NULL);
+	f->sim_mod_cached = ticks > 0;
 	for (int t = 0; t < ticks; t++) {
 		float tick_time = (float)(f->time - (double)(ticks - 1 - t) * RC_SIM_TICK);
 		for (int k = 0; k < f->sim.nsteps; k++) {
@@ -3207,6 +3216,7 @@ static void rc_sim_run(recur_source *f, gs_effect_t *e, int w, int h, double dt,
 		}
 	}
 	f->sim_istep = 0;
+	f->sim_mod_cached = 0;
 	os_atomic_set_long(&f->sim_ticks, os_atomic_load_long(&f->sim_ticks) + ticks);
 	os_atomic_set_long(&f->sim_frames, os_atomic_load_long(&f->sim_frames) + 1);
 }

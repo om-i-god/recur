@@ -388,6 +388,79 @@ Patches are written in GLSL style and translated for OBS, so `vec2/3/4`, `mat2/3
 - Multiply a matrix and a vector with `mul(m, v)`.
 - `generate`, `feedback` and `output` take a `uv` in 0 to 1 and return a `vec4`.
 
+### Simulation patches
+
+A patch can keep simulation state of its own: up to four **state buffers** and up to twelve **steps**
+that update them before Generate, so a patch can hold a fluid, a chemistry or a crowd of agents rather
+than only last frame's picture. Declarations are line comments, anywhere in the file:
+
+| Declaration | What it does |
+|-------------|--------------|
+| `// @state <name> <size> [full] [wrap]` | a buffer: `<size>` is a scale of the render size (`0.25` to `1`) or a fixed `WxH` (each side up to 1024); half floats unless `full` (32-bit, for positions and counters); `wrap` makes its edges wrap around |
+| `// @step <fn> -> <state> [xN]` | runs `vec4 <fn>(vec2 uv)` for every texel of `<state>`; the result becomes that texel. Reading `<state>` inside gives its previous value. `xN` repeats it N times per tick (pressure solves, substeps), with `iStep` counting 0 to N-1 |
+| `// @scatter <fn> <agents> -> <state> [accumulate]` | every texel of `<agents>` is an agent; `Splat <fn>(vec2 uv)` says where it lands (`pos`, 0 to 1) and what it adds there (`color`). `<state>` becomes the sum of what landed in each texel, on a cleared buffer or, with `accumulate`, on top of what it held |
+
+Each state `<name>` can be read from every stage and step: `<name>(uv)` samples it, `<name>At(px)` reads
+the exact texel at pixel `px` of the buffer, `<name>Size` is its size in texels and `<name>Texel` is
+1 / size. `iSeed` (0 to 1) is new each time the patch starts, for seeding. Buffers start at zero.
+
+Steps run in order once per tick. A tick is 1/60 s of time (`iDelta` in a step), and a slow frame runs
+up to two ticks, so a simulation keeps its speed at any frame rate. A tick runs at most 64 draws (a
+repeated step counts each repeat). Freeze holds the simulation with the picture; a new patch or a new
+render size starts it from empty buffers; presets and morphs of the same patch keep it running, so a
+glide steers a living simulation. Editing the declarations in the code editor rebuilds the buffers, and
+a mistake in one is reported on its line like any other error.
+
+```glsl
+// @state heat 0.5
+// @step diffuse -> heat x4
+vec4 diffuse(vec2 uv) {
+    vec2 t = heatTexel;
+    vec4 n = heat(uv + vec2(t.x, 0.0)) + heat(uv - vec2(t.x, 0.0))
+           + heat(uv + vec2(0.0, t.y)) + heat(uv - vec2(0.0, t.y));
+    vec2 spot = vec2(0.5 + 0.3 * sin(iTime * 1.3), 0.5 + 0.3 * cos(iTime * 0.7));
+    float flame = smoothstep(0.03, 0.0, length(uv - spot));
+    return vec4(n.rgb * 0.2475 + flame, 1.0);
+}
+vec4 output(vec2 uv) {
+    float h = heat(uv).r;
+    return vec4(palette(h * 0.5 + iTime * 0.05) * min(h, 1.0), 1.0);
+}
+```
+
+Agents live in a table that covers the whole picture: table texel `b` is a bin, and its agent must stay
+within one texel of it. Agent tables get `<name>Rebin(uv)`: after a step that moves agents (by less than a
+texel per tick), a step returning `<name>Rebin(uv)` hands each agent on to the texel it has moved into.
+It reads agents as `.xy` = position (0 to 1, wrapping) and `.w` above 0 = alive; when two agents
+arrive in one texel the first keeps it, so respawn agents into empty texels (`.w` = 0) to keep the
+crowd full.
+
+```glsl
+// @state agents 160x90 full wrap
+// @state trail 0.5 wrap
+// @step move -> agents
+// @step rebin -> agents
+// @scatter deposit agents -> trail accumulate
+// @step fade -> trail
+vec4 move(vec2 uv) {
+    vec4 a = agents(uv);
+    if (a.w <= 0.0) // empty texel: an agent is born here, heading somewhere random
+        return vec4(uv, noise(uv * 300.0 + iSeed * 50.0) * 6.2832, 1.0);
+    vec2 dir = vec2(cos(a.z), sin(a.z));
+    return vec4(fract(a.xy + dir * agentsTexel * 0.5), a.z + 0.05 * (noise(a.xy * 9.0) - 0.5), 1.0);
+}
+vec4 rebin(vec2 uv) { return agentsRebin(uv); }
+Splat deposit(vec2 uv) {
+    vec4 a = agents(uv);
+    Splat s;
+    s.pos = a.xy;
+    s.color = vec4(palette(a.z * 0.16), 1.0) * 0.2 * a.w;
+    return s;
+}
+vec4 fade(vec2 uv) { return trail(uv) * 0.97; }
+vec4 output(vec2 uv) { return vec4(trail(uv).rgb, 1.0); }
+```
+
 ## Build and test
 
 ```sh
@@ -405,7 +478,9 @@ without the dock. `RECUR_NO_BUDGET=1 build/recur_host_test ...` skips the 8 ms f
 machine where OBS or another GPU-heavy app is running. `RECUR_PATCH_ONLY=aurora,rain build/recur_host_test
 build/recur.plugin out/host all_patches` checks just those patches (with the test picture too, for input
 patches), and `RECUR_INPUT_MIX=0` sets the Input Mix of those input runs (0.5 by default). New patch or
-preset files reach the built plugin after re-running `cmake -S . -B build`.
+preset files reach the built plugin after re-running `cmake -S . -B build`. The `sim_engine` case runs the
+simulation fixtures in `tools/sim_fixtures/`; `RECUR_SIM_DT=<seconds>` gives every source created while it
+is set a fixed frame time (how the case checks tick rates at 60, 30 and 10 fps).
 
 The game controller comes from SDL3 (a pinned 3.2 release), which `tools/fetch-deps.sh` fetches and
 builds once into `deps/sdl3` as a static library with only its joystick and gamepad parts. It is

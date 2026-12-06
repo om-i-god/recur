@@ -4,7 +4,8 @@
  *   recur_host_test <recur.plugin | recur.dll> <out_dir> [case]
  * Cases (all, in order, when none is given): default_runs broken_code broken_from_start resize input_late
  * uniforms_exposed uniform_kinds input_used input_removed input_renamed alpha_mode input_cycle all_patches dark_input
- * presets_apply preset_edited morph_same_patch morph_retarget preset_save legacy_scene preset_cancel lfo_routes pad_bends.
+ * presets_apply preset_edited morph_same_patch morph_retarget preset_save legacy_scene preset_cancel lfo_routes pad_bends
+ * sim_engine.
  * Each prints
  * "PASS <case>" or "FAIL <case>: why"; exits non-zero on any FAIL. Snapped frames go to <out_dir> as .ppm files.
  * macOS uses /Applications/OBS.app. Windows: run from OBS's bin/64bit with OBS_ROOT=<obs dir> and
@@ -15,7 +16,9 @@
  * preview's fixtures). RECUR_PATCH_ONLY=<id>[,<id>...] limits all_patches to those patches (shipped or not; input
  * patches among them also run with the test picture); RECUR_INPUT_MIX=<0..1> sets Input Mix for those input runs
  * (default 0.5). RECUR_NO_BUDGET=1 skips the 8 ms frame budget (a software GPU, or OBS running alongside):
- * every patch must still compile, render and move. On a software GPU (D3D11 on the Microsoft Basic Render
+ * every patch must still compile, render and move. RECUR_SIM_DT=<s> gives each source created while it is set a
+ * fixed frame time (sim_engine sets it itself); sim_engine reads its fixtures from tools/sim_fixtures (or
+ * RECUR_FIXTURES=<dir>). On a software GPU (D3D11 on the Microsoft Basic Render
  * Driver / WARP, or RECUR_SOFTWARE_GPU=1) the frame-rate-dependent checks print SKIP: hue_phase, and
  * dark_input's datamosh smear and slitscan history (its seeding is still checked).
  */
@@ -3164,6 +3167,26 @@ static void case_sim_engine(void)
 		snprintf(why, sizeof(why), "swap back: states %ld, pixel (%d, %d, %d)", states, px[0], px[1], px[2]);
 		goto done;
 	}
+	/* an edit that keeps the declarations keeps the simulation running (like a preset of the same patch) */
+	frames(ss, 20);
+	sim_counts(ss, &states, &t0, &f0);
+	size_t gl = strlen(gather);
+	char *edited = malloc(gl + 32);
+	snprintf(edited, gl + 32, "%s// an edit\n", gather);
+	u = obs_data_create();
+	obs_data_set_string(u, "code", edited);
+	obs_source_update(ss, u);
+	obs_data_release(u);
+	free(edited);
+	int before = compiled_ok;
+	fr = run_for(ss, 1.0);
+	frame_free(&fr);
+	sim_counts(ss, &states, &t1, &f1);
+	if (compiled_ok == before || compile_failed || t1 <= t0 + 20) {
+		snprintf(why, sizeof(why), "same declarations edited: ticks %ld -> %ld (recompiled %d), want them kept",
+			 t0, t1, compiled_ok - before);
+		goto done;
+	}
 	obs_source_release(ss);
 
 	/* splats: every agent's 0.5 lands exactly once, cleared and accumulated */
@@ -3174,8 +3197,9 @@ static void case_sim_engine(void)
 	}
 	for (int i = 0; i < 3 && !*why; i++) {
 		sim_px(ss, 7, px, i ? NULL : "sim_scatter");
-		if (abs(px[0] - 128) > 1 || abs(px[1] - 128) > 1)
-			snprintf(why, sizeof(why), "scatter: density sum %d, accumulated gain %d, want 128 128", px[0], px[1]);
+		if (abs(px[0] - 128) > 1 || abs(px[1] - 128) > 1 || abs(px[2] - 128) > 1)
+			snprintf(why, sizeof(why), "scatter: density sum %d, accumulated gain %d, agents / 2 %d, want 128 128 128",
+				 px[0], px[1], px[2]);
 	}
 	if (*why)
 		goto done;
@@ -3186,8 +3210,8 @@ static void case_sim_engine(void)
 	obs_source_update(ss, u);
 	obs_data_release(u);
 	sim_px(ss, 1, px, "sim_crossfade");
-	if (abs(px[0] - 128) > 8 || abs(px[1] - 128) > 8 || px[2] > 8) {
-		snprintf(why, sizeof(why), "crossfade: first frame (%d, %d, %d), want the sim's (128, 128, 0) fading", px[0],
+	if (abs(px[0] - 128) > 8 || abs(px[1] - 128) > 8 || abs(px[2] - 128) > 8) {
+		snprintf(why, sizeof(why), "crossfade: first frame (%d, %d, %d), want the sim's (128, 128, 128) fading", px[0],
 			 px[1], px[2]);
 		goto done;
 	}
@@ -3195,7 +3219,7 @@ static void case_sim_engine(void)
 	frame_free(&fr);
 	sim_counts(ss, &states, &t1, &f1);
 	sim_px(ss, 1, px, NULL);
-	if (states != 0 || (abs(px[0] - 128) <= 2 && abs(px[1] - 128) <= 2 && px[2] <= 2))
+	if (states != 0 || (abs(px[0] - 128) <= 2 && abs(px[1] - 128) <= 2 && abs(px[2] - 128) <= 2))
 		snprintf(why, sizeof(why), "after the crossfade: states %ld, pixel (%d, %d, %d)", states, px[0], px[1], px[2]);
 done:
 	obs_source_release(ss);
