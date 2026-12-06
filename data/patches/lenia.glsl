@@ -1,39 +1,42 @@
 // Lenia: Bert Chan's continuous cellular automaton. Every cell holds a density between 0 and 1;
-// each tick it looks at its neighbourhood through a smooth ring-shaped kernel (radius about 13
-// cells, sampled on symmetric rings of taps) and grows or shrinks by a Gaussian growth function
-// of what it sees. From that single rule come soft creatures that glide, turn, divide, collide
-// and die. The Species macro moves between known creature-supporting worlds: Orbium (single ring,
-// the classic glider) through to Hydrogeminium (three rings, colonies that divide and spread);
-// Vitality widens or narrows the growth band so creatures swell and split or thin out and fade.
-// A census of the world (a 16 x 9 grid of zones) keeps it alive: a zone that has emptied, or
-// frozen, gets a fresh patch of noise, from which new creatures hatch.
+// each tick it looks at its neighbourhood through a smooth ring-shaped kernel (radius 13 cells on
+// a quarter-size world, read on ten symmetric rings of taps) and grows or shrinks by a smooth
+// growth bump around what it sees. From that single rule come soft creatures that glide, wheel,
+// split, collide and die. The world opens with real Orbia (Chan's own Orbium unicaudatus pattern)
+// already swimming. The Species macro moves between five worlds from Chan's catalogue, each held
+// on a plateau: Scutium (gliding shields), Gyrorbium (orbia that wheel), Orbium (the classic
+// glider), Parorbium (orbia that split in two) and Hydrogeminium (three rings, dividing
+// colonies); Vitality narrows or widens the growth band so creatures thin and fade or swell and
+// divide. A census of the world (16 x 9 zones) keeps it alive: a zone that has emptied, frozen or
+// flooded hatches a newcomer (mostly an Orbium, sometimes a patch of noise), and where colliding
+// creatures explode into a spreading soup a blight sweeps through and withers it.
 // The world state holds density (r), growth (g), a glowing trail (b) and recent change (a); the
-// zones state holds each zone's mass, activity and reseed clock.
-// Core controls: Zoom and Rotate gently drift the whole world (scaled by Drift), Decay sets how
-// long the glowing trails last, Hue Shift turns the palette over time, Saturation and
+// zones state holds each zone's mass, activity, reseed clock and blight, plus the view's drift.
+// Core controls: Zoom magnifies and Rotate turns the view while it slowly pans across the
+// (wrapping) world, all scaled by Drift (the creatures themselves are never resampled), Decay
+// sets how long the glowing trails last, Hue Shift turns the palette over time, Saturation and
 // Brightness grade it, Input Mix seeds life where the input is bright.
 // Audio: the overall flow quickens time, kicks swell the creatures (a wider growth band for a
 // moment) and flash their bodies, snares hatch a new patch of life, hats sparkle on the
 // growing edges.
-// Macros: 1 species (Orbium > Hydrogeminium), 2 vitality, 3 creature size, 4 palette, 5 reseeding,
-// 6 glow.
+// Macros: 1 species, 2 vitality (fade > divide), 3 creature size, 4 palette, 5 reseeding, 6 glow.
 
 // @group Lenia
-uniform float species = 0.0; // @range 0 1 @macro 1 @label "Species (Orbium > Hydrogeminium)"
+uniform float species = 0.5; // @range 0 1 @macro 1 @label "Species (Scutium > Gyrorbium > Orbium > Parorbium > Hydrogeminium)"
 uniform float vitality = 0.5; // @range 0 1 @macro 2 @label "Vitality (Fade > Divide)"
 uniform float creatureSize = 1.0; // @range 0.75 1.3 @macro 3 @label "Creature Size"
 uniform float lePalette = 0.5; // @range 0 1 @macro 4 @label "Palette"
-uniform float reseed = 0.0; // @range 0 1 @macro 5 @label "Reseeding"
+uniform float reseed = 0.5; // @range 0 1 @macro 5 @label "Reseeding"
 uniform float glow = 0.6; // @range 0 1 @macro 6 @label "Glow"
 // @group World
-uniform float timeRate = 1.0; // @range 0.3 1.5 @step 0.05 @label "Time Rate"
-uniform float drift = 0.0; // @range 0 1 @step 0.05 @label "Drift (Zoom / Rotate Strength)"
+uniform float timeRate = 1.0; // @range 0.3 2 @step 0.05 @label "Time Rate"
+uniform float drift = 0.3; // @range 0 1 @step 0.05 @label "Drift (Zoom / Rotate Strength)"
 uniform float trail = 0.5; // @range 0 1 @step 0.05 @label "Trail Length"
 uniform float rim = 0.6; // @range 0 1.5 @step 0.05 @label "Rim Light"
 uniform float ground = 0.5; // @range 0 1 @step 0.05 @label "Ground Brightness"
 
 // @state world 0.25 wrap
-// @state zones 16x9 full
+// @state zones 17x9 full
 // @step grow -> world
 // @step census -> zones
 
@@ -44,16 +47,34 @@ float le_hash(vec2 p)
 	return fract((p3.x + p3.y) * p3.z);
 }
 
-// 0 = Orbium, 1 = Hydrogeminium; held near each end so most of the macro sits on a known world
-float le_sp()
+// Chan's species (his animals list): mu, sigma, kernel radius at 180 rows, rings (0 = one, 1 = three)
+vec4 le_set(float k)
 {
-	return smoothstep(0.2, 0.8, species);
+	if (k < 0.5)
+		return vec4(0.29, 0.045, 13.0, 0.0); // Scutium solidus: a shield that glides
+	if (k < 1.5)
+		return vec4(0.156, 0.0224, 13.0, 0.0); // Gyrorbium gyrans: an orbium that wheels around
+	if (k < 2.5)
+		return vec4(0.15, 0.015, 13.0, 0.0); // Orbium unicaudatus: the classic glider
+	if (k < 3.5)
+		return vec4(0.174, 0.022, 13.0, 0.0); // Parorbium dividuus: orbia that split in two
+	return vec4(0.26, 0.036, 18.0, 1.0); // Hydrogeminium natans: three rings, dividing colonies
 }
 
-// kernel radius in world texels (13 for Orbium, 18 for Hydrogeminium at 180 rows), by Creature Size
-float le_radius()
+// the world the Species macro picks: five known worlds at 0, 1/4, 1/2, 3/4 and 1, each held over a
+// plateau so the macro rests on creature-supporting parameters and only glides between them briefly
+vec4 le_params()
 {
-	return mix(13.0, 18.0, le_sp()) * creatureSize * worldSize.y / 180.0;
+	float t = clamp(species, 0.0, 1.0) * 4.0;
+	float k = min(floor(t), 3.0);
+	float f = smoothstep(0.3, 0.7, t - k);
+	return mix(le_set(k), le_set(k + 1.0), f);
+}
+
+// kernel radius in world texels (13, or 18 for Hydrogeminium, at 180 rows), by Creature Size
+float le_radius(vec4 pm)
+{
+	return pm.z * creatureSize * worldSize.y / 180.0;
 }
 
 // Lenia's kernel core (Chan's "quad4" polynomial bump on 0..1, as his animals were found with)
@@ -66,27 +87,27 @@ float le_core(float x)
 
 // the ring kernel at r (0..1 of the radius): one ring (Orbium) blending to three rings with peaks
 // 1/2, 1, 2/3 (Hydrogeminium)
-float le_kernel(float r)
+float le_kernel(float r, float rings)
 {
 	float k1 = le_core(r);
 	float br = r * 3.0;
 	float idx = floor(br);
 	float b = idx < 0.5 ? 0.5 : (idx < 1.5 ? 1.0 : 0.667);
 	float k3 = b * le_core(fract(br));
-	return mix(k1, k3, le_sp());
+	return mix(k1, k3, rings);
 }
 
-// growth centre / width: Orbium mu 0.15 sigma 0.015, Hydrogeminium mu 0.26 sigma 0.036; Vitality
-// widens or narrows the band around the species' own (a kick widens it for a moment)
-vec2 le_growth()
+// growth centre / width of the species; Vitality widens or narrows the band around the species' own
+// (a kick widens it for a moment)
+vec2 le_growth(vec4 pm)
 {
-	float mu = mix(0.15, 0.26, le_sp());
-	float sg = mix(0.015, 0.036, le_sp());
+	float mu = pm.x;
+	float sg = pm.y;
 	sg *= mix(0.86, 1.18, vitality) * (1.0 + 0.12 * iKick);
 	return vec2(mu, sg);
 }
 
-// a patch of noise centred at c with radius rad (world texels): Chan's random-cube seed, softened
+// a patch of noise centred at c with radius rad (world texels): Chan's random seed, smoothed
 float le_patch(vec2 uv, vec2 c, float rad, float salt)
 {
 	vec2 d = (uv - c) * worldSize;
@@ -94,17 +115,9 @@ float le_patch(vec2 uv, vec2 c, float rad, float salt)
 	float r = length(d) / rad;
 	if (r > 1.0)
 		return -1.0;
-	vec2 cell = floor(d / max(rad * 0.18, 1.0));
-	float n = le_hash(cell + salt * 37.0);
-	float n2 = le_hash(cell * 1.7 + salt * 11.0 + 3.0);
-	return clamp(n * 0.85 + n2 * 0.3, 0.0, 1.0) * smoothstep(1.0, 0.6, r);
-}
-
-// the tick a zone's clock must reach to reseed (1.5 .. 6 s, sooner with more Reseeding)
-float le_zone_due(vec2 zc)
-{
-	float base = mix(360.0, 70.0, reseed);
-	return floor(base * (0.7 + 0.6 * le_hash(zc * 1.3 + 17.0)));
+	vec2 q = d / max(rad * 0.22, 1.0) + salt * 7.3;
+	float n = noise(q) * 0.75 + noise(q * 2.3 + 5.1) * 0.45;
+	return clamp(n * 1.1 - 0.15, 0.0, 1.0) * smoothstep(1.0, 0.6, r);
 }
 
 // Orbium unicaudatus (Chan's animals list, 20 x 20 cells), 4 bits a cell, five cells to a float
@@ -184,140 +197,169 @@ float le_orbium(vec2 uv, vec2 c, float ang, float R)
 	return mix(mix(a, b, f.x), mix(e, g, f.x), f.y);
 }
 
+// the zone grid: 16 x 9 zones; the census keeps its globals (view turn and pan) in a 17th column
+vec2 le_zone(vec2 uv)
+{
+	return floor(uv * vec2(16.0, 9.0));
+}
+
+// the tick a zone's clock must reach to reseed (about 1.2 .. 6 s, sooner with more Reseeding)
+float le_zone_due(vec2 zc)
+{
+	float base = mix(360.0, 70.0, reseed);
+	return floor(base * (0.7 + 0.6 * le_hash(zc * 1.3 + 17.0)));
+}
+
+// the blight at uv, blended smoothly between zone centres (so withering never shows the zone grid)
+float le_blight(vec2 uv)
+{
+	vec2 t = uv * vec2(16.0, 9.0) - 0.5;
+	vec2 i = floor(t);
+	vec2 f = smoothstep(0.0, 1.0, t - i);
+	float a = zonesAt(vec2(rc_mod(i.x, 16.0), rc_mod(i.y, 9.0))).w;
+	float b = zonesAt(vec2(rc_mod(i.x + 1.0, 16.0), rc_mod(i.y, 9.0))).w;
+	float c = zonesAt(vec2(rc_mod(i.x, 16.0), rc_mod(i.y + 1.0, 9.0))).w;
+	float d = zonesAt(vec2(rc_mod(i.x + 1.0, 16.0), rc_mod(i.y + 1.0, 9.0))).w;
+	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
 vec4 grow(vec2 uv)
 {
-	// gentle drift of the world (pixel-space rotation)
-	vec2 asp = vec2(worldSize.x / worldSize.y, 1.0);
-	vec2 p = (uv - 0.5) * asp;
-	p = rot(p, -rotate * drift) / pow(max(zoom, 0.5), drift);
-	vec2 c0 = p / asp + 0.5;
-	vec4 s = world(c0);
-	float R = le_radius();
+	vec4 s = world(uv);
+	vec4 pm = le_params();
+	float R = le_radius(pm);
 
 	if (s.a < 0.5) {
-		// fresh start: a dozen patches of noise scattered over the world, so creatures hatch at once
+		// fresh start: seven Orbia and three patches of noise, so creatures move at once
 		float a0 = 0.0;
-		for (int i = 0; i < 12; i++) {
+		for (int i = 0; i < 10; i++) {
 			float fi = float(i);
 			vec2 c = vec2(le_hash(vec2(fi, iSeed * 97.0)), le_hash(vec2(fi + 31.0, iSeed * 53.0)));
-			float pa = le_patch(uv, c, R * (1.0 + 0.5 * le_hash(vec2(fi, 7.0))), fi + iSeed * 13.0);
+			float pa = i < 7 ? le_orbium(uv, c, fi * 2.4 + iSeed * 6.0, R)
+				: le_patch(uv, c, R * 0.9, fi + iSeed * 13.0);
 			a0 = max(a0, pa);
-		}
-		a0 = 0.0;
-		for (int i = 0; i < 8; i++) {
-			float fi = float(i);
-			vec2 c = vec2(le_hash(vec2(fi, iSeed * 97.0)), le_hash(vec2(fi + 31.0, iSeed * 53.0)));
-			a0 = max(a0, le_orbium(uv, c, fi * 2.4, R));
 		}
 		return vec4(a0, 0.0, a0 * 0.5, 1.0);
 	}
 
-	// the neighbourhood through the ring kernel: rings of taps at (j + 0.5) / 10 of the radius, more
-	// taps on the wider rings, every other ring turned half a step (each tap's bilinear read covers
-	// a little area, and the rings stay mirror-symmetric)
+	// the neighbourhood through the ring kernel: ten rings of taps at (j + 0.5) / 10 of the radius,
+	// more taps on the wider rings (12, 24, 32), every other ring turned half a step, so the taps
+	// stay mirror-symmetric and each bilinear read covers a little of the ring's area
 	float sum = 0.0;
 	float wsum = 0.0;
 	for (int j = 0; j < 4; j++) {
-		float r = (float(j) + 0.5) / 10.0;
-		float w = le_kernel(r) * r / 12.0;
-		float off = 0.5 * rc_mod(float(j), 2.0);
+		float fj = float(j);
+		float r = (fj + 0.5) / 10.0;
+		float w = le_kernel(r, pm.w) * r;
+		float off = 0.5 * rc_mod(fj, 2.0);
+		float rs = 0.0;
 		for (int i = 0; i < 12; i++) {
-			float th = (float(i) + off) * 6.2831853 / 12.0;
-			vec2 o = vec2(cos(th), sin(th)) * r * R * worldTexel;
-			sum += world(c0 + o).r * w;
+			float th = (float(i) + off) * 0.5235988;
+			rs += world(uv + vec2(cos(th), sin(th)) * (r * R) * worldTexel).r;
 		}
-		wsum += w * 12.0;
+		sum += rs * (w / 12.0);
+		wsum += w;
 	}
 	for (int j = 4; j < 7; j++) {
-		float r = (float(j) + 0.5) / 10.0;
-		float w = le_kernel(r) * r / 24.0;
-		float off = 0.5 * rc_mod(float(j), 2.0);
+		float fj = float(j);
+		float r = (fj + 0.5) / 10.0;
+		float w = le_kernel(r, pm.w) * r;
+		float off = 0.5 * rc_mod(fj, 2.0);
+		float rs = 0.0;
 		for (int i = 0; i < 24; i++) {
-			float th = (float(i) + off) * 6.2831853 / 24.0;
-			vec2 o = vec2(cos(th), sin(th)) * r * R * worldTexel;
-			sum += world(c0 + o).r * w;
+			float th = (float(i) + off) * 0.2617994;
+			rs += world(uv + vec2(cos(th), sin(th)) * (r * R) * worldTexel).r;
 		}
-		wsum += w * 24.0;
+		sum += rs * (w / 24.0);
+		wsum += w;
 	}
 	for (int j = 7; j < 10; j++) {
-		float r = (float(j) + 0.5) / 10.0;
-		float w = le_kernel(r) * r / 32.0;
-		float off = 0.5 * rc_mod(float(j), 2.0);
+		float fj = float(j);
+		float r = (fj + 0.5) / 10.0;
+		float w = le_kernel(r, pm.w) * r;
+		float off = 0.5 * rc_mod(fj, 2.0);
+		float rs = 0.0;
 		for (int i = 0; i < 32; i++) {
-			float th = (float(i) + off) * 6.2831853 / 32.0;
-			vec2 o = vec2(cos(th), sin(th)) * r * R * worldTexel;
-			sum += world(c0 + o).r * w;
+			float th = (float(i) + off) * 0.1963495;
+			rs += world(uv + vec2(cos(th), sin(th)) * (r * R) * worldTexel).r;
 		}
-		wsum += w * 32.0;
+		sum += rs * (w / 32.0);
+		wsum += w;
 	}
 	float u = sum / max(wsum, 0.000001);
-	sum = 0.0; wsum = 0.0; // DBGDENSE
-	for (int yy = -13; yy <= 13; yy++) {
-		for (int xx = -13; xx <= 13; xx++) {
-			float rr = length(vec2(float(xx), float(yy))) / 13.0;
-			if (rr < 1.0) {
-				float kk = le_core(rr);
-				sum += worldAt(floor(uv * worldSize) + vec2(float(xx), float(yy))).r * kk;
-				wsum += kk;
-			}
-		}
-	}
-	u = sum / wsum; // DBGDENSE
 
-	vec2 ms = le_growth();
+	vec2 ms = le_growth(pm);
 	float du = u - ms.x;
 	// Chan's quad4 growth: a smooth bump of width 3 sigma around mu, mapped to -1..1
 	float gq = max(0.0, 1.0 - du * du / (9.0 * ms.y * ms.y));
 	gq *= gq;
 	float G = 2.0 * gq * gq - 1.0;
-	// Lenia's T = 10 (dt 0.1 per tick), quickened by the music's flow
-	float dt = 0.1 * timeRate * (1.0 + 0.6 * iFlow);
+	// Lenia's T: 20 ticks per unit of time by default, quickened by the music's flow
+	float dt = 0.05 * timeRate * (1.0 + 0.6 * iFlow);
+	// a blight: where the census found a whole neighbourhood carpeted (colliding Orbia explode into a
+	// spreading soup), life there withers away and clears room for new hatchlings
+	G = mix(G, -1.0, le_blight(uv));
 	float a = clamp(s.r + dt * G, 0.0, 1.0);
+	vec2 zc = le_zone(uv);
 
-	// reseeding: the census marks a zone whose clock has run out (empty or frozen too long); that
-	// tick a fresh patch of noise replaces what is there
-	vec2 zc = floor(uv * zonesSize);
-	vec4 z = zonesAt(zc);
-	float due = le_zone_due(zc);
-	if (z.z > due - 0.5 && z.z < due + 0.5) {
-		vec2 jitter = vec2(le_hash(zc + floor(iTime)), le_hash(zc.yx + floor(iTime) + 5.0)) - 0.5;
-		vec2 c = (zc + 0.5 + jitter * 0.6) / zonesSize;
-		float pa = le_patch(uv, c, R * (1.0 + 0.4 * le_hash(zc + 9.0)), iTime + zc.x * 3.0 + zc.y * 7.0);
-		if (pa >= 0.0)
-			a = pa;
+	// reseeding: the census marks a zone whose clock has run out (empty, frozen or flooded too long);
+	// that tick a hatchling lands near its centre, replacing what is there: mostly an Orbium,
+	// sometimes a patch of noise (the neighbouring zones are checked too, so a hatchling is never
+	// clipped to its zone's square)
+	for (int k = 0; k < 9; k++) {
+		vec2 zk = vec2(rc_mod(zc.x + rc_mod(float(k), 3.0) - 1.0, 16.0), rc_mod(zc.y + floor(float(k) / 3.0) - 1.0, 9.0));
+		float due = le_zone_due(zk);
+		float clk = zonesAt(zk).z;
+		if (clk > due - 0.5 && clk < due + 0.5) {
+			float ep = floor(iTime * 0.37);
+			vec2 jitter = vec2(le_hash(zk + ep), le_hash(zk.yx + ep + 5.0)) - 0.5;
+			vec2 c = (zk + 0.5 + jitter * 0.6) / vec2(16.0, 9.0);
+			float pa = le_hash(zk * 0.7 + ep * 3.1) < 0.7 ? le_orbium(uv, c, ep * 1.7 + zk.x, R)
+				: le_patch(uv, c, R * (0.7 + 0.4 * le_hash(zk + 9.0)), ep + zk.x * 3.0 + zk.y * 7.0);
+			if (pa >= 0.0)
+				a = pa;
+		}
 	}
 	// a snare hatches a patch somewhere new (one place per quarter second)
 	if (iSnare > 0.45) {
 		float slot = floor(iTime * 4.0);
 		vec2 c = vec2(le_hash(vec2(slot, 1.0 + iSeed)), le_hash(vec2(slot, 2.0 + iSeed)));
-		float pa = le_patch(uv, c, R * 0.9, slot);
+		float pa = le_patch(uv, c, R * 0.8, slot);
 		if (pa >= 0.0)
 			a = max(a, pa);
 	}
 	// the input sows density where it is bright
 	vec4 inp = input(uv);
-	//a = max(a, inputMix * inp.a * smoothstep(0.5, 0.95, luma(inp.rgb)) * le_hash(uv * worldSize + iTime));
+	a = max(a, inputMix * inp.a * smoothstep(0.5, 0.95, luma(inp.rgb)) * le_hash(uv * worldSize + iTime));
 
 	// trail: a softly spreading memory of where bodies have been
 	vec2 tx = worldTexel;
-	float nb = (world(c0 + vec2(tx.x, 0.0)).b + world(c0 - vec2(tx.x, 0.0)).b + world(c0 + vec2(0.0, tx.y)).b
-		+ world(c0 - vec2(0.0, tx.y)).b) * 0.25;
+	float nb = (world(uv + vec2(tx.x, 0.0)).b + world(uv - vec2(tx.x, 0.0)).b + world(uv + vec2(0.0, tx.y)).b
+		+ world(uv - vec2(0.0, tx.y)).b) * 0.25;
 	float keep = mix(0.9, 0.995, trail) * mix(0.97, 1.0, decay);
 	float tr = max(mix(s.b, nb, 0.5) * keep, a);
 	float change = mix(s.a - 1.0, abs(a - s.r), 0.05);
-	return vec4(a, G, 0.0, 1.0); // DBG2
+	return vec4(a, G, tr, 1.0 + change);
 }
 
-// census of a zone: x = mass, y = activity, z = reseed clock (ticks), w = 1
+// census of a zone: x = mass, y = activity, z = reseed clock (ticks), w = blight (0 / 1); the 17th column keeps the
+// view: x = turn (radians), yz = pan (0..1, wrapping)
 vec4 census(vec2 uv)
 {
 	vec2 zc = floor(uv * zonesSize);
-	vec4 z = zones(uv);
+	vec4 z = zonesAt(zc);
+	if (zc.x > 15.5) {
+		// Rotate turns the view, and the world slowly pans along a wandering heading (by Drift)
+		float turn = z.x + rotate * drift * 0.25;
+		float head = iTime * 0.021 + iSeed * 6.2831853;
+		vec2 pan = fract(z.yz + vec2(cos(head), sin(head)) * drift * 0.0005);
+		return vec4(rc_mod(turn, 6.2831853), pan, 1.0);
+	}
 	float mass = 0.0;
 	float act = 0.0;
 	for (int j = 0; j < 5; j++) {
 		for (int i = 0; i < 5; i++) {
-			vec2 q = (zc + (vec2(float(i), float(j)) + 0.5) / 5.0) / zonesSize;
+			vec2 q = (zc + (vec2(float(i), float(j)) + 0.5) / 5.0) / vec2(16.0, 9.0);
 			vec4 w = world(q);
 			mass += w.r;
 			act += max(w.a - 1.0, 0.0);
@@ -329,17 +371,32 @@ vec4 census(vec2 uv)
 	// flooded (a uniform blanket of life)
 	float dead = mass < 0.004 ? 1.0 : 0.0;
 	float frozen = (mass >= 0.004 && act < 0.0004) ? 1.0 : 0.0;
-	float flooded = mass > 0.55 ? 1.0 : 0.0;
+	float flooded = mass > 0.5 ? 1.0 : 0.0;
 	float due = le_zone_due(zc);
 	float clock = z.z;
 	if (dead + frozen + flooded > 0.0)
 		clock = clock >= due ? 0.0 : clock + 1.0;
 	else
 		clock = 0.0;
-	return vec4(mass, act, clock, 1.0);
+	// blight: set when this zone and its four neighbours (last tick's census) are all thick with life,
+	// which a lone creature never makes but a soup does; lifted once the zone has nearly emptied
+	vec4 ze = zonesAt(vec2(rc_mod(zc.x + 1.0, 16.0), zc.y));
+	vec4 zw = zonesAt(vec2(rc_mod(zc.x + 15.0, 16.0), zc.y));
+	vec4 zn = zonesAt(vec2(zc.x, rc_mod(zc.y + 1.0, 9.0)));
+	vec4 zs = zonesAt(vec2(zc.x, rc_mod(zc.y + 8.0, 9.0)));
+	float nb = 0.25 * (ze.x + zw.x + zn.x + zs.x);
+	float blight = z.w;
+	if (mass > 0.13 && nb > 0.11)
+		blight = 1.0;
+	// it spreads through a soup zone to zone, so a whole carpet withers in a sweeping wave
+	if (mass > 0.07 && max(max(ze.w, zw.w), max(zn.w, zs.w)) > 0.5)
+		blight = 1.0;
+	if (mass < 0.015)
+		blight = 0.0;
+	return vec4(mass, act, clock, blight);
 }
 
-// B-spline (smooth) sample of the world's density from four bilinear reads
+// B-spline (smooth) sample of the world from four bilinear reads
 vec4 le_smooth(vec2 uv)
 {
 	vec2 t = uv * worldSize - 0.5;
@@ -353,8 +410,8 @@ vec4 le_smooth(vec2 uv)
 	vec2 w3 = f3 / 6.0;
 	vec2 g0 = w0 + w1;
 	vec2 g1 = w2 + w3;
-	vec2 h0 = (i - 0.5 + w1 / g0) * worldTexel + 0.5 * worldTexel;
-	vec2 h1 = (i + 1.5 + w3 / g1) * worldTexel + 0.5 * worldTexel;
+	vec2 h0 = (i - 0.5 + w1 / g0 + 0.5) * worldTexel;
+	vec2 h1 = (i + 1.5 + w3 / g1 + 0.5) * worldTexel;
 	vec4 a = world(vec2(h0.x, h0.y));
 	vec4 b = world(vec2(h1.x, h0.y));
 	vec4 c = world(vec2(h0.x, h1.y));
@@ -364,35 +421,41 @@ vec4 le_smooth(vec2 uv)
 
 vec4 output(vec2 uv)
 {
-	if (uv.x > -1.0) return vec4(world(uv).rrr, 1.0); // DBG
-	vec4 s = le_smooth(uv);
+	// the view drifts over the (wrapping) world: turned by Rotate, panned slowly, magnified by Zoom
+	vec4 gl = zonesAt(vec2(16.0, 0.0));
+	vec2 asp = vec2(iResolution.x / iResolution.y, 1.0);
+	vec2 p = rot((uv - 0.5) * asp, gl.x) / clamp(pow(max(zoom, 0.5), 10.0 * drift), 0.8, 1.6);
+	vec2 q = p / asp + 0.5 + gl.yz;
+
+	vec4 s = le_smooth(q);
 	float a = clamp(s.r, 0.0, 1.0);
 	float G = s.g;
-	vec2 tx = worldTexel * 1.5;
-	float gx = world(uv + vec2(tx.x, 0.0)).r - world(uv - vec2(tx.x, 0.0)).r;
-	float gy = world(uv + vec2(0.0, tx.y)).r - world(uv - vec2(0.0, tx.y)).r;
-	float edge = clamp(length(vec2(gx, gy)) * 2.5, 0.0, 1.0);
+	// edge strength from two more smooth reads (bilinear gradients would show the world's texels)
+	float gx = le_smooth(q + vec2(worldTexel.x, 0.0)).r - s.r;
+	float gy = le_smooth(q + vec2(0.0, worldTexel.y)).r - s.r;
+	float edge = clamp(length(vec2(gx, gy)) * 4.0, 0.0, 1.0);
 	// a soft halo: the density read wider
 	vec2 hx = worldTexel * 4.0;
-	float halo = (world(uv + vec2(hx.x, hx.y)).r + world(uv + vec2(-hx.x, hx.y)).r + world(uv + vec2(hx.x, -hx.y)).r
-		+ world(uv - hx).r) * 0.25;
+	float halo = (world(q + vec2(hx.x, hx.y)).r + world(q + vec2(-hx.x, hx.y)).r + world(q + vec2(hx.x, -hx.y)).r
+		+ world(q - hx).r) * 0.25;
 
-	float h = lePalette + iHuePhase;
-	// deep ground with the trails glowing in it
-	vec3 groundCol = hsv2rgb(vec3(fract(h + 0.62 + 0.04 * sin(uv.x * 2.1 + iTime * 0.05)), 0.9, 0.05 + 0.12 * ground));
-	vec3 trailCol = hsv2rgb(vec3(fract(h + 0.75), 0.9, 1.0));
-	vec3 c = groundCol + trailCol * clamp(s.b - a, 0.0, 1.0) * 0.35 * glow;
-	// bodies: hot where they are growing, cooler where they are fading, white-hot in the dense core
+	// palette (at 0.5): an indigo deep, violet trails, bodies magenta where fading and orange where
+	// growing, gold-white in the dense core, cyan rims
+	float h = lePalette - 0.5 + iHuePhase;
+	// the deep stays in the blues, violets and magentas whatever the palette, so it always reads as night
+	vec3 groundCol = hsv2rgb(vec3(0.6 + 0.3 * fract(h + 0.25) + 0.03 * sin(uv.x * 2.1 + iTime * 0.05), 0.85, 0.06 + 0.16 * ground));
+	vec3 trailCol = hsv2rgb(vec3(fract(h + 0.76), 0.9, 1.0));
+	vec3 c = groundCol + trailCol * clamp(s.b - a, 0.0, 1.0) * 0.45 * glow;
 	float gr = clamp(G * 0.5 + 0.5, 0.0, 1.0);
-	vec3 coolCol = hsv2rgb(vec3(fract(h + 0.88), 0.95, 1.0));
-	vec3 hotCol = hsv2rgb(vec3(fract(h + 0.08), 0.9, 1.0));
-	vec3 bodyCol = mix(coolCol, hotCol, smoothstep(0.25, 0.85, gr));
-	bodyCol = mix(bodyCol, vec3(1.0, 0.97, 0.9), smoothstep(0.75, 1.0, a) * 0.5);
-	c += hsv2rgb(vec3(fract(h + 0.95), 0.85, 1.0)) * halo * glow * 0.55;
-	c = mix(c, bodyCol * (0.6 + 0.6 * a + 0.5 * iKick), smoothstep(0.02, 0.5, a));
+	vec3 coolCol = hsv2rgb(vec3(fract(h + 0.87), 0.9, 1.0));
+	vec3 hotCol = hsv2rgb(vec3(fract(h + 0.06), 0.95, 1.0));
+	vec3 bodyCol = mix(coolCol, hotCol, smoothstep(0.3, 0.9, gr));
+	bodyCol = mix(bodyCol, vec3(1.0, 0.92, 0.7), smoothstep(0.7, 1.0, a) * 0.6);
+	c += hsv2rgb(vec3(fract(h + 0.92), 0.85, 1.0)) * halo * glow * 0.8;
+	c = mix(c, bodyCol * (0.7 + 0.5 * a + 0.6 * iKick), smoothstep(0.03, 0.45, a));
 	// rim light on the creatures' edges, sparkling with the hats on the growing side
-	vec3 rimCol = hsv2rgb(vec3(fract(h + 0.45), 0.6, 1.0));
-	c += rimCol * edge * rim * (0.35 + 0.9 * iHat * gr);
+	vec3 rimCol = hsv2rgb(vec3(fract(h + 0.5), 0.75, 1.0));
+	c += rimCol * edge * rim * (0.45 + 1.0 * iHat * gr);
 	float l = luma(c);
 	c = mix(vec3(l, l, l), c, saturation) * brightness;
 	return vec4(c, 1.0);

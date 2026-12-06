@@ -1,0 +1,16 @@
+{
+  "name": "Lenia — Wheels",
+  "patch": "lenia.glsl",
+  "values": {
+    "macro1": 0.25,
+    "macro2": 0.5,
+    "macro3": 0.5,
+    "macro4": 0.75,
+    "macro5": 0.5,
+    "macro6": 0.5
+  },
+  "tags": [
+    "organic",
+    "simulation"
+  ]
+}

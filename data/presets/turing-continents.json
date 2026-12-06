@@ -1,0 +1,16 @@
+{
+  "name": "Turing — Continents",
+  "patch": "turing.glsl",
+  "values": {
+    "macro1": 1.0,
+    "macro2": 0.9,
+    "macro3": 0.5,
+    "macro4": 0.65,
+    "macro5": 0.8,
+    "macro6": 0.5
+  },
+  "tags": [
+    "organic",
+    "simulation"
+  ]
+}

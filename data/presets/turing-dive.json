@@ -1,0 +1,28 @@
+{
+  "name": "Turing — Endless Dive",
+  "patch": "turing.glsl",
+  "values": {
+    "macro1": 0.5,
+    "macro2": 0.5,
+    "macro3": 0.6,
+    "macro4": 0.8,
+    "macro5": 0.5,
+    "macro6": 0.5,
+    "zoom": 1.03,
+    "rotate": 0.008,
+    "u.drift": 0.15,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.02,
+    "lfo1.sync": 0,
+    "lfo3.shape": 4,
+    "lfo3.rate": 0.04,
+    "lfo3.sync": 0,
+    "mod.1.macro2": 0.6,
+    "mod.3.macro4": 0.3
+  },
+  "tags": [
+    "organic",
+    "simulation",
+    "drift"
+  ]
+}

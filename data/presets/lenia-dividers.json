@@ -1,0 +1,16 @@
+{
+  "name": "Lenia — Dividers",
+  "patch": "lenia.glsl",
+  "values": {
+    "macro1": 0.75,
+    "macro2": 0.5,
+    "macro3": 0.5,
+    "macro4": 0.62,
+    "macro5": 0.7,
+    "macro6": 0.5
+  },
+  "tags": [
+    "organic",
+    "simulation"
+  ]
+}

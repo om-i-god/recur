@@ -263,7 +263,9 @@ vec4 update(vec2 uv)
 	// gentle drift of the whole pattern (pixel-space rotation, so circles stay round)
 	vec2 asp = vec2(fieldSize.x / fieldSize.y, 1.0);
 	vec2 p = (uv - 0.5) * asp;
-	p = rot(p, -rotate * drift) / pow(max(zoom, 0.5), drift);
+	// (scaled by Growth Speed too: a slow pattern cannot re-sharpen what a fast drift smears)
+	float dr = drift * mix(0.35, 1.0, speed);
+	p = rot(p, -rotate * dr) / pow(max(zoom, 0.5), dr);
 	vec2 c0 = p / asp + 0.5;
 	vec4 s = field(c0);
 	if (s.g + s.b + s.a < 0.001) {
@@ -288,7 +290,7 @@ vec4 update(vec2 uv)
 	float br = breathe * 0.45;
 	float bal = balance * 2.0 - 1.0;
 	float flowK = 1.0 + 0.8 * iFlow;
-	float base = mix(0.008, 0.055, speed) * flowK;
+	float base = mix(0.016, 0.055, speed) * flowK;
 	float a0 = base * 0.55 * (1.0 - 0.6 * bal) * (1.0 + br * sin(t * 0.31)) * (1.0 + 1.5 * iHat);
 	float a1 = base * 0.7 * (1.0 - 0.3 * bal) * (1.0 + br * sin(t * 0.23 + 1.3)) * (1.0 + 0.8 * iSnare);
 	float a2 = base * 0.85 * (1.0 + br * sin(t * 0.17 + 2.1)) * (1.0 + 1.2 * iSnare);
