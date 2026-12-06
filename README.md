@@ -218,9 +218,17 @@ sleep reconnects when you wake it.
 
 ## Presets
 
-A preset is a whole look: a patch plus every knob, macro and patch-control value. Recur ships 166 of
-them, at least three per patch, and every patch's defaults are its first preset. Many of them move
+A preset is a whole look: a patch plus every knob, macro and patch-control value. Recur ships 216 of
+them, at least four per patch, and every patch's defaults are its first preset. Many of them move
 on their own: their LFO routes are part of the preset (see the MOD page).
+
+Every patch also has a **Live** preset (`<patch>-live`, tagged `live`): the patch's default look with
+audio routes chosen for it, so it plays along with the music one ◀ ▶ away. The kick (LOW) pulses
+something bold, such as Zoom, a glow or a size; the snare (MID) bends the structure, such as a twist,
+a fold or a refraction; the hats (HIGH) catch the detail, such as sparkle, glint or grain; and the
+overall energy (FLOW) leans a slow control, such as trail length or how fast the colours turn. In
+silence a Live preset looks exactly like the patch's default. See [Audio](#audio) for picking what
+Recur listens to.
 
 - **Shipped presets** come inside the plugin (`data/presets/` in this repository).
 - **Your presets** are saved as JSON files in OBS's plugin config folder, on macOS
@@ -542,6 +550,9 @@ that call `input()` get the test picture as their input. Each run passes when it
 infinity (read back in full float) and are neither all black nor all white, the picture is not uniform (luma
 standard deviation above 0.02) and frames 10 apart still differ; the last frame is snapped to
 `stab_<id>_<min|max|lfo>.ppm`.
+`RECUR_PRESET_ONLY=-live build/recur_host_test build/recur.plugin out/host presets_apply` applies just the
+Live presets; the `live_presets` case plays each one a synthetic 120 BPM drum pattern and checks it
+moves with it and matches the default look in silence (snaps in `out/host/live_*.ppm`).
 
 The game controller comes from SDL3 (a pinned 3.2 release), which `tools/fetch-deps.sh` fetches and
 builds once into `deps/sdl3` as a static library with only its joystick and gamepad parts. It is
