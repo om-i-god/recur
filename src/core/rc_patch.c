@@ -106,6 +106,10 @@ char *rc_patch_assemble(const char *user_code, const rc_patch_parts *parts, rc_p
 	    !parts->def_output || !parts->passes)
 		return NULL;
 
+	if (rc_sim_parse(user_code, &info->sim) != 0) {
+		info->sim_failed = 1;
+		return NULL;
+	}
 	char *shimmed = rc_shim_translate(user_code);
 	if (!shimmed)
 		return NULL;
@@ -114,6 +118,7 @@ char *rc_patch_assemble(const char *user_code, const rc_patch_parts *parts, rc_p
 	rc_buf b;
 	rc_buf_init(&b);
 	append_lines(&b, parts->prelude);
+	rc_sim_emit_states(&info->sim, &b);
 	info->user_line0 = rc_count_lines(b.s);
 	size_t sl = strlen(shimmed);
 	info->user_lines = sl == 0 ? 0 : rc_count_lines(shimmed) - (shimmed[sl - 1] == '\n' ? 1 : 0);
@@ -127,6 +132,7 @@ char *rc_patch_assemble(const char *user_code, const rc_patch_parts *parts, rc_p
 	if (!info->has_output)
 		append_lines(&b, parts->def_output);
 	append_lines(&b, parts->passes);
+	rc_sim_emit_steps(&info->sim, &b);
 	free(shimmed);
 	return rc_buf_take(&b);
 }

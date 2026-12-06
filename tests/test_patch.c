@@ -166,6 +166,82 @@ static void top_level_semicolons_doubled(void)
 	free(s);
 }
 
+/* no declarations: exactly prelude + user code + default stages + passes, as before simulations */
+static void no_sim_unchanged(void)
+{
+	rc_patch_info info;
+	const char *user = "float4 generate(float2 uv) { return float4(uv, 0.0, 1.0); }\n";
+	char *s = rc_patch_assemble(user, &parts, &info);
+	CHECK(s != NULL, "assemble");
+	if (!s)
+		return;
+	rc_buf want;
+	rc_buf_init(&want);
+	rc_buf_append(&want, parts.prelude);
+	rc_buf_append(&want, user);
+	rc_buf_append(&want, parts.def_feedback);
+	rc_buf_append(&want, parts.def_output);
+	rc_buf_append(&want, parts.passes);
+	CHECK(!strcmp(s, want.s), "byte-identical to prelude + user + defaults + passes");
+	CHECK(info.sim.nstates == 0 && !info.sim_failed, "no sim");
+	CHECK(!strstr(s, "rcState") && !strstr(s, "technique Step"), "nothing generated");
+	rc_buf_free(&want);
+	free(s);
+}
+
+static const char *sim_code = "// @state velocity 0.5\n"
+			      "// @state agents 64x64 full wrap\n"
+			      "// @state trail 0.5\n"
+			      "// @step advect -> velocity x3\n"
+			      "// @step move -> agents\n"
+			      "// @scatter deposit agents -> trail accumulate\n"
+			      "vec4 advect(vec2 uv) { return velocity(uv) + agentsAt(uv * agentsSize) + vec4(iStep, iSeed, 0.0, 0.0); }\n"
+			      "vec4 move(vec2 uv) { return agents(uv); }\n"
+			      "Splat deposit(vec2 uv) { Splat s; s.pos = agents(uv).xy; s.color = vec4(1.0); return s; }\n"
+			      "vec4 output(vec2 uv) { return trail(uv) + velocity(uv); }\n";
+
+static void sim_generated(void)
+{
+	rc_patch_info info;
+	char *s = rc_patch_assemble(sim_code, &parts, &info);
+	CHECK(s != NULL, "assemble");
+	if (!s)
+		return;
+	CHECK(info.sim.nstates == 3 && info.sim.nsteps == 3, "decl %d %d", info.sim.nstates, info.sim.nsteps);
+	CHECK(count_of(s, "uniform texture2d rcState") == 3, "three state textures");
+	CHECK(strstr(s, "uniform float2 velocityTexel;") && strstr(s, "uniform float2 agentsSize;"), "size uniforms");
+	CHECK(strstr(s, "float4 velocity(float2 uv)") && strstr(s, "float4 trailAt(float2 px)"), "helpers");
+	CHECK(strstr(s, "rcState1.SampleLevel(rcSimWrap") && strstr(s, "rcState0.SampleLevel(rcSampler"), "samplers");
+	CHECK(count_of(s, "struct Splat") == 1, "Splat once");
+	CHECK(strstr(s, "technique Step0") && strstr(s, "technique Step1") && strstr(s, "technique Step2") &&
+		      !strstr(s, "technique Step3"),
+	      "step techniques");
+	CHECK(strstr(s, "return advect(v_in.uv);") != NULL, "gather calls the step");
+	CHECK(strstr(s, "Splat rcS = deposit(") && strstr(s, "float4 rcSum = trailAt(rcPx);"), "scatter accumulates");
+	/* the helpers come before the user code, the steps after the passes; user line 1 still maps */
+	const char *helpers = strstr(s, "float4 velocity(float2 uv)"), *user = strstr(s, "vec4 advect(") ? strstr(s, "vec4 advect(") : strstr(s, "float4 advect(");
+	const char *passes = strstr(s, "technique Output"), *steps = strstr(s, "technique Step0");
+	CHECK(helpers && user && passes && steps && helpers < user && passes < steps, "order");
+	const char *p = s;
+	for (int l = 1; l < info.user_line0 && p; l++) {
+		p = strchr(p, '\n');
+		if (p)
+			p++;
+	}
+	CHECK(p && !strncmp(p, "// @state velocity 0.5", 22), "user line 1 at user_line0");
+	CHECK(info.user_lines == 10, "user lines %d", info.user_lines);
+	free(s);
+}
+
+static void sim_error(void)
+{
+	rc_patch_info info;
+	char *s = rc_patch_assemble("// @state a 0.5\n// @step nope -> a\n", &parts, &info);
+	CHECK(s == NULL && info.sim_failed, "a bad declaration fails assembly");
+	CHECK(!strncmp(info.sim.error, "line 2: ", 8), "error [%s]", info.sim.error);
+	free(s);
+}
+
 int main(void)
 {
 	load_parts();
@@ -179,6 +255,9 @@ int main(void)
 	shim_output_detected();
 	map_error_internal();
 	top_level_semicolons_doubled();
+	no_sim_unchanged();
+	sim_generated();
+	sim_error();
 	if (fails)
 		printf("%d failures\n", fails);
 	else

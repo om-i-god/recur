@@ -59,6 +59,8 @@ uniform float lfo1;
 uniform float lfo2;
 uniform float lfo3;
 uniform float lfo4;
+uniform float iStep; // repeat index inside a repeated simulation step (0 elsewhere)
+uniform float iSeed; // 0..1, new at every fresh start
 uniform float rcAlpha;
 uniform float rcAlphaThreshold;
 uniform float rcAlphaSoftness;
