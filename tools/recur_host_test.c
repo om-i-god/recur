@@ -33,7 +33,10 @@
 #define OBS_APP "/Applications/OBS.app/Contents"
 #define CANVAS_W 1280
 #define CANVAS_H 720
-#define HOST_BASE_ALLOCS 2 /* bmem allocations this harness leaves after obs_shutdown without Recur */
+#define HOST_BASE_ALLOCS 2
+#ifndef RECUR_FIXTURES
+#define RECUR_FIXTURES "tools/sim_fixtures"
+#endif /* bmem allocations this harness leaves after obs_shutdown without Recur */
 
 static const char *out_dir;
 static char data_dir[1024]; /* the plugin's data folder (holds patches/) */
@@ -2958,6 +2961,252 @@ static void case_scene_reload(void)
 	printf("PASS %s\n", c);
 }
 
+/* ------------------------------------------------------------------------------------------ simulations */
+
+static void set_env(const char *k, const char *v)
+{
+#ifdef _WIN32
+	_putenv_s(k, v ? v : "");
+#else
+	if (v)
+		setenv(k, v, 1);
+	else
+		unsetenv(k);
+#endif
+}
+
+/* a fixture from tools/sim_fixtures (malloc'd), or NULL */
+static char *read_fixture(const char *name)
+{
+	char path[1200];
+	const char *dir = getenv("RECUR_FIXTURES") ? getenv("RECUR_FIXTURES") : RECUR_FIXTURES;
+	snprintf(path, sizeof(path), "%s/%s", dir, name);
+	return os_quick_read_utf8_file(path);
+}
+
+/* a source running `code` with RECUR_SIM_DT = dt (the source reads it when created) */
+static obs_source_t *sim_source(const char *name, const char *code, const char *dt)
+{
+	set_env("RECUR_SIM_DT", dt);
+	obs_data_t *s = obs_data_create();
+	obs_data_set_string(s, "code", code);
+	obs_data_set_double(s, "morph", 1.0);
+	obs_source_t *ss = obs_source_create("recur_source", name, s, NULL);
+	obs_data_release(s);
+	set_env("RECUR_SIM_DT", NULL);
+	return ss;
+}
+
+/* recur_state's sim counters: states declared, ticks and stepped frames since the buffers were cleared */
+static void sim_counts(obs_source_t *s, long *states, long *ticks, long *frames)
+{
+	*states = *ticks = *frames = -1;
+	obs_data_t *st = rstate(s);
+	obs_data_t *sim = st ? obs_data_get_obj(st, "sim") : NULL;
+	if (sim) {
+		*states = (long)obs_data_get_int(sim, "states");
+		*ticks = (long)obs_data_get_int(sim, "ticks");
+		*frames = (long)obs_data_get_int(sim, "frames");
+	}
+	obs_data_release(sim);
+	obs_data_release(st);
+}
+
+/* renders n frames and reads the centre pixel of the last */
+static int sim_px(obs_source_t *s, int n, int rgb[3], const char *snap)
+{
+	frame f = run_frames(s, n);
+	ui_drain();
+	if (!f.rgb)
+		return 0;
+	px_at(&f, f.w / 2, f.h / 2, rgb);
+	if (snap)
+		write_ppm(&f, snap);
+	frame_free(&f);
+	return 1;
+}
+
+/* The simulation engine (tools/sim_fixtures): ticks follow a fixed 1/60 s whatever the frame time and
+ * catch up at most 2 per frame; a repeated step runs its draws with iStep 0..N-1; splats add up exactly
+ * (also across bins); freeze holds the state, a resize clears it; code with other declarations rebuilds
+ * the buffers; a bad declaration is reported on its user line while the old code keeps running; a patch
+ * change crossfades from the simulation's last picture; a patch without declarations has no sim. */
+static void case_sim_engine(void)
+{
+	const char *c = "sim_engine";
+	char *gather = read_fixture("gather.glsl"), *gather2 = read_fixture("gather2.glsl"),
+	     *scatter = read_fixture("scatter.glsl");
+	char why[512] = "";
+	obs_source_t *ss = NULL;
+	long states, t0, f0, t1, f1;
+	int px[3];
+	compile_failed = 0;
+	if (!gather || !gather2 || !scatter) {
+		snprintf(why, sizeof(why), "fixtures not found (RECUR_FIXTURES / tools/sim_fixtures)");
+		goto done;
+	}
+	/* a patch without declarations: no simulation at all */
+	if (src) {
+		sim_counts(src, &states, &t0, &f0);
+		if (states != 0 || t0 != 0) {
+			snprintf(why, sizeof(why), "default patch: sim states %ld ticks %ld, want 0 0", states, t0);
+			goto done;
+		}
+	}
+	/* ticks per stepped frame at a forced frame time */
+	static const struct {
+		const char *dt;
+		long per_frame;
+	} rates[] = {{"0.0166666667", 1}, {"0.0333333333", 2}, {"0.1", 2}};
+	for (size_t i = 0; i < sizeof(rates) / sizeof(rates[0]); i++) {
+		ss = sim_source("sim_gather", gather, rates[i].dt);
+		if (!ss || compile_failed) {
+			snprintf(why, sizeof(why), "gather fixture did not compile: %s", last_fail);
+			goto done;
+		}
+		frames(ss, 10);
+		sim_counts(ss, &states, &t0, &f0);
+		if (!sim_px(ss, 30, px, NULL)) {
+			snprintf(why, sizeof(why), "dt %s: no frame", rates[i].dt);
+			goto done;
+		}
+		sim_counts(ss, &states, &t1, &f1);
+		if (states != 2 || f1 - f0 < 20 || t1 - t0 != rates[i].per_frame * (f1 - f0)) {
+			snprintf(why, sizeof(why), "dt %s: %ld ticks over %ld stepped frames (states %ld), want %ld per frame",
+				 rates[i].dt, t1 - t0, f1 - f0, states, rates[i].per_frame);
+			goto done;
+		}
+		/* the GPU's own count agrees: r = ticks, g = 5 draws per tick, b = last iStep (4) * 50 */
+		if (px[0] != t1 % 256 || px[1] != (5 * t1) % 256 || abs(px[2] - 200) > 1) {
+			snprintf(why, sizeof(why), "dt %s: pixel (%d, %d, %d), want (%ld, %ld, 200)", rates[i].dt, px[0], px[1],
+				 px[2], t1 % 256, (5 * t1) % 256);
+			goto done;
+		}
+		if (i + 1 < sizeof(rates) / sizeof(rates[0])) {
+			obs_source_release(ss);
+			ss = NULL;
+		}
+	}
+	/* freeze holds the simulation; release resumes it */
+	rfreeze(ss, true);
+	frames(ss, 3);
+	sim_counts(ss, &states, &t0, &f0);
+	sim_px(ss, 10, px, NULL);
+	sim_counts(ss, &states, &t1, &f1);
+	if (t1 != t0 || px[0] != t1 % 256) {
+		snprintf(why, sizeof(why), "frozen: ticks %ld -> %ld, pixel r %d", t0, t1, px[0]);
+		goto done;
+	}
+	rfreeze(ss, false);
+	frames(ss, 10);
+	sim_counts(ss, &states, &t1, &f1);
+	if (t1 <= t0) {
+		snprintf(why, sizeof(why), "unfrozen: ticks stay at %ld", t1);
+		goto done;
+	}
+	/* a resize clears the state (fixed-size buffers too) */
+	frames(ss, 30);
+	sim_counts(ss, &states, &t0, &f0);
+	obs_data_t *u = obs_data_create();
+	obs_data_set_int(u, "res", 540);
+	obs_source_update(ss, u);
+	obs_data_release(u);
+	sim_px(ss, 4, px, NULL);
+	sim_counts(ss, &states, &t1, &f1);
+	if (obs_source_get_width(ss) != 960 || t1 >= t0 || t1 > 12 || px[0] != t1 % 256) {
+		snprintf(why, sizeof(why), "resize: ticks %ld -> %ld (pixel r %d, width %u), want a cleared count", t0, t1,
+			 px[0], obs_source_get_width(ss));
+		goto done;
+	}
+	/* other declarations under the running source: buffers rebuilt (cleared), no stale texture */
+	frames(ss, 60);
+	sim_counts(ss, &states, &t0, &f0);
+	u = obs_data_create();
+	obs_data_set_string(u, "code", gather2);
+	obs_source_update(ss, u);
+	obs_data_release(u);
+	frame fr = run_for(ss, 1.0);
+	frame_free(&fr);
+	sim_px(ss, 2, px, "sim_gather2");
+	sim_counts(ss, &states, &t1, &f1);
+	if (compile_failed || states != 3 || px[1] != 77 || px[0] != t1 % 256 || t1 >= t0 + 50) {
+		snprintf(why, sizeof(why), "code swap: states %ld, pixel (%d, %d, %d), ticks %ld -> %ld (compile %s)", states,
+			 px[0], px[1], px[2], t0, t1, compile_failed ? last_fail : "ok");
+		goto done;
+	}
+	/* a bad declaration: reported on its user line; the running simulation goes on */
+	char *bad = insert_line(gather, 4, "// @step tick -> nowhere");
+	u = obs_data_create();
+	obs_data_set_string(u, "code", bad);
+	obs_source_update(ss, u);
+	obs_data_release(u);
+	free(bad);
+	fr = run_for(ss, 1.2);
+	frame_free(&fr);
+	sim_counts(ss, &states, &t0, &f0);
+	sim_px(ss, 5, px, NULL);
+	sim_counts(ss, &states, &t1, &f1);
+	if (!panel_error_of(ss, "line 4: unknown state 'nowhere'") || states != 3 || t1 <= t0 || px[1] != 77) {
+		snprintf(why, sizeof(why), "bad declaration: error shown %d, states %ld, ticks %ld -> %ld, g %d",
+			 panel_error_of(ss, "line 4: unknown state 'nowhere'"), states, t0, t1, px[1]);
+		goto done;
+	}
+	compile_failed = 0;
+	u = obs_data_create();
+	obs_data_set_string(u, "code", gather);
+	obs_source_update(ss, u);
+	obs_data_release(u);
+	fr = run_for(ss, 1.0);
+	frame_free(&fr);
+	sim_px(ss, 2, px, NULL);
+	sim_counts(ss, &states, &t1, &f1);
+	if (compile_failed || states != 2 || abs(px[2] - 200) > 1 || px[0] != t1 % 256) {
+		snprintf(why, sizeof(why), "swap back: states %ld, pixel (%d, %d, %d)", states, px[0], px[1], px[2]);
+		goto done;
+	}
+	obs_source_release(ss);
+
+	/* splats: every agent's 0.5 lands exactly once, cleared and accumulated */
+	ss = sim_source("sim_scatter", scatter, "0.0166666667");
+	if (!ss || compile_failed) {
+		snprintf(why, sizeof(why), "scatter fixture did not compile: %s", last_fail);
+		goto done;
+	}
+	for (int i = 0; i < 3 && !*why; i++) {
+		sim_px(ss, 7, px, i ? NULL : "sim_scatter");
+		if (abs(px[0] - 128) > 1 || abs(px[1] - 128) > 1)
+			snprintf(why, sizeof(why), "scatter: density sum %d, accumulated gain %d, want 128 128", px[0], px[1]);
+	}
+	if (*why)
+		goto done;
+	/* a patch change crossfades from the simulation's picture, then the sim is gone */
+	u = obs_data_create();
+	obs_data_set_string(u, "patch", "cells.glsl");
+	obs_data_set_string(u, "code", "");
+	obs_source_update(ss, u);
+	obs_data_release(u);
+	sim_px(ss, 1, px, "sim_crossfade");
+	if (abs(px[0] - 128) > 8 || abs(px[1] - 128) > 8 || px[2] > 8) {
+		snprintf(why, sizeof(why), "crossfade: first frame (%d, %d, %d), want the sim's (128, 128, 0) fading", px[0],
+			 px[1], px[2]);
+		goto done;
+	}
+	fr = run_for(ss, 1.3);
+	frame_free(&fr);
+	sim_counts(ss, &states, &t1, &f1);
+	sim_px(ss, 1, px, NULL);
+	if (states != 0 || (abs(px[0] - 128) <= 2 && abs(px[1] - 128) <= 2 && px[2] <= 2))
+		snprintf(why, sizeof(why), "after the crossfade: states %ld, pixel (%d, %d, %d)", states, px[0], px[1], px[2]);
+done:
+	obs_source_release(ss);
+	bfree(gather);
+	bfree(gather2);
+	bfree(scatter);
+	if (*why)
+		FAILF(c, "%s", why);
+	printf("PASS %s\n", c);
+}
+
 static obs_module_t *load(const char *bin, const char *data)
 {
 	obs_module_t *mod = NULL;
@@ -3123,7 +3372,8 @@ int main(int argc, char **argv)
 		       {"scene_reload", case_scene_reload},
 		       {"properties_open_dock", case_properties_open_dock},
 		       {"lfo_routes", case_lfo_routes},
-		       {"pad_bends", case_pad_bends}};
+		       {"pad_bends", case_pad_bends},
+		       {"sim_engine", case_sim_engine}};
 	int ran = 0;
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		/* later cases build on default_runs' source */

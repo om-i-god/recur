@@ -221,6 +221,23 @@ typedef struct recur_source {
 	int pad_rpair;            /* the macro pair the right stick bends (follows pad_pair while at rest) */
 	float hue_kick;           /* turns */
 	volatile long frozen;     /* generate + feedback hold (set by recur_freeze, ended by a preset change) */
+
+	/* simulation (graphics): the running effect's @state/@step declarations and their buffers. Each state
+	 * is a ping-pong pair; sim_read[i] holds its latest value. The buffers follow the declarations and the
+	 * size (sim_ok once they match), are cleared on a resize or fresh start and kept across edits and
+	 * presets that leave the declarations alone. */
+	rc_sim_decl sim;
+	gs_texrender_t *sim_tr[RC_SIM_MAX_STATES][2];
+	int sim_read[RC_SIM_MAX_STATES];
+	int sim_w[RC_SIM_MAX_STATES], sim_h[RC_SIM_MAX_STATES], sim_full[RC_SIM_MAX_STATES];
+	int sim_n;         /* states the buffers were made for */
+	int sim_ok;        /* the buffers match `sim` at the current size: states may be bound */
+	int sim_clear;     /* clear the buffers before the next tick */
+	int sim_istep;     /* iStep of the pass being drawn */
+	double sim_acc;    /* source time not yet ticked */
+	float sim_seed;    /* iSeed */
+	double forced_dt;  /* RECUR_SIM_DT (host tests): every step takes this frame time; 0 = real time */
+	volatile long sim_ticks, sim_frames, sim_states; /* since the last clear (recur_state) */
 	/* published by tick (state_mutex) */
 	rc_valueset pub_bend;
 	float pub_kick;
@@ -280,6 +297,14 @@ static void rc_compute_size(recur_source *f)
 	f->height = h;
 }
 
+/* iSeed: 0..1, new at every fresh start */
+static float rc_sim_seed(void)
+{
+	uint64_t x = os_gettime_ns() * 0x9E3779B97F4A7C15ULL;
+	x ^= x >> 29;
+	return (float)((x >> 40) & 0xFFFFFF) / 16777216.0f;
+}
+
 static void set_f(gs_effect_t *e, const char *name, float v)
 {
 	gs_eparam_t *p = gs_effect_get_param_by_name(e, name);
@@ -304,9 +329,11 @@ static void rc_trim_end(char *s)
 }
 
 /* Builds the effect for `code`. Returns it with *ul_out (bmem) set, or NULL with *err_out (bmem) set. */
-static gs_effect_t *rc_build(recur_source *f, const char *code, rc_uniform_list **ul_out, char **err_out)
+static gs_effect_t *rc_build(recur_source *f, const char *code, rc_uniform_list **ul_out, rc_sim_decl **sim_out,
+			    char **err_out)
 {
 	rc_uniform_list *ul = bzalloc(sizeof(*ul));
+	rc_sim_decl *sim = bzalloc(sizeof(*sim));
 	char *mapped = NULL;
 	gs_effect_t *e = NULL;
 	if (rc_annot_parse(code, ul) != 0) {
@@ -314,7 +341,10 @@ static gs_effect_t *rc_build(recur_source *f, const char *code, rc_uniform_list 
 	} else {
 		rc_patch_info info;
 		char *text = rc_patch_assemble(code, &f->parts, &info);
-		if (!text) {
+		*sim = info.sim;
+		if (!text && info.sim_failed) {
+			mapped = bstrdup(info.sim.error); /* a bad @state/@step/@scatter line, on its user line */
+		} else if (!text) {
 			mapped = bstrdup("could not assemble the patch (missing data/patch files?)");
 		} else {
 			char *err = NULL;
@@ -343,11 +373,25 @@ static gs_effect_t *rc_build(recur_source *f, const char *code, rc_uniform_list 
 			e = NULL;
 		}
 	}
+	for (int k = 0; e && k < sim->nsteps; k++) {
+		char tech[16];
+		snprintf(tech, sizeof(tech), "Step%d", k);
+		if (!gs_effect_get_technique(e, tech)) {
+			mapped = bstrdup("the patch ends early: the effect lost its simulation steps");
+			obs_enter_graphics();
+			gs_effect_destroy(e);
+			obs_leave_graphics();
+			e = NULL;
+		}
+	}
 	if (e) {
 		*ul_out = ul;
+		*sim_out = sim;
 		*err_out = NULL;
 	} else {
 		bfree(ul);
+		bfree(sim);
+		*sim_out = NULL;
 		rc_trim_end(mapped);
 		*ul_out = NULL;
 		*err_out = mapped;
@@ -355,8 +399,10 @@ static gs_effect_t *rc_build(recur_source *f, const char *code, rc_uniform_list 
 	return e;
 }
 
-/* swaps in a new effect + its uniforms (inside the graphics context, which render holds) */
-static void rc_install(recur_source *f, gs_effect_t *e, rc_uniform_list *ul)
+/* swaps in a new effect + its uniforms and simulation declarations (inside the graphics context, which
+ * render holds). Takes ul and sim. The state buffers are matched to the declarations at the next render;
+ * until then no state is bound. */
+static void rc_install(recur_source *f, gs_effect_t *e, rc_uniform_list *ul, rc_sim_decl *sim)
 {
 	obs_enter_graphics();
 	gs_effect_destroy(f->effect);
@@ -364,7 +410,11 @@ static void rc_install(recur_source *f, gs_effect_t *e, rc_uniform_list *ul)
 	bfree(f->ulist);
 	f->ulist = ul;
 	f->ulist_gen++;
+	f->sim = *sim;
+	f->sim_ok = 0;
+	os_atomic_set_long(&f->sim_states, sim->nstates);
 	obs_leave_graphics();
+	bfree(sim);
 }
 
 static long long rc_color_default(const rc_uniform *u)
@@ -881,10 +931,11 @@ static void rc_fallback(recur_source *f, const char *code)
 		char *text = rc_module_read(rel.array);
 		dstr_free(&rel);
 		rc_uniform_list *ul = NULL;
+		rc_sim_decl *sim = NULL;
 		char *err = NULL;
-		gs_effect_t *e = text && strcmp(text, code) != 0 ? rc_build(f, text, &ul, &err) : NULL;
+		gs_effect_t *e = text && strcmp(text, code) != 0 ? rc_build(f, text, &ul, &sim, &err) : NULL;
 		if (e) {
-			rc_install(f, e, ul);
+			rc_install(f, e, ul, sim);
 			blog(LOG_INFO, "[recur] %s stands in until the code compiles", names[i]);
 		}
 		bfree(err);
@@ -900,14 +951,15 @@ static void rc_timers_destroy(recur_source *f);
 static void rc_compile(recur_source *f, const char *code)
 {
 	rc_uniform_list *ul = NULL;
+	rc_sim_decl *sim = NULL;
 	char *err = NULL;
-	gs_effect_t *e = rc_build(f, code, &ul, &err);
+	gs_effect_t *e = rc_build(f, code, &ul, &sim, &err);
 	int fresh = f->fresh_start;
 	f->fresh_start = 0;
 	if (e) {
 		if (fresh)
 			rc_fresh_start(f); /* while the previous patch is still installed */
-		rc_install(f, e, ul);
+		rc_install(f, e, ul, sim);
 		rc_set_error(f, "");
 		rc_queue_settings(f, NULL, NULL, NULL, ul, NULL);
 		blog(LOG_INFO, "[recur] compiled %s", f->patch_name ? f->patch_name : "patch");
@@ -2024,6 +2076,10 @@ static void rc_proc_state(void *data, calldata_t *cd)
 	rc_json_key(&j, "snapshots");
 	rc_json_num(&j, (double)os_atomic_load_long(&f->snapshots));
 	dstr_cat(&j, ",");
+	/* the simulation: states declared, ticks and stepped frames since its buffers were last cleared */
+	rc_json_key(&j, "sim");
+	dstr_catf(&j, "{\"states\":%ld,\"ticks\":%ld,\"frames\":%ld},", os_atomic_load_long(&f->sim_states),
+		  os_atomic_load_long(&f->sim_ticks), os_atomic_load_long(&f->sim_frames));
 	rc_json_key(&j, "morph");
 	obs_data_t *mst = obs_source_get_settings(f->self);
 	rc_json_num(&j, obs_data_get_double(mst, "morph"));
@@ -2459,6 +2515,10 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 		blog(LOG_WARNING, "[recur] missing data/patch/*.effect files");
 	f->res = 720;
 	rc_compute_size(f);
+	const char *sim_dt = getenv("RECUR_SIM_DT"); /* host tests: a fixed frame time for every step */
+	f->forced_dt = sim_dt && *sim_dt ? atof(sim_dt) : 0.0;
+	f->forced_dt = f->forced_dt < 0.0 ? 0.0 : f->forced_dt > 1.0 ? 1.0 : f->forced_dt;
+	f->sim_seed = rc_sim_seed();
 	rc_lfo_init(&f->lfo, (unsigned)(os_gettime_ns() ^ (uintptr_t)f));
 	f->pad_rng = (unsigned)(os_gettime_ns() ^ ((uintptr_t)f >> 4)) | 1u;
 	f->pad_armed[0] = f->pad_armed[1] = 1;
@@ -2503,12 +2563,24 @@ static void rc_destroy_targets(recur_source *f)
 	rc_drop_snapshot(f);
 }
 
+static void rc_sim_destroy(recur_source *f)
+{
+	for (int i = 0; i < RC_SIM_MAX_STATES; i++) {
+		gs_texrender_destroy(f->sim_tr[i][0]);
+		gs_texrender_destroy(f->sim_tr[i][1]);
+		f->sim_tr[i][0] = f->sim_tr[i][1] = NULL;
+	}
+	f->sim_n = 0;
+	f->sim_ok = 0;
+}
+
 static void rc_destroy(void *data)
 {
 	recur_source *f = data;
 	signal_handler_disconnect(obs_get_signal_handler(), "source_rename", rc_on_rename, f);
 	obs_enter_graphics();
 	rc_destroy_targets(f);
+	rc_sim_destroy(f);
 	rc_timers_destroy(f);
 	gs_effect_destroy(f->effect);
 	obs_leave_graphics();
@@ -2904,6 +2976,7 @@ static void rc_make_targets(recur_source *f, int w, int h)
 	/* new (cleared) buffers: a freeze would hold an empty picture, so it ends, and stepping restarts */
 	os_atomic_set_long(&f->frozen, 0);
 	f->frame_no = 0.0;
+	f->sim_clear = 1; /* a resize clears the simulation too, fixed-size states included */
 	rc_destroy_targets(f);
 	f->gen_tr = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
 	f->in_tr = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
@@ -2935,6 +3008,8 @@ static gs_eparam_t *rc_param_for(gs_effect_t *e, const char *name)
 	}
 	return p;
 }
+
+static void rc_sim_bind(recur_source *f, gs_effect_t *e);
 
 /* every value a pass reads; gs_technique_end clears them all, so this runs before each pass */
 static void rc_set_uniforms(recur_source *f, gs_effect_t *e, int w, int h, gs_texture_t *prev, gs_texture_t *gen,
@@ -2983,6 +3058,12 @@ static void rc_set_uniforms(recur_source *f, gs_effect_t *e, int w, int h, gs_te
 	set_f(e, "rcAlphaThreshold", f->alpha_threshold);
 	set_f(e, "rcAlphaSoftness", f->alpha_softness < 0.01f ? 0.01f : f->alpha_softness);
 	set_f(e, "rcHueKick", f->hue_kick); /* the controller's hue kick, a final rotation in turns */
+	set_f(e, "iSeed", f->sim_seed);
+	if (f->sim.nstates) {
+		set_f(e, "iStep", (float)f->sim_istep);
+		if (f->sim_ok)
+			rc_sim_bind(f, e);
+	}
 
 	if (!f->ulist)
 		return;
@@ -3013,6 +3094,67 @@ static void rc_set_uniforms(recur_source *f, gs_effect_t *e, int w, int h, gs_te
 	}
 }
 
+/* ------------------------------------------------------------------------------------------- simulation */
+
+/* every state's latest value, size and texel size; a step's own target is its read side (ping-pong) */
+static void rc_sim_bind(recur_source *f, gs_effect_t *e)
+{
+	char name[48];
+	for (int i = 0; i < f->sim.nstates; i++) {
+		snprintf(name, sizeof(name), "rcState%d", i);
+		set_tex(e, name, gs_texrender_get_texture(f->sim_tr[i][f->sim_read[i]]));
+		struct vec2 v;
+		snprintf(name, sizeof(name), "%sSize", f->sim.s[i].name);
+		gs_eparam_t *p = rc_param_for(e, name);
+		vec2_set(&v, (float)f->sim_w[i], (float)f->sim_h[i]);
+		if (p)
+			gs_effect_set_vec2(p, &v);
+		snprintf(name, sizeof(name), "%sTexel", f->sim.s[i].name);
+		p = rc_param_for(e, name);
+		vec2_set(&v, 1.0f / (float)f->sim_w[i], 1.0f / (float)f->sim_h[i]);
+		if (p)
+			gs_effect_set_vec2(p, &v);
+	}
+}
+
+/* Matches the state buffers to the running declarations at a w x h output: new (cleared) buffers when
+ * the count, a size or a precision changed, a clear when one is due (resize, fresh start). */
+static void rc_sim_prepare(recur_source *f, int w, int h)
+{
+	const rc_sim_decl *d = &f->sim;
+	int same = d->nstates == f->sim_n;
+	int sw[RC_SIM_MAX_STATES], sh[RC_SIM_MAX_STATES];
+	for (int i = 0; i < d->nstates; i++) {
+		rc_sim_state_size(&d->s[i], w, h, &sw[i], &sh[i]);
+		same = same && sw[i] == f->sim_w[i] && sh[i] == f->sim_h[i] && d->s[i].full == f->sim_full[i];
+	}
+	if (!same) {
+		rc_sim_destroy(f);
+		for (int i = 0; i < d->nstates; i++) {
+			enum gs_color_format fmt = d->s[i].full ? GS_RGBA32F : GS_RGBA16F;
+			f->sim_tr[i][0] = gs_texrender_create(fmt, GS_ZS_NONE);
+			f->sim_tr[i][1] = gs_texrender_create(fmt, GS_ZS_NONE);
+			f->sim_w[i] = sw[i];
+			f->sim_h[i] = sh[i];
+			f->sim_full[i] = d->s[i].full;
+		}
+		f->sim_n = d->nstates;
+		f->sim_clear = 1;
+	}
+	if (f->sim_clear) {
+		for (int i = 0; i < f->sim_n; i++) {
+			rc_clear_tr(f->sim_tr[i][0], f->sim_w[i], f->sim_h[i], 0.0f);
+			rc_clear_tr(f->sim_tr[i][1], f->sim_w[i], f->sim_h[i], 0.0f);
+			f->sim_read[i] = 0;
+		}
+		f->sim_clear = 0;
+		f->sim_acc = 0.0;
+		os_atomic_set_long(&f->sim_ticks, 0);
+		os_atomic_set_long(&f->sim_frames, 0);
+	}
+	f->sim_ok = 1;
+}
+
 /* draws technique `tech` of e over a w x h target */
 static void rc_draw(gs_effect_t *e, const char *tech, int w, int h)
 {
@@ -3028,6 +3170,45 @@ static void rc_pass(gs_texrender_t *tr, gs_effect_t *e, const char *tech, int w,
 	gs_ortho(0.0f, (float)w, 0.0f, (float)h, -100.0f, 100.0f);
 	rc_draw(e, tech, w, h);
 	gs_texrender_end(tr);
+}
+
+/* Runs the simulation for a stepped frame of dt seconds: fixed 1/60 s ticks, at most 2 per frame (a slow
+ * frame catches up, a long stall is dropped); a fresh start ticks at once so its first frame shows a
+ * stepped state. Each tick draws the steps in order, a repeated step N times (iStep 0..N-1). */
+#define RC_SIM_TICK (1.0 / 60.0)
+#define RC_SIM_CATCH_UP 2
+static void rc_sim_run(recur_source *f, gs_effect_t *e, int w, int h, double dt, gs_texture_t *prev)
+{
+	f->sim_acc += dt;
+	int ticks = (int)floor(f->sim_acc / RC_SIM_TICK + 1e-6);
+	if (ticks < 1 && f->frame_no == 0.0)
+		ticks = 1;
+	if (ticks > RC_SIM_CATCH_UP)
+		ticks = RC_SIM_CATCH_UP;
+	f->sim_acc -= ticks * RC_SIM_TICK;
+	if (f->sim_acc < 0.0 || f->sim_acc >= RC_SIM_TICK)
+		f->sim_acc = f->sim_acc < 0.0 ? 0.0 : fmod(f->sim_acc, RC_SIM_TICK);
+	char tech[16];
+	for (int t = 0; t < ticks; t++) {
+		float tick_time = (float)(f->time - (double)(ticks - 1 - t) * RC_SIM_TICK);
+		for (int k = 0; k < f->sim.nsteps; k++) {
+			const rc_sim_step *st = &f->sim.st[k];
+			int i = st->target;
+			snprintf(tech, sizeof(tech), "Step%d", k);
+			for (int r = 0; r < st->repeat; r++) {
+				f->sim_istep = r;
+				rc_set_uniforms(f, e, w, h, prev, gs_texrender_get_texture(f->gen_tr),
+						gs_texrender_get_texture(f->in_tr));
+				set_f(e, "iDelta", (float)RC_SIM_TICK);
+				set_f(e, "iTime", tick_time);
+				rc_pass(f->sim_tr[i][1 - f->sim_read[i]], e, tech, f->sim_w[i], f->sim_h[i]);
+				f->sim_read[i] = 1 - f->sim_read[i];
+			}
+		}
+	}
+	f->sim_istep = 0;
+	os_atomic_set_long(&f->sim_ticks, os_atomic_load_long(&f->sim_ticks) + ticks);
+	os_atomic_set_long(&f->sim_frames, os_atomic_load_long(&f->sim_frames) + 1);
 }
 
 /* the input source, stretched to the internal resolution, or transparent */
@@ -3220,6 +3401,8 @@ static void rc_fresh_start(recur_source *f)
 		f->fb_read = 0;
 	}
 	f->frame_no = 0.0;
+	f->sim_clear = 1;
+	f->sim_seed = rc_sim_seed();
 	obs_leave_graphics();
 }
 
@@ -3233,6 +3416,10 @@ static void rc_render(void *data, gs_effect_t *unused)
 		return;
 	if (w != f->tw || h != f->th)
 		rc_make_targets(f, w, h);
+	if (f->sim.nstates)
+		rc_sim_prepare(f, w, h);
+	else if (f->sim_n)
+		rc_sim_destroy(f); /* the patch no longer simulates */
 	uint64_t t0;
 	int slot = rc_timer_begin(f, &t0);
 
@@ -3249,6 +3436,8 @@ static void rc_render(void *data, gs_effect_t *unused)
 		float dt = (float)f->pending_dt;
 		f->pending_dt = 0.0;
 		f->last_dt = dt < 0.0f ? 0.0f : dt > 0.1f ? 0.1f : dt;
+		if (f->forced_dt > 0.0)
+			f->last_dt = (float)f->forced_dt;
 		/* the knob sets the speed, never the phase: turning it changes how fast the hue moves, never where it is */
 		float mb[RC_C_COUNT], mu[RC_MAX_UNIFORMS];
 		rc_modulated(f, mb, mu, NULL);
@@ -3260,6 +3449,8 @@ static void rc_render(void *data, gs_effect_t *unused)
 		gs_blend_state_push();
 		gs_enable_blending(false);
 		rc_render_input(f, w, h);
+		if (f->sim.nstates) /* the simulation ticks before Generate */
+			rc_sim_run(f, e, w, h, f->forced_dt > 0.0 ? f->forced_dt : (double)f->last_dt, prev);
 		/* gen_tr is the target of Generate, so it is not bound there */
 		rc_set_uniforms(f, e, w, h, prev, NULL, gs_texrender_get_texture(f->in_tr));
 		rc_pass(f->gen_tr, e, "Generate", w, h);
