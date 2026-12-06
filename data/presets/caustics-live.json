@@ -1,0 +1,23 @@
+{
+  "name": "Caustics — Live",
+  "patch": "caustics.glsl",
+  "values": {
+    "macro1": 0.5,
+    "macro2": 0.5,
+    "macro3": 0.5,
+    "macro4": 0.5,
+    "macro5": 0.5,
+    "macro6": 0.5,
+    "macro7": 0.5,
+    "macro8": 0.5,
+    "mod.low.macro3": 0.4,
+    "mod.mid.macro5": 0.5,
+    "mod.high.macro6": 0.6,
+    "mod.flow.macro8": 0.3
+  },
+  "tags": [
+    "nature",
+    "water",
+    "live"
+  ]
+}

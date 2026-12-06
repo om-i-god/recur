@@ -1,0 +1,23 @@
+{
+  "name": "Fireworks — Live",
+  "patch": "fireworks.glsl",
+  "values": {
+    "macro1": 0.5,
+    "macro2": 0.5,
+    "macro3": 0.5,
+    "macro4": 0.5,
+    "macro5": 0.5,
+    "macro6": 0.5,
+    "macro7": 0.5,
+    "macro8": 0.5,
+    "mod.low.macro2": 0.5,
+    "mod.mid.macro6": 0.3,
+    "mod.high.macro7": 0.6,
+    "mod.flow.macro8": 0.4
+  },
+  "tags": [
+    "particles",
+    "night",
+    "live"
+  ]
+}
