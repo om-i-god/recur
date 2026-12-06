@@ -140,8 +140,8 @@ vec4 blur1h(vec2 uv)
 	float b = 0.0;
 	float wa = 0.0;
 	float wb = 0.0;
-	for (int i = -20; i <= 20; i++) {
-		float x = float(i);
+	for (int i = -10; i <= 10; i++) {
+		float x = float(i) * 2.0; // every other texel: L1 is already smooth at this scale
 		float v = pyr0(uv + vec2(x * pyr1Texel.x, 0.0)).y;
 		float ga = tu_g(x, sa);
 		float gb = tu_g(x, sb);
@@ -173,8 +173,8 @@ vec4 blur1v(vec2 uv)
 	float b = 0.0;
 	float wa = 0.0;
 	float wb = 0.0;
-	for (int i = -20; i <= 20; i++) {
-		float x = float(i);
+	for (int i = -10; i <= 10; i++) {
+		float x = float(i) * 2.0;
 		vec4 p = pyr1(uv + vec2(0.0, x * pyr1Texel.y));
 		float ga = tu_g(x, sa);
 		float gb = tu_g(x, sb);
@@ -194,19 +194,19 @@ vec4 blur1v(vec2 uv)
 	return vec4(a / wa, b / wb, vr / wv);
 }
 
-// pyr2 (quarter size): from L3, taps every 4 texels (L3 is already 4 s0 wide here), up to L4, L5
+// pyr2 (quarter size): from L3, taps every 6 texels (L3 is already 4 s0 wide here), up to L4, L5
 vec4 blur2h(vec2 uv)
 {
 	float s0 = tu_s0();
-	float sa = 6.93 * s0 * 0.25; // L4 = 16 s0 = 8 s0 here, in steps of 4 texels
-	float sb = 15.5 * s0 * 0.25; // L5 = 32 s0 = 16 s0 here
+	float sa = 6.93 * s0 / 6.0; // L4 = 16 s0 = 8 s0 here, in steps of 6 texels
+	float sb = 15.5 * s0 / 6.0; // L5 = 32 s0 = 16 s0 here
 	float a = 0.0;
 	float b = 0.0;
 	float wa = 0.0;
 	float wb = 0.0;
-	for (int i = -20; i <= 20; i++) {
+	for (int i = -14; i <= 14; i++) {
 		float x = float(i);
-		float v = pyr1(uv + vec2(x * 4.0 * pyr2Texel.x, 0.0)).y;
+		float v = pyr1(uv + vec2(x * 6.0 * pyr2Texel.x, 0.0)).y;
 		float ga = tu_g(x, sa);
 		float gb = tu_g(x, sb);
 		a += v * ga;
@@ -230,15 +230,15 @@ vec4 blur2h(vec2 uv)
 vec4 blur2v(vec2 uv)
 {
 	float s0 = tu_s0();
-	float sa = 6.93 * s0 * 0.25;
-	float sb = 15.5 * s0 * 0.25;
+	float sa = 6.93 * s0 / 6.0;
+	float sb = 15.5 * s0 / 6.0;
 	float a = 0.0;
 	float b = 0.0;
 	float wa = 0.0;
 	float wb = 0.0;
-	for (int i = -20; i <= 20; i++) {
+	for (int i = -14; i <= 14; i++) {
 		float x = float(i);
-		vec4 p = pyr2(uv + vec2(0.0, x * 4.0 * pyr2Texel.y));
+		vec4 p = pyr2(uv + vec2(0.0, x * 6.0 * pyr2Texel.y));
 		float ga = tu_g(x, sa);
 		float gb = tu_g(x, sb);
 		a += p.x * ga;

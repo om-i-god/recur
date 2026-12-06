@@ -430,10 +430,9 @@ vec4 output(vec2 uv)
 	vec4 s = le_smooth(q);
 	float a = clamp(s.r, 0.0, 1.0);
 	float G = s.g;
-	// edge strength from two more smooth reads (bilinear gradients would show the world's texels)
-	float gx = le_smooth(q + vec2(worldTexel.x, 0.0)).r - s.r;
-	float gy = le_smooth(q + vec2(0.0, worldTexel.y)).r - s.r;
-	float edge = clamp(length(vec2(gx, gy)) * 4.0, 0.0, 1.0);
+	// edge strength from the smooth density's screen-space slope (one world texel spans about four
+	// pixels, so the slope is scaled back up to per-texel)
+	float edge = clamp(length(vec2(dFdx(s.r), dFdy(s.r))) * iResolution.y / worldSize.y * 4.0, 0.0, 1.0);
 	// a soft halo: the density read wider
 	vec2 hx = worldTexel * 4.0;
 	float halo = (world(q + vec2(hx.x, hx.y)).r + world(q + vec2(-hx.x, hx.y)).r + world(q + vec2(hx.x, -hx.y)).r
