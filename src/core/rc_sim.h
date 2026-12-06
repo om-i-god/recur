@@ -29,7 +29,7 @@
  *        the agents move (`// @step rebin -> agents` with `vec4 rebin(vec2 uv) { return agentsRebin(uv); }`):
  *        it returns the agent that now belongs in texel uv, taking the agent convention .xy = position
  *        (0..1 over the picture, wrapped with frac) and .w > 0 = alive (0 = an empty texel). The texel's
- *        own agent stays if it is still inside; otherwise the first neighbour (in a fixed order) whose
+ *        own agent stays if it is still inside; otherwise the first neighbour (from a start that varies per texel and tick) whose
  *        agent moved in takes the texel, so agents that collide merge into one and an empty texel returns
  *        0. A patch keeps its population by respawning into empty texels.
  *

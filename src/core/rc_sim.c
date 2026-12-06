@@ -357,8 +357,12 @@ void rc_sim_emit_states(const rc_sim_decl *d, rc_buf *b)
 		const char *n = d->s[i].name;
 		rc_buf_printf(b, "float4 %sRebin(float2 uv)\n{\n", n);
 		rc_buf_printf(b, "\tfloat2 rcBin = floor(uv * %sSize);\n", n);
+		/* own texel first, then the 8 around it from a start that changes per texel and tick, so no direction
+		 * always wins a collision (a fixed order combs a colony into lanes) */
+		rc_buf_append(b, "\tfloat rcStart = floor(frac(sin(dot(rcBin + frac(iTime * 7.31), float2(12.9898, 78.233))) * 43758.5453) * 8.0);\n");
 		rc_buf_append(b, "\tfor (int rcK = 0; rcK < 9; rcK++) {\n");
-		rc_buf_append(b, "\t\tfloat rcO = rc_mod(float(rcK) + 4.0, 9.0); /* own texel first, then the 8 around it */\n");
+		rc_buf_append(b, "\t\tfloat rcJ8 = rc_mod(float(rcK) - 1.0 + rcStart, 8.0);\n");
+		rc_buf_append(b, "\t\tfloat rcO = rcK == 0 ? 4.0 : (rcJ8 < 4.0 ? rcJ8 : rcJ8 + 1.0);\n");
 		rc_buf_append(b, "\t\tfloat2 rcN = rcBin + float2(rc_mod(rcO, 3.0), floor(rcO / 3.0)) - 1.0;\n");
 		rc_buf_printf(b, "\t\tfloat4 rcA = %sAt(rc_mod(rcN, %sSize));\n", n, n);
 		rc_buf_printf(b, "\t\tfloat2 rcD = floor(frac(rcA.xy) * %sSize) - rcBin;\n", n);
