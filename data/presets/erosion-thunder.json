@@ -1,0 +1,22 @@
+{
+  "name": "Erosion — Thunderstorm",
+  "patch": "erosion.glsl",
+  "values": {
+    "macro1": 0.5,
+    "macro2": 0.5,
+    "macro3": 0.5,
+    "macro4": 0.5,
+    "macro5": 0.8,
+    "macro6": 0.5,
+    "mod.low.macro1": 0.4,
+    "mod.low.macro5": 0.3,
+    "mod.mid.u.cloudShadow": 0.4,
+    "mod.high.u.waterGlint": 0.6,
+    "mod.flow.zoom": 0.3
+  },
+  "tags": [
+    "organic",
+    "simulation",
+    "live"
+  ]
+}

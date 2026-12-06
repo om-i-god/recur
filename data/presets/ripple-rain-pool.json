@@ -1,0 +1,17 @@
+{
+  "name": "Ripple — Rain Pool",
+  "patch": "ripple.glsl",
+  "values": {
+    "macro1": 0.0,
+    "macro2": 0.8,
+    "macro3": 0.0,
+    "macro4": 0.7,
+    "macro5": 1.0,
+    "macro6": 0.8,
+    "u.tileScale": 1.6
+  },
+  "tags": [
+    "organic",
+    "simulation"
+  ]
+}

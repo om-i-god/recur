@@ -296,6 +296,9 @@ wherever the glide has got to.
 | `ascii` | The picture as bright text-mode characters, coloured by the picture. Processes the input. |
 | `rain` | The picture through a rainy window: fogged glass, beads and running drops. Processes the input. |
 | `prism` | The picture split through a turning prism into chromatic ghosts. Processes the input. |
+| `erosion` | A mountain range rained on and carved by water in real time: rivers cut valleys, fill lakes and build deltas, uplift keeps the land from wearing flat; kicks burst storms. |
+| `snowflake` | Snow crystals grown on a hexagonal lattice (Reiter's model): plates, stars or ferns, one big or several, rendered as refracting prismatic glass; they melt and regrow; kicks puff vapour. |
+| `ripple` | A wave tank: dippers, pebbles (on the drum hits) and rain send waves through lenses and slits, lighting caustics on a coloured pool floor. |
 
 Every patch looks complete without an input. **Input Mix** brings an input into any patch in that
 patch's own way, as its header comment describes (shown through the fringes in `plasma`, sowing growth
