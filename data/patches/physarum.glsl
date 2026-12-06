@@ -5,8 +5,8 @@
 // the colony grows into glowing veined networks in three bold colours that braid, compete for
 // territory and constantly rewire. Drifting food spots pull every species, so highways form between
 // them like a mould spanning oat flakes.
-// Simulation: an agent table (1024x576, one agent per texel: position, heading, species) moves twice
-// per tick; the trail (render size, wrapping: one channel per species plus the shared food scent in
+// Simulation: an agent table (640x360, one agent per texel: position, heading, species) moves twice
+// per tick; the trail (half the render size, wrapping: one channel per species plus the shared food scent in
 // alpha) takes the agents' deposits, then blurs and decays; a quarter-size glow buffer blooms it.
 // A move into a taken texel is refused (Jones), arrivals that collide are settled at random, and empty
 // texels beside agents hatch copies of them, holding the colony near its Population share.
