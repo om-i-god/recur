@@ -54,9 +54,9 @@ vec4 view(vec2 uv)
 	float k = obstacleDrift;
 	float ang = c.x + rotate * k * 0.5;
 	ang = rc_mod(ang + 3.14159265, 6.2831853) - 3.14159265;
-	float target = clamp((zoom - 1.01) * 20.0 * k, -0.4, 0.6);
+	float aim = clamp((zoom - 1.01) * 20.0 * k, -0.4, 0.6);
 	float ot = c.z + iDelta * (0.6 + 2.0 * k);
-	return vec4(ang, mix(c.y, target, 0.03), rc_mod(ot, 10000.0), 1.0);
+	return vec4(ang, mix(c.y, aim, 0.03), rc_mod(ot, 10000.0), 1.0);
 }
 
 vec4 listen(vec2 uv)

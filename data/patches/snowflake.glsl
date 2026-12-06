@@ -105,8 +105,8 @@ vec4 view(vec2 uv)
 	float k = viewDrift;
 	float ang = c.x + rotate * k * 0.5 + 0.0004 * sin(iTime * 0.05);
 	ang = rc_mod(ang + 3.14159265, 6.2831853) - 3.14159265;
-	float target = clamp((zoom - 1.01) * 20.0 * k, -0.35, 0.9);
-	return vec4(ang, mix(c.y, target, 0.03), 0.0, 1.0);
+	float aim = clamp((zoom - 1.01) * 20.0 * k, -0.35, 0.9);
+	return vec4(ang, mix(c.y, aim, 0.03), 0.0, 1.0);
 }
 
 // probe crystal i's cloud near its rim: 1 if ice has reached it

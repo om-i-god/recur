@@ -139,8 +139,8 @@ vec4 view(vec2 uv)
 	float ang = c.x + rotate * k * 0.6;
 	ang = rc_mod(ang + 3.14159265, 6.2831853) - 3.14159265;
 	// Zoom sets where the camera sits (eased); 1.01 (the default) is the resting height
-	float target = clamp((zoom - 1.01) * 22.0 * k, -0.25, 0.9);
-	float sc = mix(c.y, target, 0.03);
+	float aim = clamp((zoom - 1.01) * 22.0 * k, -0.25, 0.9);
+	float sc = mix(c.y, aim, 0.03);
 	// slow fly-over: the pan heading turns over a couple of minutes
 	float hd = iTime * 0.05 + iSeed * 6.28;
 	vec2 pan = fract(c.zw + vec2(cos(hd), sin(hd)) * 0.00025 * (0.3 + k));
