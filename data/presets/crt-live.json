@@ -1,0 +1,21 @@
+{
+  "name": "CRT — Live",
+  "patch": "crt.glsl",
+  "values": {
+    "macro1": 0.5,
+    "macro2": 0.5,
+    "macro3": 0.5,
+    "macro4": 0.5,
+    "macro5": 0.5,
+    "macro6": 0.5,
+    "mod.low.macro5": 0.5,
+    "mod.mid.macro1": 0.4,
+    "mod.high.macro3": 0.5,
+    "mod.flow.macro2": 0.3
+  },
+  "tags": [
+    "retro",
+    "input",
+    "live"
+  ]
+}

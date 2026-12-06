@@ -1,0 +1,20 @@
+{
+  "name": "Default — Live",
+  "patch": "default.glsl",
+  "values": {
+    "macro1": 0.5,
+    "macro2": 0.5,
+    "macro3": 0.5,
+    "macro4": 0.5,
+    "macro5": 0.5,
+    "macro6": 0.5,
+    "mod.low.macro1": 0.5,
+    "mod.mid.macro2": 0.5,
+    "mod.high.macro4": 0.4,
+    "mod.flow.macro3": 0.4
+  },
+  "tags": [
+    "basic",
+    "live"
+  ]
+}

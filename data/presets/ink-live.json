@@ -1,0 +1,19 @@
+{
+  "name": "Ink — Live",
+  "patch": "ink.glsl",
+  "values": {
+    "macro1": 0.5,
+    "macro2": 0.5,
+    "macro3": 0.5,
+    "macro4": 0.5,
+    "macro5": 0.5,
+    "macro6": 0.5,
+    "mod.low.macro2": 0.5,
+    "mod.mid.macro6": 0.4,
+    "mod.flow.hueShift": 0.05
+  },
+  "tags": [
+    "fluid",
+    "live"
+  ]
+}
