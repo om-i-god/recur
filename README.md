@@ -208,9 +208,17 @@ sleep reconnects when you wake it.
 
 ## Presets
 
-A preset is a whole look: a patch plus every knob, macro and patch-control value. Recur ships 166 of
-them, at least three per patch, and every patch's defaults are its first preset. Many of them move
+A preset is a whole look: a patch plus every knob, macro and patch-control value. Recur ships 216 of
+them, at least four per patch, and every patch's defaults are its first preset. Many of them move
 on their own: their LFO routes are part of the preset (see the MOD page).
+
+Every patch also has a **Live** preset (`<patch>-live`, tagged `live`): the patch's default look with
+audio routes chosen for it, so it plays along with the music one ◀ ▶ away. The kick (LOW) pulses
+something bold, such as Zoom, a glow or a size; the snare (MID) bends the structure, such as a twist,
+a fold or a refraction; the hats (HIGH) catch the detail, such as sparkle, glint or grain; and the
+overall energy (FLOW) leans a slow control, such as trail length or how fast the colours turn. In
+silence a Live preset looks exactly like the patch's default. See [Audio](#audio) for picking what
+Recur listens to.
 
 - **Shipped presets** come inside the plugin (`data/presets/` in this repository).
 - **Your presets** are saved as JSON files in OBS's plugin config folder, on macOS
@@ -448,7 +456,10 @@ holds the knobs, so run `tools/fetch-deps.sh` first. `-DRECUR_BUILD_DOCK=OFF` bu
 without the dock. `RECUR_NO_BUDGET=1 build/recur_host_test ...` skips the 8 ms frame-time check, for a
 machine where OBS or another GPU-heavy app is running. `RECUR_PATCH_ONLY=aurora,rain build/recur_host_test
 build/recur.plugin out/host all_patches` checks just those patches (with the test picture too, for input
-patches), and `RECUR_INPUT_MIX=0` sets the Input Mix of those input runs (0.5 by default). New patch or
+patches), and `RECUR_INPUT_MIX=0` sets the Input Mix of those input runs (0.5 by default).
+`RECUR_PRESET_ONLY=-live build/recur_host_test build/recur.plugin out/host presets_apply` applies just the
+Live presets; the `live_presets` case plays each one a synthetic 120 BPM drum pattern and checks it
+moves with it and matches the default look in silence (snaps in `out/host/live_*.ppm`). New patch or
 preset files reach the built plugin after re-running `cmake -S . -B build`.
 
 The game controller comes from SDL3 (a pinned 3.2 release), which `tools/fetch-deps.sh` fetches and

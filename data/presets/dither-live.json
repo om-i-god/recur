@@ -1,0 +1,22 @@
+{
+  "name": "Dither — Live",
+  "patch": "dither.glsl",
+  "values": {
+    "macro1": 0.5,
+    "macro2": 0.5,
+    "macro3": 0.5,
+    "macro4": 0.5,
+    "macro5": 0.5,
+    "macro6": 0.5,
+    "macro7": 0.5,
+    "macro8": 0.5,
+    "mod.low.macro5": 0.4,
+    "mod.mid.macro8": 0.3,
+    "mod.flow.macro7": 0.4
+  },
+  "tags": [
+    "pixel",
+    "landscape",
+    "live"
+  ]
+}

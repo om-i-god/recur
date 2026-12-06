@@ -5,13 +5,13 @@
  * Cases (all, in order, when none is given): default_runs broken_code broken_from_start resize input_late
  * uniforms_exposed uniform_kinds input_used input_removed input_renamed alpha_mode input_cycle all_patches dark_input
  * presets_apply preset_edited morph_same_patch morph_retarget preset_save legacy_scene preset_cancel lfo_routes pad_bends
- * audio_react.
+ * audio_react live_presets.
  * Each prints
  * "PASS <case>" or "FAIL <case>: why"; exits non-zero on any FAIL. Snapped frames go to <out_dir> as .ppm files.
  * macOS uses /Applications/OBS.app. Windows: run from OBS's bin/64bit with OBS_ROOT=<obs dir> and
  * RECUR_DATA=<staged data dir>. RECUR_VERBOSE=1 prints every log line; RECUR_FRAME_MS=1 prints all_patches'
  * per-frame times; RECUR_PRESET_FRAMES=n renders n frames (default 15) after each preset in presets_apply
- * before its snap (preset_<stem>.ppm); RECUR_PRESET_ONLY=text limits it to the ids containing text;
+ * before its snap (preset_<stem>.ppm); RECUR_PRESET_ONLY=text limits it (and live_presets) to the ids containing text;
  * RECUR_STATE_DUMP=1 also writes each preset's raw recur_state JSON to <out_dir>/state_<stem>.json (the dock
  * preview's fixtures). RECUR_PATCH_ONLY=<id>[,<id>...] limits all_patches to those patches (shipped or not; input
  * patches among them also run with the test picture); RECUR_INPUT_MIX=<0..1> sets Input Mix for those input runs
@@ -3310,6 +3310,215 @@ static void case_audio_react(void)
 	       kick, flow, zlo, zhi, base, heard, after);
 }
 
+/* Every -live preset plays the music. Three sources start together and render in lockstep: the -live
+ * preset fed kick120, the same preset in silence and the patch's base preset in silence (OBS's tick held while
+ * they are made and while each frame renders, so all three see the same time). In silence every routed
+ * knob's rendered value is its own setting and the picture is the base preset's, pixel for pixel; fed, every
+ * route moves its knob and the picture moves more than 0.5% (mean over the frame) away from the silent one.
+ * Snaps: live_<stem>.ppm (fed) and live_<stem>_silence.ppm. */
+#define LIVE_ROUTES 24
+/* A gate on OBS's video tick: closed, the video thread waits in a tick callback (before it lists the sources
+ * to tick, outside the graphics context) until it opens, so sources made or rendered meanwhile share ticks. */
+static pthread_mutex_t gate_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t gate_cv = PTHREAD_COND_INITIALIZER;
+static int gate_want, gate_held, gate_added;
+static void gate_tick(void *p, float seconds)
+{
+	(void)p;
+	(void)seconds;
+	pthread_mutex_lock(&gate_mu);
+	if (gate_want) {
+		gate_held = 1;
+		pthread_cond_broadcast(&gate_cv);
+		while (gate_want)
+			pthread_cond_wait(&gate_cv, &gate_mu);
+		gate_held = 0;
+	}
+	pthread_mutex_unlock(&gate_mu);
+}
+static void tick_gate_close(void)
+{
+	if (!gate_added) {
+		obs_add_tick_callback(gate_tick, NULL);
+		gate_added = 1;
+	}
+	pthread_mutex_lock(&gate_mu);
+	gate_want = 1;
+	while (!gate_held)
+		pthread_cond_wait(&gate_cv, &gate_mu);
+	pthread_mutex_unlock(&gate_mu);
+}
+static void tick_gate_open(void)
+{
+	pthread_mutex_lock(&gate_mu);
+	gate_want = 0;
+	pthread_cond_broadcast(&gate_cv);
+	pthread_mutex_unlock(&gate_mu);
+}
+static void case_live_presets(void)
+{
+	const char *c = "live_presets";
+	char pat[1200];
+	snprintf(pat, sizeof(pat), "%s/presets/*-live.json", data_dir);
+	os_glob_t *g = NULL;
+	if (os_glob(pat, 0, &g) != 0 || !g->gl_pathc) {
+		if (g)
+			os_globfree(g);
+		FAILF(c, "no %s", pat);
+	}
+	int bad = 0, n = 0;
+	double worst_move = 1e9, worst_base = 0;
+	char worst_move_id[128] = "", worst_base_id[128] = "";
+	for (size_t i = 0; i < g->gl_pathc; i++) {
+		const char *path = g->gl_pathv[i].path;
+		const char *base = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
+		char stem[128], id[256], base_id[256], why[600] = "";
+		snprintf(stem, sizeof(stem), "%.*s", (int)(strlen(base) - 5), base);
+		if (getenv("RECUR_PRESET_ONLY") && !strstr(stem, getenv("RECUR_PRESET_ONLY")))
+			continue;
+		snprintf(id, sizeof(id), "factory/%s", stem);
+		snprintf(base_id, sizeof(base_id), "factory/%.*s", (int)(strlen(stem) - 5), stem);
+		obs_data_t *file = obs_data_create_from_json_file(path);
+		n++;
+		/* the routes: mod.<low|mid|high|flow>.<key> */
+		char keys[LIVE_ROUTES][64];
+		double lo[LIVE_ROUTES], hi[LIVE_ROUTES];
+		int nr = 0, srcs = 0;
+		obs_data_t *vals = file ? obs_data_get_obj(file, "values") : NULL;
+		for (obs_data_item_t *it = vals ? obs_data_first(vals) : NULL; it; obs_data_item_next(&it)) {
+			const char *k = obs_data_item_get_name(it);
+			static const char *const src_names[] = {"mod.low.", "mod.mid.", "mod.high.", "mod.flow."};
+			for (int s = 0; s < 4; s++)
+				if (!strncmp(k, src_names[s], strlen(src_names[s])) && nr < LIVE_ROUTES) {
+					srcs |= 1 << s;
+					snprintf(keys[nr], sizeof(keys[nr]), "%s", k + strlen(src_names[s]));
+					lo[nr] = 1e9;
+					hi[nr] = -1e9;
+					nr++;
+				}
+		}
+		obs_data_release(vals);
+		int nsrc = !!(srcs & 1) + !!(srcs & 2) + !!(srcs & 4) + !!(srcs & 8);
+		if (!file || nsrc < 2) {
+			printf("  %s: FAIL %s\n", stem, !file ? "not valid JSON" : "fewer than 2 audio sources routed");
+			obs_data_release(file);
+			bad++;
+			continue;
+		}
+		obs_data_release(file);
+		/* the three share one clock: created with OBS's video tick held, so the same ticks reach all three */
+		tick_gate_close();
+		obs_source_t *fed = preset_source("live_fed", id, 0.0);
+		obs_source_t *quiet = preset_source("live_quiet", id, 0.0);
+		obs_source_t *plain = preset_source("live_base", base_id, 0.0);
+		tick_gate_open();
+		if (!fed || !quiet || !plain) {
+			printf("  %s: FAIL obs_source_create returned NULL\n", stem);
+			bad++;
+			obs_source_release(fed);
+			obs_source_release(quiet);
+			obs_source_release(plain);
+			continue;
+		}
+		compile_failed = 0;
+		rfeed(fed, "kick120");
+		/* 1.5 s for the analyser to find its range, then ten snapshots 0.1 s apart (a 120 BPM beat is 0.5 s) */
+		double move = 0, off_base = 0, eff_quiet = 0;
+		frame ff = {0}, fq = {0};
+		uint64_t start = obs_now();
+		int snaps = 0;
+		while (snaps < 10) {
+			pace();
+			double t = (double)(obs_now() - start) / 1e9;
+			int snap = t >= 1.5 + 0.1 * snaps;
+			frame_free(&ff);
+			frame_free(&fq);
+			/* no tick between the three renders: each sees the same time */
+			tick_gate_close();
+			ff = render(fed, snap);
+			fq = render(quiet, snap);
+			frame fp = render(plain, snap);
+			tick_gate_open();
+			if (t >= 1.0)
+				for (int r = 0; r < nr; r++) {
+					double v;
+					if (st_effective(fed, keys[r], &v)) {
+						lo[r] = v < lo[r] ? v : lo[r];
+						hi[r] = v > hi[r] ? v : hi[r];
+					}
+				}
+			if (snap) {
+				snaps++;
+				if (ff.rgb && fq.rgb && fp.rgb && ff.w == fq.w && fq.w == fp.w && ff.h == fq.h && fq.h == fp.h) {
+					double m = frame_diff_pct(&ff, &fq), b = frame_diff_pct(&fq, &fp);
+					move = m > move ? m : move;
+					off_base = b > off_base ? b : off_base;
+				}
+				obs_data_t *qset = obs_source_get_settings(quiet);
+				for (int r = 0; r < nr; r++) {
+					double v;
+					if (st_effective(quiet, keys[r], &v)) {
+						double d = fabs(v - obs_data_get_double(qset, keys[r]));
+						eff_quiet = d > eff_quiet ? d : eff_quiet;
+					}
+				}
+				obs_data_release(qset);
+			}
+			frame_free(&fp);
+		}
+		rfeed(fed, "off");
+		ui_drain();
+		char still[64] = "";
+		for (int r = 0; r < nr && !still[0]; r++)
+			if (!(hi[r] - lo[r] > 1e-4))
+				snprintf(still, sizeof(still), "%s", keys[r]);
+		if (compile_failed)
+			snprintf(why, sizeof(why), "compile failed: %s", last_fail);
+		else if (!ff.rgb || !fq.rgb || ff.sum <= 0 || fq.sum <= 0)
+			snprintf(why, sizeof(why), "blank frames");
+		else if (eff_quiet > 1e-6)
+			snprintf(why, sizeof(why), "in silence a routed knob renders %g away from its setting", eff_quiet);
+		else if (still[0])
+			snprintf(why, sizeof(why), "fed kick120, the route to %s never moved", still);
+		else if (!(off_base < 0.01))
+			snprintf(why, sizeof(why), "in silence the picture is %.3f%% away from the base preset's, want the same picture",
+				 off_base);
+		else if (!(move > 0.5))
+			snprintf(why, sizeof(why), "fed kick120, the picture moved only %.2f%% from silence, want > 0.5%%", move);
+		char snap[300];
+		snprintf(snap, sizeof(snap), "live_%s", stem);
+		if (ff.rgb)
+			write_ppm(&ff, snap);
+		snprintf(snap, sizeof(snap), "live_%s_silence", stem);
+		if (fq.rgb)
+			write_ppm(&fq, snap);
+		frame_free(&ff);
+		frame_free(&fq);
+		obs_source_release(fed);
+		obs_source_release(quiet);
+		obs_source_release(plain);
+		if (*why) {
+			printf("  %s: FAIL %s\n", stem, why);
+			bad++;
+		} else {
+			printf("  %s: moved %.2f%% from silence (silence vs base %.3f%%), %d routes\n", stem, move, off_base, nr);
+			if (move < worst_move) {
+				worst_move = move;
+				snprintf(worst_move_id, sizeof(worst_move_id), "%s", stem);
+			}
+			if (off_base >= worst_base) {
+				worst_base = off_base;
+				snprintf(worst_base_id, sizeof(worst_base_id), "%s", stem);
+			}
+		}
+	}
+	os_globfree(g);
+	if (bad)
+		FAILF(c, "%d of %d -live presets fail", bad, n);
+	printf("PASS %s (%d presets; least motion %.2f%% %s, largest silence-vs-base %.3f%% %s)\n", c, n, worst_move,
+	       worst_move_id, worst_base, worst_base_id);
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 3) {
@@ -3424,7 +3633,8 @@ int main(int argc, char **argv)
 		       {"properties_open_dock", case_properties_open_dock},
 		       {"lfo_routes", case_lfo_routes},
 		       {"pad_bends", case_pad_bends},
-		       {"audio_react", case_audio_react}};
+		       {"audio_react", case_audio_react},
+		       {"live_presets", case_live_presets}};
 	int ran = 0;
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		/* later cases build on default_runs' source */
