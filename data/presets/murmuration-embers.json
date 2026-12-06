@@ -1,0 +1,17 @@
+{
+  "name": "Murmuration — Embers",
+  "patch": "murmuration.glsl",
+  "values": {
+    "macro1": 0.65,
+    "macro2": 0.55,
+    "macro3": 0.6,
+    "macro4": 0.1,
+    "macro5": 1.0,
+    "macro6": 0.8,
+    "macro7": 0.5
+  },
+  "tags": [
+    "organic",
+    "simulation"
+  ]
+}
