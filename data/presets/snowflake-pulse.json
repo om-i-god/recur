@@ -1,0 +1,21 @@
+{
+  "name": "Snowflake — Vapour Pulse",
+  "patch": "snowflake.glsl",
+  "values": {
+    "macro1": 0.5,
+    "macro2": 1.0,
+    "macro3": 0.5,
+    "macro4": 0.5,
+    "macro5": 0.5,
+    "macro6": 0.5,
+    "mod.low.macro5": 0.35,
+    "mod.high.u.sparkle": 0.8,
+    "mod.flow.macro6": 0.4,
+    "mod.mid.hueShift": 0.04
+  },
+  "tags": [
+    "organic",
+    "simulation",
+    "live"
+  ]
+}

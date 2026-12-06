@@ -1,0 +1,17 @@
+{
+  "name": "Erosion — Red Canyons",
+  "patch": "erosion.glsl",
+  "values": {
+    "macro1": 0.8,
+    "macro2": 0.95,
+    "macro3": 0.15,
+    "macro4": 0.38,
+    "macro5": 0.5,
+    "macro6": 0.8,
+    "u.relief": 1.4
+  },
+  "tags": [
+    "organic",
+    "simulation"
+  ]
+}

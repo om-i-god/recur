@@ -1,0 +1,16 @@
+{
+  "name": "Snowflake — Great Fern",
+  "patch": "snowflake.glsl",
+  "values": {
+    "macro1": 0.95,
+    "macro2": 0.0,
+    "macro3": 0.3,
+    "macro4": 0.25,
+    "macro5": 0.7,
+    "macro6": 0.5
+  },
+  "tags": [
+    "organic",
+    "simulation"
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "name": "Erosion — Archipelago",
+  "patch": "erosion.glsl",
+  "values": {
+    "macro1": 0.35,
+    "macro2": 0.4,
+    "macro3": 0.85,
+    "macro4": 0.62,
+    "macro5": 0.3,
+    "macro6": 0.5
+  },
+  "tags": [
+    "organic",
+    "simulation"
+  ]
+}
