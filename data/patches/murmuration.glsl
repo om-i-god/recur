@@ -102,10 +102,10 @@ vec4 fade(vec2 uv)
 vec2 mm_wind(vec2 p, float t)
 {
 	vec2 q = p * vec2(1.4 * birdsSize.x / birdsSize.y, 1.4) + vec2(t * 0.05, -t * 0.03);
-	float e = 0.03;
-	float n0 = noise(q) + 0.5 * noise(q * 2.3 + 7.0 + t * 0.07);
-	float nx = noise(q + vec2(e, 0.0)) + 0.5 * noise((q + vec2(e, 0.0)) * 2.3 + 7.0 + t * 0.07);
-	float ny = noise(q + vec2(0.0, e)) + 0.5 * noise((q + vec2(0.0, e)) * 2.3 + 7.0 + t * 0.07);
+	float e = 0.05;
+	float n0 = noise(q);
+	float nx = noise(q + vec2(e, 0.0));
+	float ny = noise(q + vec2(0.0, e));
 	return vec2(ny - n0, -(nx - n0)) / e;
 }
 
@@ -180,7 +180,7 @@ vec4 fly(vec2 uv)
 	vec2 steer = alignment * 0.06 * (avg - v) * step(0.05, c.b);
 	steer += coh * mix(0.005, 0.05, cohesion) * (1.0 + 2.0 * kick);
 	steer += sep * separation * 0.05 * (0.3 + crowd);
-	steer += mm_wind(p, iTime) * 0.01 * (0.2 + wind * 1.6);
+	steer += mm_wind(p, iTime) * 0.016 * (0.2 + wind * 1.6);
 	// the roost: a pull that grows with distance, so the flock wanders but never leaves the sky
 	vec2 tr = mm_roost(iTime) - p;
 	tr -= floor(tr + 0.5);
@@ -304,7 +304,7 @@ vec3 mm_compose(vec2 uv)
 	float ridge = 0.93 - 0.035 * noise(vec2(x * 3.0, 1.0)) - 0.02 * noise(vec2(x * 11.0, 5.0)) - 0.006 * noise(vec2(x * 60.0, 9.0));
 	float land = smoothstep(ridge - 0.002, ridge + 0.002, uv.y) * hills;
 	vec3 landCol = hsv2rgb(vec3(fract(h + 0.72), 0.6, 0.05));
-	c = mix(c, landCol + mm_sky(vec2(uv.x, ridge)) * 0.05, land);
+	c = mix(c, landCol, land);
 	return c;
 }
 

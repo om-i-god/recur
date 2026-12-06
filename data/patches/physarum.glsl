@@ -27,7 +27,6 @@
 // @step move -> agents
 // @step rebin -> agents
 // @scatter deposit agents -> trail accumulate
-// @step diffuse -> trail
 // @step move -> agents
 // @step rebin -> agents
 // @scatter deposit agents -> trail accumulate
@@ -43,7 +42,7 @@ uniform float food = 0.5; // @range 0 1 @macro 5 @label "Food"
 uniform float persistence = 0.5; // @range 0 1 @macro 6 @label "Trail Persistence"
 uniform float glowAmount = 0.75; // @range 0 1.5 @macro 7 @label "Glow"
 // @group Colony
-uniform float population = 0.12; // @range 0.04 0.3 @step 0.05 @label "Population (Share of the Table)"
+uniform float population = 0.12; // @range 0.04 0.3 @step 0.01 @label "Population (Share of the Table)"
 uniform float sensorSpread = 1.0; // @range 0.5 2 @step 0.05 @label "Sensor Spread"
 uniform float wander = 0.3; // @range 0 1 @step 0.05 @label "Wander"
 uniform float kickBranch = 0.7; // @range 0 1 @step 0.05 @label "Kick Branching"
@@ -216,8 +215,8 @@ vec4 diffuse(vec2 uv)
 	vec4 c = trail(uv);
 	vec4 b = 0.25 * (trail(uv + vec2(h.x, h.y)) + trail(uv + vec2(-h.x, h.y)) + trail(uv + vec2(h.x, -h.y)) +
 			 trail(uv - h));
-	vec4 t = mix(c, b, 0.75);
-	float keep = mix(0.86, 0.965, clamp(persistence, 0.0, 1.0));
+	vec4 t = mix(c, b, 0.9);
+	float keep = mix(0.75, 0.93, clamp(persistence, 0.0, 1.0)); // once per tick, after both moves
 	t.rgb *= keep;
 	t.rgb = min(t.rgb, vec3(40.0, 40.0, 40.0));
 	vec4 inp = input(uv);
