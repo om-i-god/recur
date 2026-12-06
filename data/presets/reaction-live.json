@@ -1,0 +1,18 @@
+{
+  "name": "Reaction — Live",
+  "patch": "reaction.glsl",
+  "values": {
+    "macro1": 0.5,
+    "macro2": 0.5,
+    "macro3": 0.5,
+    "macro4": 0.5,
+    "mod.low.macro3": 0.5,
+    "mod.mid.macro1": 0.2,
+    "mod.flow.hueShift": 0.05
+  },
+  "tags": [
+    "organic",
+    "simulation",
+    "live"
+  ]
+}
