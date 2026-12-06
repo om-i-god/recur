@@ -534,7 +534,14 @@ build/recur.plugin out/host all_patches` checks just those patches (with the tes
 patches), and `RECUR_INPUT_MIX=0` sets the Input Mix of those input runs (0.5 by default). New patch or
 preset files reach the built plugin after re-running `cmake -S . -B build`. The `sim_engine` case runs the
 simulation fixtures in `tools/sim_fixtures/`; `RECUR_SIM_DT=<seconds>` gives every source created while it
-is set a fixed frame time (how the case checks tick rates at 60, 30 and 10 fps).
+is set a fixed frame time (how the case checks tick rates at 60, 30 and 10 fps). The `sim_stability` case
+finds every simulation patch (one with a `// @state` line; `RECUR_PATCH_ONLY` limits it) and runs each for
+600 frames at a fixed 1/30 s with the synthetic `kick120` audio feed playing, three times: every macro at its
+minimum, every macro at its maximum, and the defaults with LFO 1 routed fully to Zoom and Rotate. Patches
+that call `input()` get the test picture as their input. Each run passes when its last frames hold no NaN or
+infinity (read back in full float) and are neither all black nor all white, the picture is not uniform (luma
+standard deviation above 0.02) and frames 10 apart still differ; the last frame is snapped to
+`stab_<id>_<min|max|lfo>.ppm`.
 
 The game controller comes from SDL3 (a pinned 3.2 release), which `tools/fetch-deps.sh` fetches and
 builds once into `deps/sdl3` as a static library with only its joystick and gamepad parts. It is

@@ -5,7 +5,7 @@
  * Cases (all, in order, when none is given): default_runs broken_code broken_from_start resize input_late
  * uniforms_exposed uniform_kinds input_used input_removed input_renamed alpha_mode input_cycle all_patches dark_input
  * presets_apply preset_edited morph_same_patch morph_retarget preset_save legacy_scene preset_cancel lfo_routes pad_bends
- * sim_engine audio_react.
+ * sim_engine audio_react sim_stability.
  * Each prints
  * "PASS <case>" or "FAIL <case>: why"; exits non-zero on any FAIL. Snapped frames go to <out_dir> as .ppm files.
  * macOS uses /Applications/OBS.app. Windows: run from OBS's bin/64bit with OBS_ROOT=<obs dir> and
@@ -17,8 +17,10 @@
  * patches among them also run with the test picture); RECUR_INPUT_MIX=<0..1> sets Input Mix for those input runs
  * (default 0.5). RECUR_NO_BUDGET=1 skips the 8 ms frame budget (a software GPU, or OBS running alongside):
  * every patch must still compile, render and move. RECUR_SIM_DT=<s> gives each source created while it is set a
- * fixed frame time (sim_engine sets it itself); sim_engine reads its fixtures from tools/sim_fixtures (or
- * RECUR_FIXTURES=<dir>). On a software GPU (D3D11 on the Microsoft Basic Render
+ * fixed frame time (sim_engine and sim_stability set it themselves); sim_engine reads its fixtures from
+ * tools/sim_fixtures (or RECUR_FIXTURES=<dir>). sim_stability runs every patch with a "// @state" line (or
+ * those RECUR_PATCH_ONLY names) for 600 frames at 1/30 s with the kick120 feed, at macro min, macro max and
+ * LFO 1 on Zoom/Rotate, snapping stab_<id>_<min|max|lfo>. On a software GPU (D3D11 on the Microsoft Basic Render
  * Driver / WARP, or RECUR_SOFTWARE_GPU=1) the frame-rate-dependent checks print SKIP: hue_phase, and
  * dark_input's datamosh smear and slitscan history (its seeding is still checked).
  */
@@ -32,6 +34,7 @@
 #include <string.h>
 #include <stdarg.h>
 #include <math.h>
+#include <ctype.h>
 
 #define OBS_APP "/Applications/OBS.app/Contents"
 #define CANVAS_W 1280
@@ -3582,6 +3585,326 @@ static void case_audio_react(void)
 	       kick, flow, zlo, zhi, base, heard, after);
 }
 
+/* ------------------------------------------------------------------------------------------ sim stability */
+
+/* Renders the source once into a full-float target and reads it back: `out` gets the 8-bit picture (clamped)
+ * and *bad the pixels, of a sampled grid (every 4th pixel each way), with a non-finite channel. 0 when the
+ * float readback is unavailable (out is then left empty). */
+static int render_f32(obs_source_t *s, frame *out, long *bad, long *sampled)
+{
+	frame fr = {0};
+	*bad = *sampled = 0;
+	*out = fr;
+	fr.w = (int)obs_source_get_width(s);
+	fr.h = (int)obs_source_get_height(s);
+	if (fr.w <= 0 || fr.h <= 0)
+		return 0;
+	int ok = 0;
+	obs_enter_graphics();
+	gs_texrender_t *tr = gs_texrender_create(GS_RGBA32F, GS_ZS_NONE);
+	gs_stagesurf_t *stage = gs_stagesurface_create(fr.w, fr.h, GS_RGBA32F);
+	if (tr && stage && gs_texrender_begin(tr, fr.w, fr.h)) {
+		struct vec4 clear;
+		vec4_zero(&clear);
+		gs_clear(GS_CLEAR_COLOR, &clear, 0, 0);
+		gs_ortho(0, (float)fr.w, 0, (float)fr.h, -100, 100);
+		obs_source_video_render(s);
+		gs_texrender_end(tr);
+		uint8_t *data;
+		uint32_t ls;
+		gs_stage_texture(stage, gs_texrender_get_texture(tr));
+		if (gs_stagesurface_map(stage, &data, &ls)) {
+			ok = 1;
+			fr.rgb = malloc((size_t)fr.w * fr.h * 3);
+			fr.alpha = malloc((size_t)fr.w * fr.h);
+			for (int y = 0; y < fr.h; y++)
+				for (int x = 0; x < fr.w; x++) {
+					const float *px = (const float *)(data + (size_t)y * ls) + (size_t)x * 4;
+					uint8_t *o = fr.rgb + ((size_t)y * fr.w + x) * 3;
+					if (!(x & 3) && !(y & 3)) {
+						(*sampled)++;
+						*bad += !isfinite(px[0]) || !isfinite(px[1]) || !isfinite(px[2]) || !isfinite(px[3]);
+					}
+					for (int k = 0; k < 4; k++) {
+						float v = isfinite(px[k]) ? px[k] : 0.0f;
+						v = v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v;
+						uint8_t b = (uint8_t)(v * 255.0f + 0.5f);
+						if (k < 3) {
+							o[k] = b;
+							fr.sum += b;
+						} else
+							fr.alpha[(size_t)y * fr.w + x] = b;
+					}
+				}
+			gs_stagesurface_unmap(stage);
+		}
+	}
+	gs_stagesurface_destroy(stage);
+	gs_texrender_destroy(tr);
+	obs_leave_graphics();
+	if (ok)
+		*out = fr;
+	return ok;
+}
+
+/* standard deviation of the frame's luma (0..1) */
+static double luma_sd(const frame *f)
+{
+	double s = 0, s2 = 0;
+	size_t n = (size_t)f->w * f->h;
+	for (size_t i = 0; i < n; i++) {
+		const uint8_t *p = f->rgb + i * 3;
+		double l = (0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]) / 255.0;
+		s += l;
+		s2 += l * l;
+	}
+	double m = s / (double)n, v = s2 / (double)n - m * m;
+	return v > 0 ? sqrt(v) : 0.0;
+}
+
+/* 1 when the patch code calls input() outside comments */
+static int reads_input(const char *code)
+{
+	for (const char *p = code; *p; p++) {
+		if (p[0] == '/' && p[1] == '/') {
+			p += strcspn(p, "\n");
+			if (!*p)
+				break;
+		} else if (p[0] == '/' && p[1] == '*') {
+			const char *e = strstr(p + 2, "*/");
+			if (!e)
+				break;
+			p = e + 1;
+		} else if (!strncmp(p, "input", 5) && (p == code || !(isalnum((unsigned char)p[-1]) || p[-1] == '_'))) {
+			const char *q = p + 5;
+			while (*q == ' ' || *q == '\t')
+				q++;
+			if (*q == '(')
+				return 1;
+		}
+	}
+	return 0;
+}
+
+/* 1 when a line of the code starts with "// @state" (leading blanks allowed) */
+static int declares_state(const char *code)
+{
+	for (const char *p = code; p && *p; p = strchr(p, '\n') ? strchr(p, '\n') + 1 : NULL) {
+		const char *q = p + strspn(p, " \t");
+		if (!strncmp(q, "// @state", 9))
+			return 1;
+	}
+	return 0;
+}
+
+#define STAB_FRAMES 600
+#define STAB_DT "0.0333333333"
+static const char *const stab_settings[] = {"min", "max", "lfo"};
+
+/* One stability run: patch `file` at RECUR_SIM_DT 1/30 with the kick120 feed for STAB_FRAMES frames, under
+ * setting k (0 every macro at its minimum, 1 at its maximum, 2 defaults + LFO 1 routed +1 to Zoom and -1 to
+ * Rotate), then checks the last ten frames. Returns 0 on pass with `sum` filled, else 1 with `why`. */
+static int stab_run(const char *file, const char *id, int k, const char *input, char *sum, size_t sn, char *why,
+		    size_t wn)
+{
+	const char *setting = stab_settings[k];
+	char prev_dt[64] = "";
+	int had_dt = getenv("RECUR_SIM_DT") != NULL;
+	if (had_dt)
+		snprintf(prev_dt, sizeof(prev_dt), "%s", getenv("RECUR_SIM_DT"));
+	compile_failed = 0;
+	compiled_ok = 0;
+	obs_data_t *s = obs_data_create();
+	obs_data_set_string(s, "patch", file);
+	obs_data_set_int(s, "res", 720);
+	if (input) {
+		/* Input Mix keeps its default (RECUR_INPUT_MIX sets it): every patch blends input() through it, so
+		 * the picture reaches only the patches that read it for themselves */
+		obs_data_set_string(s, "input_source", input);
+		if (getenv("RECUR_INPUT_MIX"))
+			obs_data_set_double(s, "inputMix", atof(getenv("RECUR_INPUT_MIX")));
+	}
+	for (int m = 1; k < 2 && m <= 8; m++) {
+		char key[16];
+		snprintf(key, sizeof(key), "macro%d", m);
+		obs_data_set_double(s, key, k ? 1.0 : 0.0);
+	}
+	set_env("RECUR_SIM_DT", STAB_DT);
+	char name[160];
+	snprintf(name, sizeof(name), "stab_%s_%s", id, setting);
+	obs_source_t *ps = obs_source_create("recur_source", name, s, NULL);
+	set_env("RECUR_SIM_DT", had_dt ? prev_dt : NULL);
+	obs_data_release(s);
+	*why = 0;
+	if (!ps) {
+		snprintf(why, wn, "obs_source_create returned NULL");
+		return 1;
+	}
+	if (k == 2) {
+		obs_data_t *d = obs_data_create();
+		obs_data_set_double(d, "mod.1.zoom", 1.0);
+		obs_data_set_double(d, "mod.1.rotate", -1.0);
+		obs_source_update(ps, d);
+		obs_data_release(d);
+	}
+	if (!rfeed(ps, "kick120")) {
+		snprintf(why, wn, "recur_audio_feed proc missing");
+		obs_source_release(ps);
+		return 1;
+	}
+	frame keep[11] = {{0}}; /* frames 590..600 (600 read back in full float) */
+	int unread = 0, black = 0, white = 0, float_ok = 0;
+	long nonfinite = 0, sampled = 0;
+	for (int i = 1; i <= STAB_FRAMES; i++) {
+		pace();
+		int slot = i - (STAB_FRAMES - 10);
+		if (i == STAB_FRAMES) {
+			float_ok = render_f32(ps, &keep[slot], &nonfinite, &sampled);
+			if (!float_ok)
+				keep[slot] = render(ps, 1);
+		} else if (slot >= 0) {
+			keep[slot] = render(ps, 1);
+		} else {
+			frame f = render(ps, 0);
+			frame_free(&f);
+		}
+		if (slot >= 0) {
+			const frame *f = &keep[slot];
+			if (!f->rgb || f->w != 1280 || f->h != 720)
+				unread++;
+			else if (f->sum <= 0)
+				black++;
+			else if (f->sum >= (long)f->w * f->h * 3 * 255)
+				white++;
+		}
+	}
+	ui_drain();
+	/* the controls the run meant to hold */
+	double route = 0.0, mv = -1.0;
+	int routed = k != 2 || st_effective(ps, "zoom", &route);
+	int held = 1;
+	obs_data_t *set = obs_source_get_settings(ps);
+	for (int m = 1; k < 2 && m <= 8; m++) {
+		char key[16];
+		snprintf(key, sizeof(key), "macro%d", m);
+		mv = obs_data_get_double(set, key);
+		held &= fabs(mv - (k ? 1.0 : 0.0)) < 1e-6;
+	}
+	obs_data_release(set);
+	rfeed(ps, "off");
+	obs_source_release(ps);
+
+	frame *a = &keep[0], *b = &keep[10];
+	double sd = b->rgb ? luma_sd(b) : 0.0, mov = 0.0;
+	if (a->rgb && b->rgb && a->w == b->w && a->h == b->h)
+		mov = frame_diff_pct(a, b);
+	if (compile_failed)
+		snprintf(why, wn, "compile failed: %s", last_fail);
+	else if (!compiled_ok)
+		snprintf(why, wn, "no '[recur] compiled' log");
+	else if (!held)
+		snprintf(why, wn, "macros did not hold their %s", setting);
+	else if (!routed)
+		snprintf(why, wn, "LFO 1 -> zoom route not applied");
+	else if (unread)
+		snprintf(why, wn, "%d of the last 11 frames unread or not 1280x720", unread);
+	else if (nonfinite)
+		snprintf(why, wn, "NaN/inf in %ld of %ld sampled pixels of frame %d", nonfinite, sampled, STAB_FRAMES);
+	else if (black || white)
+		snprintf(why, wn, "of the last 11 frames %d all black, %d all white (NaN/inf blow-up)", black, white);
+	else if (!(sd > 0.02))
+		snprintf(why, wn, "uniform: luma stddev %.4f at frame %d, want > 0.02", sd, STAB_FRAMES);
+	else if (!(mov > 0.05))
+		snprintf(why, wn, "frozen: frames %d and %d differ %.4f%% of max, want > 0.05%%", STAB_FRAMES - 10,
+			 STAB_FRAMES, mov);
+	snprintf(sum, sn, "%s sd %.3f mv %.2f%%%s", setting, sd, mov, float_ok ? "" : " (8-bit)");
+	if (b->rgb) {
+		char snap[200];
+		snprintf(snap, sizeof(snap), "stab_%s_%s", id, setting);
+		write_ppm(b, snap);
+	}
+	for (int i = 0; i < 11; i++)
+		frame_free(&keep[i]);
+	return *why ? 1 : 0;
+}
+
+/* Review Focus 5: every simulation patch (one with a "// @state" line; RECUR_PATCH_ONLY=<id>[,<id>...] limits
+ * them) survives 600 frames at a fixed 1/30 s frame time with the kick120 feed playing, at every macro's
+ * minimum, every macro's maximum and with LFO 1 routed hard to Zoom and Rotate: no NaN/inf (no non-finite
+ * sampled pixel, no frame all black or all white), not uniform (luma stddev > 0.02), still moving (frames 10
+ * apart differ). Patches that call input() run with the test picture bound. Snaps stab_<id>_<setting>. */
+static void case_sim_stability(void)
+{
+	const char *c = "sim_stability";
+	char pat[1200];
+	snprintf(pat, sizeof(pat), "%s/patches/*.glsl", data_dir);
+	os_glob_t *g = NULL;
+	if (os_glob(pat, 0, &g) != 0 || !g->gl_pathc) {
+		if (g)
+			os_globfree(g);
+		FAILF(c, "no %s", pat);
+	}
+	const char *only = getenv("RECUR_PATCH_ONLY");
+	obs_set_output_source(0, NULL);
+	obs_source_t *pic = NULL;
+	int bad = 0, n = 0;
+	for (size_t i = 0; i < g->gl_pathc; i++) {
+		const char *path = g->gl_pathv[i].path;
+		const char *file = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
+		char id[128];
+		snprintf(id, sizeof(id), "%.*s", (int)strcspn(file, "."), file);
+		if (only && !id_listed(only, id))
+			continue;
+		char *code = os_quick_read_utf8_file(path);
+		int sim = code && declares_state(code), inp = sim && reads_input(code);
+		bfree(code);
+		if (!sim)
+			continue;
+		n++;
+		if (inp && !pic) {
+			char img[1200];
+			snprintf(img, sizeof(img), "%s/test_input.bmp", out_dir);
+			if (write_test_bmp(img, 0) == 0) {
+				obs_data_t *s = obs_data_create();
+				obs_data_set_string(s, "file", img);
+				pic = obs_source_create("image_source", "test_picture", s, NULL);
+				obs_data_release(s);
+			}
+			if (!pic) {
+				printf("  %s: FAIL could not make the test picture source\n", id);
+				bad++;
+				continue;
+			}
+		}
+		char line[600] = "";
+		int pbad = 0;
+		for (int k = 0; k < 3; k++) {
+			char sum[128], why[4200];
+			if (stab_run(file, id, k, inp ? "test_picture" : NULL, sum, sizeof(sum), why, sizeof(why))) {
+				printf("  %s [%s%s]: FAIL %s\n", id, stab_settings[k], inp ? ", input" : "", why);
+				pbad++;
+			}
+			size_t l = strlen(line);
+			snprintf(line + l, sizeof(line) - l, "%s%s", k ? " | " : "", sum);
+		}
+		if (!pbad)
+			printf("  %s%s: %s\n", id, inp ? " (input)" : "", line);
+		bad += pbad;
+	}
+	os_globfree(g);
+	if (pic) {
+		obs_source_remove(pic);
+		obs_source_release(pic);
+	}
+	obs_set_output_source(0, src);
+	if (bad)
+		FAILF(c, "%d failing runs over %d sim patches", bad, n);
+	if (!n)
+		printf("PASS %s (no sim patches)\n", c);
+	else
+		printf("PASS %s (%d sim patches x min/max/lfo, %d frames at 1/30 s with kick120)\n", c, n, STAB_FRAMES);
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 3) {
@@ -3697,7 +4020,8 @@ int main(int argc, char **argv)
 		       {"lfo_routes", case_lfo_routes},
 		       {"pad_bends", case_pad_bends},
 		       {"sim_engine", case_sim_engine},
-		       {"audio_react", case_audio_react}};
+		       {"audio_react", case_audio_react},
+		       {"sim_stability", case_sim_stability}};
 	int ran = 0;
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		/* later cases build on default_runs' source */
