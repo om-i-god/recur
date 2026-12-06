@@ -1,0 +1,21 @@
+{
+  "name": "Liquefy",
+  "patch": "liquefy.glsl",
+  "values": {
+    "macro1": 0.5,
+    "macro2": 0.5,
+    "macro3": 0.5,
+    "macro4": 0.5,
+    "macro5": 0.5,
+    "macro6": 0.5,
+    "macro7": 0.5,
+    "macro8": 0.5,
+    "zoom": 1.01,
+    "rotate": 0.0,
+    "decay": 0.97
+  },
+  "tags": [
+    "input",
+    "simulation"
+  ]
+}

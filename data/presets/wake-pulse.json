@@ -1,0 +1,26 @@
+{
+  "name": "Wake — Pulse",
+  "patch": "wake.glsl",
+  "values": {
+    "macro1": 0.6,
+    "macro2": 0.5,
+    "macro3": 0.5,
+    "macro4": 0.75,
+    "macro5": 0.6,
+    "macro6": 0.3,
+    "macro7": 0.5,
+    "macro8": 0.5,
+    "zoom": 1.01,
+    "rotate": 0.0,
+    "decay": 0.975,
+    "mod.low.macro2": 0.5,
+    "mod.mid.macro3": 0.4,
+    "mod.high.macro4": 0.15,
+    "mod.flow.macro5": 0.3
+  },
+  "tags": [
+    "input",
+    "simulation",
+    "live"
+  ]
+}

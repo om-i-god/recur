@@ -1,0 +1,21 @@
+{
+  "name": "Smoke — Silk",
+  "patch": "smoke.glsl",
+  "values": {
+    "macro1": 1.0,
+    "macro2": 0.85,
+    "macro3": 0.3,
+    "macro4": 0.15,
+    "macro5": 0.1,
+    "macro6": 0.7,
+    "macro7": 0.7,
+    "macro8": 0.8,
+    "zoom": 1.01,
+    "rotate": 0.0,
+    "decay": 0.99
+  },
+  "tags": [
+    "organic",
+    "simulation"
+  ]
+}

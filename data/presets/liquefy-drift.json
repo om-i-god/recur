@@ -1,0 +1,34 @@
+{
+  "name": "Liquefy — Whirlpool",
+  "patch": "liquefy.glsl",
+  "values": {
+    "macro1": 0.4,
+    "macro2": 0.4,
+    "macro3": 0.6,
+    "macro4": 0.4,
+    "macro5": 0.4,
+    "macro6": 0.6,
+    "macro7": 0.5,
+    "macro8": 0.7,
+    "zoom": 1.01,
+    "rotate": 0.0,
+    "decay": 0.97,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.04,
+    "lfo1.sync": 0,
+    "lfo2.shape": 0,
+    "lfo2.rate": 0.025,
+    "lfo2.sync": 0,
+    "lfo3.shape": 4,
+    "lfo3.rate": 0.02,
+    "lfo3.sync": 0,
+    "mod.1.rotate": 0.45,
+    "mod.2.zoom": 0.3,
+    "mod.3.macro1": 0.35
+  },
+  "tags": [
+    "input",
+    "simulation",
+    "drift"
+  ]
+}
