@@ -6,10 +6,10 @@
 // territory and constantly rewire. Drifting food spots pull every species, so highways form between
 // them like a mould spanning oat flakes.
 // Simulation: an agent table (640x360, one agent per texel: position, heading, species) moves twice
-// per tick; the trail (half the render size, wrapping: one channel per species plus the shared food scent in
-// alpha) takes the agents' deposits, then blurs and decays; a quarter-size glow buffer blooms it.
-// A move into a taken texel is refused (Jones), arrivals that collide are settled at random, and empty
-// texels beside agents hatch copies of them, holding the colony near its Population share.
+// per tick; the trail (half the render size, wrapping: one channel per species plus the shared food
+// scent in alpha) takes the agents' deposits, then blurs and decays; a quarter-size glow buffer blooms
+// it. A move into a taken texel is refused (Jones), arrivals that collide are settled at random, and
+// empty texels beside agents hatch copies of them, holding the colony near its Population share.
 // Audio: flow (overall energy) speeds the agents up, kicks make them branch and turn off their veins,
 // snares flash the glow, hats sharpen the fine veins.
 // Core controls: Zoom / Rotate drift the glowing afterimage of the network (scaled by Afterglow
