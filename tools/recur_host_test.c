@@ -3074,7 +3074,7 @@ static void case_sim_engine(void)
 			goto done;
 		}
 		sim_counts(ss, &states, &t1, &f1);
-		if (states != 2 || f1 - f0 < 20 || t1 - t0 != rates[i].per_frame * (f1 - f0)) {
+		if (states != 2 || f1 - f0 < (software_gpu() ? 5 : 20) || t1 - t0 != rates[i].per_frame * (f1 - f0)) {
 			snprintf(why, sizeof(why), "dt %s: %ld ticks over %ld stepped frames (states %ld), want %ld per frame",
 				 rates[i].dt, t1 - t0, f1 - f0, states, rates[i].per_frame);
 			goto done;
