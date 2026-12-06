@@ -9,13 +9,13 @@
 // the smoke is carried with MacCormack advection (clamped) so the trails stay crisp.
 // With no input bound, three invisible stirrers sweep slowly through the air and leave their
 // wakes instead (with an input they keep a faint stir going, set by Idle Stir).
-// Core controls: Zoom pushes the air outward from the centre (above 1) or draws it in (below 1),
-// Rotate swirls it, so a game controller's left stick stirs the smoke. Decay sets how long the
-// smoke lingers, Hue Shift turns its colours, Input Feed (1 by default) sets how much the input's
-// motion drives the fluid, Input Mix lays the clean input over the result (square law: halfway is
-// a quarter).
+// Core controls: Zoom spreads the smoke outward from the centre above its resting 1.01 and
+// gathers it in below, Rotate swirls the air, so a game controller's left stick stirs the smoke.
+// Decay sets how long the smoke lingers, Hue Shift turns its colours, Input Feed (1 by default)
+// sets how much the input's motion drives the fluid, Input Mix lays the clean input over the
+// result (square law: halfway is a quarter).
 // Audio: kicks flare the smoke wherever there is motion (and on the stirrers), snares spin up the
-// curls, the music's flow thickens the trails and speeds the stirrers.
+// curls, the music's flow thickens the trails and makes the stirrers push harder.
 // Macros: 1 sensitivity (how little motion still pushes), 2 push strength, 3 curl, 4 palette,
 // 5 trail length, 6 colour (by direction > by the input), 7 buoyancy, 8 picture underneath.
 
@@ -143,6 +143,26 @@ vec3 wk_dirColour(vec2 dir, float shift)
 	return hsv2rgb(vec3(fract(h), 0.9, 1.0));
 }
 
+// the sticks: Zoom rests at its default 1.01 (no push), spreads outward above it and gathers inward
+// below it (-1..1 at the ends of its range); Rotate swirls (-1..1)
+vec2 wk_stick()
+{
+	float z = zoom - 1.01;
+	return vec2(z > 0.0 ? z / 0.04 : z / 0.06, rotate / 0.05);
+}
+
+// Zoom as a radial push: the fluid is incompressible, so a push straight out from the centre would
+// only be cancelled by the pressure solve; instead it carries the smoke along (uv per tick), the way
+// Zoom spreads or gathers a feedback picture, while the eddies keep turning
+vec2 wk_drift(vec2 p)
+{
+	vec2 asp = vec2(iResolution.x / iResolution.y, 1.0);
+	vec2 rel = (p - 0.5) * asp;
+	float rr = length(rel);
+	float prof = smoothstep(0.85, 0.1, rr) * smoothstep(0.0, 0.1, rr);
+	return rel / (rr + 0.0001) * wk_stick().x * prof * 0.004 * stickStir / asp;
+}
+
 vec4 forces(vec2 uv)
 {
 	vec2 tx = vec2(velTexel.x, 0.0);
@@ -181,12 +201,13 @@ vec4 forces(vec2 uv)
 		dir /= length(dir) + 0.00001;
 		v += dir * exp(-dot(q, q) / 0.003) * (0.05 + 0.2 * pushAmt) * (1.0 + 0.8 * iFlow) * sw * g;
 	}
-	// the sticks: Zoom pushes radially, Rotate swirls round the centre
+	// the sticks: Rotate swirls round the centre (Zoom carries the dye: see _drift)
 	vec2 rel = (uv - 0.5) * asp;
 	float rr = length(rel);
 	float prof = smoothstep(0.75, 0.05, rr) * smoothstep(0.0, 0.08, rr);
 	vec2 radial = rel / (rr + 0.0001);
-	v += (radial * (zoom - 1.0) + vec2(-radial.y, radial.x) * rotate) * 10.0 * prof * stickStir * g;
+	vec2 sk = wk_stick();
+	v += vec2(-radial.y, radial.x) * sk.y * 0.5 * prof * stickStir * g;
 	float sp = length(v);
 	v *= min(1.0, 3.5 * g / (sp + 0.0001)) * 0.997;
 	return vec4(v, c.z, min(c.w + 1.0, 1000.0));
@@ -197,7 +218,7 @@ vec4 divergence(vec2 uv)
 	vec2 tx = vec2(velTexel.x, 0.0);
 	vec2 ty = vec2(0.0, velTexel.y);
 	float dv = 0.5 * (vel(uv + tx).x - vel(uv - tx).x + vel(uv + ty).y - vel(uv - ty).y);
-	return vec4(pres(uv).r * 0.85, dv, 0.0, 1.0);
+	return vec4(pres(uv).r * 0.98, dv, 0.0, 1.0);
 }
 
 vec4 jacobi(vec2 uv)
@@ -230,11 +251,11 @@ vec4 project(vec2 uv)
 
 vec4 advectDye(vec2 uv)
 {
-	vec2 off = vel(uv).xy * velTexel;
+	vec2 off = vel(uv).xy * velTexel + wk_drift(uv);
 	vec2 p = uv - off;
 	vec4 fwd = dye(p);
 	vec2 q = uv + off;
-	vec4 back = dye(q - vel(q).xy * velTexel);
+	vec4 back = dye(q - vel(q).xy * velTexel - wk_drift(q));
 	vec4 res = fwd + 0.5 * (dye(uv) - back);
 	vec2 i0 = floor(p * dyeSize - 0.5);
 	vec4 s00 = dyeAt(i0);
@@ -242,7 +263,7 @@ vec4 advectDye(vec2 uv)
 	vec4 s01 = dyeAt(i0 + vec2(0.0, 1.0));
 	vec4 s11 = dyeAt(i0 + vec2(1.0, 1.0));
 	res = clamp(res, min(min(s00, s10), min(s01, s11)), max(max(s00, s10), max(s01, s11)));
-	float keep = mix(0.95, 0.997, trail) * mix(0.995, 1.0, clamp((decay - 0.8) * 5.0, 0.0, 1.0));
+	float keep = mix(0.982, 0.998, trail) * mix(0.995, 1.0, clamp((decay - 0.8) * 5.0, 0.0, 1.0));
 	res.rgb *= keep;
 	res.a *= 0.985;
 	if (hueShift != 0.0)
@@ -259,7 +280,7 @@ vec4 advectDye(vec2 uv)
 		float il = max(max(inCol.r, inCol.g), inCol.b);
 		inCol = hsv2rgb(vec3(rgb2hsv(inCol).x, 0.85, 1.0)) * (0.3 + 0.7 * il);
 		vec3 col = mix(wk_dirColour(f, 0.0), inCol, colourSource);
-		float e = conf * feed * (0.06 + 0.5 * m) * amt * (1.0 + 3.0 * iKick);
+		float e = conf * feed * (0.012 + 0.09 * m) * amt * (1.0 + 3.0 * iKick);
 		res.rgb += col * e;
 		res.a += e;
 	}
@@ -275,7 +296,7 @@ vec4 advectDye(vec2 uv)
 			continue;
 		vec2 dir = (wk_stirPos(fi, st + 0.05) - p0) * asp;
 		vec3 col = mix(wk_dirColour(dir, fi * 0.11), hsv2rgb(vec3(fract(wakePalette + fi * 0.33 + iHuePhase), 0.9, 1.0)), colourSource);
-		float e = exp(-d2 / 0.0015) * 0.22 * amt * sw * (1.0 + 3.0 * iKick);
+		float e = exp(-d2 / 0.0025) * 0.09 * amt * sw * (1.0 + 3.0 * iKick);
 		res.rgb += col * e;
 		res.a += e;
 	}
@@ -291,7 +312,10 @@ vec4 feedback(vec2 uv)
 {
 	vec4 d = dye(uv);
 	float dens = d.r + d.g + d.b;
-	vec3 smoke = (1.0 - exp(-d.rgb * 1.8 * glow));
+	// the smoke keeps its hue however thick it gets: colour from the dye's own mix, brightness from
+	// how much of it there is
+	float mx = max(max(d.r, d.g), d.b);
+	vec3 smoke = d.rgb / max(mx, 0.0001) * (1.0 - exp(-mx * 1.8 * glow));
 	// the picture underneath, dimmed and deepened toward the palette so the smoke glows over it
 	vec4 inp = input(uv);
 	vec2 q = (uv - 0.5) * vec2(iResolution.x / iResolution.y, 1.0);

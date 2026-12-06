@@ -1,0 +1,22 @@
+{
+  "name": "Smoke — Inferno",
+  "patch": "smoke.glsl",
+  "values": {
+    "macro1": 0.2,
+    "macro2": 0.6,
+    "macro3": 1.0,
+    "macro4": 0.02,
+    "macro5": 0.3,
+    "macro6": 0.25,
+    "macro7": 0.9,
+    "macro8": 0.15,
+    "u.glow": 1.4,
+    "zoom": 1.01,
+    "rotate": 0.0,
+    "decay": 0.98
+  },
+  "tags": [
+    "organic",
+    "simulation"
+  ]
+}

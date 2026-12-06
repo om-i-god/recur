@@ -1,0 +1,30 @@
+{
+  "name": "Wake — Drifting Air",
+  "patch": "wake.glsl",
+  "values": {
+    "macro1": 0.5,
+    "macro2": 0.5,
+    "macro3": 0.6,
+    "macro4": 0.6,
+    "macro5": 0.7,
+    "macro6": 0.2,
+    "macro7": 0.4,
+    "macro8": 0.5,
+    "zoom": 1.01,
+    "rotate": 0.0,
+    "decay": 0.98,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.03,
+    "lfo1.sync": 0,
+    "lfo2.shape": 0,
+    "lfo2.rate": 0.02,
+    "lfo2.sync": 0,
+    "mod.1.rotate": 0.3,
+    "mod.2.macro4": 0.5
+  },
+  "tags": [
+    "input",
+    "simulation",
+    "drift"
+  ]
+}

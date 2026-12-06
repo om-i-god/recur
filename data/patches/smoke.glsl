@@ -6,11 +6,12 @@
 // Jacobi pressure solve (repeated every tick) and a projection; the dye and heat are carried by the
 // flow with MacCormack advection (a forward-backward correction, clamped), so the smoke keeps
 // crisp edges and fine curls instead of blurring away.
-// Core controls: Zoom pushes the air outward from the centre (above 1) or draws it inward (below
-// 1) and Rotate swirls it round the centre, so a game controller's left stick stirs the tank.
+// Core controls: Zoom spreads the smoke outward from the centre above its resting 1.01 and gathers
+// it inward below, and Rotate swirls the air round the centre, so a game controller's left stick
+// stirs the tank.
 // Decay sets how long the smoke lingers, Hue Shift turns the emitters' colours, Input Mix lets the
 // input's bright parts smoulder into smoke.
-// Audio: kicks puff each emitter (a burst of dye and a push outward), snares spin up the curls,
+// Audio: kicks puff each emitter (a burst of smoke spun into a curl), snares spin up the curls,
 // the overall flow speeds the emitters' wander and thickens their smoke, hats make them flicker.
 // Macros: 1 emitters (1 to 6), 2 curl, 3 buoyancy, 4 palette, 5 viscosity, 6 jet strength,
 // 7 lighting, 8 colour spread.
@@ -122,6 +123,26 @@ vec4 sm_seedDye(vec2 uv)
 	return d;
 }
 
+// the sticks: Zoom rests at its default 1.01 (no push), spreads outward above it and gathers inward
+// below it (-1..1 at the ends of its range); Rotate swirls (-1..1)
+vec2 sm_stick()
+{
+	float z = zoom - 1.01;
+	return vec2(z > 0.0 ? z / 0.04 : z / 0.06, rotate / 0.05);
+}
+
+// Zoom as a radial push: the fluid is incompressible, so a push straight out from the centre would
+// only be cancelled by the pressure solve; instead it carries the smoke along (uv per tick), the way
+// Zoom spreads or gathers a feedback picture, while the eddies keep turning
+vec2 sm_drift(vec2 p)
+{
+	vec2 asp = vec2(iResolution.x / iResolution.y, 1.0);
+	vec2 rel = (p - 0.5) * asp;
+	float rr = length(rel);
+	float prof = smoothstep(0.85, 0.1, rr) * smoothstep(0.0, 0.1, rr);
+	return rel / (rr + 0.0001) * sm_stick().x * prof * 0.004 * stir / asp;
+}
+
 vec4 forces(vec2 uv)
 {
 	vec2 tx = vec2(velTexel.x, 0.0);
@@ -137,7 +158,7 @@ vec4 forces(vec2 uv)
 	vec4 b = vel(uv - ty);
 	vec4 t = vel(uv + ty);
 	vec2 avg = (l.xy + r.xy + b.xy + t.xy) * 0.25;
-	v = mix(v, avg, 0.03 + 0.5 * viscosity * viscosity);
+	v = mix(v, avg, 0.01 + 0.2 * viscosity * viscosity);
 	// vorticity confinement: push along the curl's gradient to keep eddies spinning
 	vec2 eta = vec2(abs(r.z) - abs(l.z), abs(t.z) - abs(b.z)) * 0.5;
 	vec2 nrm = eta / (length(eta) + 0.0001);
@@ -146,19 +167,20 @@ vec4 forces(vec2 uv)
 	// buoyancy: hot smoke rises (up is -y)
 	vec4 d = dye(uv);
 	v.y -= (0.004 + 0.03 * buoyancy) * min(d.a, 4.0) * g;
-	// the sticks: Zoom pushes radially, Rotate swirls round the centre
+	// the sticks: Rotate swirls round the centre (Zoom carries the dye: see _drift)
 	vec2 asp = vec2(iResolution.x / iResolution.y, 1.0);
 	vec2 rel = (uv - 0.5) * asp;
 	float rr = length(rel);
 	float prof = smoothstep(0.75, 0.05, rr) * smoothstep(0.0, 0.08, rr);
 	vec2 radial = rel / (rr + 0.0001);
-	vec2 push = radial * (zoom - 1.0) * 10.0 + vec2(-radial.y, radial.x) * rotate * 10.0;
+	vec2 sk = sm_stick();
+	vec2 push = vec2(-radial.y, radial.x) * sk.y * 0.5;
 	v += push * prof * stir * g; // (texels are square, so aspect space and texels agree)
 	// a slow ambient current: big gentle eddies that keep the whole tank drifting
 	float at = iTime * 0.05 + iSeed * 30.0;
 	vec2 ap = uv * asp * 2.2;
-	v += vec2(sin(ap.y * 1.3 + at * 2.0 + sin(ap.x * 0.9 - at)), cos(ap.x * 1.1 - at * 1.7 + sin(ap.y * 1.2 + at))) * 0.004 * g;
-	// emitters: a jet each, a puff outward on kicks
+	v += vec2(sin(ap.y * 1.3 + at * 2.0 + sin(ap.x * 0.9 - at)), cos(ap.x * 1.1 - at * 1.7 + sin(ap.y * 1.2 + at))) * 0.0012 * g;
+	// emitters: a jet each, a spinning puff on kicks
 	for (int i = 0; i < 6; i++) {
 		float fi = float(i);
 		vec4 e = emitAt(vec2(fi, 0.0));
@@ -168,15 +190,16 @@ vec4 forces(vec2 uv)
 			float w = sm_emitWeight(fi);
 			float blob = exp(-d2 / 0.0012);
 			v += e.zw * blob * w * (0.02 + 0.1 * jet) * (1.0 + 0.8 * iFlow) * g;
+			// a kick spins the puff into a curl (alternate emitters turn opposite ways)
 			float pb = exp(-d2 / 0.008) * w * iKick * puff;
-			v += q / (sqrt(d2) + 0.01) * pb * 0.6 * g;
+			v += vec2(-q.y, q.x) / (sqrt(d2) + 0.01) * pb * 0.8 * (rc_mod(fi, 2.0) - 0.5) * 2.0 * g;
 		}
 	}
 	// keep it bounded (half floats, and the backtrace stays short)
 	float sp = length(v);
 	float vmax = 3.5 * g;
 	v *= min(1.0, vmax / (sp + 0.0001));
-	v *= 0.999;
+	v *= 0.996;
 	// .w counts ticks since the buffer started (a fresh start seeds the tank)
 	if (c.w < 0.5)
 		v += sm_seedFlow(uv) * g;
@@ -189,7 +212,7 @@ vec4 divergence(vec2 uv)
 	vec2 ty = vec2(0.0, velTexel.y);
 	float dv = 0.5 * (vel(uv + tx).x - vel(uv - tx).x + vel(uv + ty).y - vel(uv - ty).y);
 	// warm start from last tick's pressure
-	return vec4(pres(uv).r * 0.85, dv, 0.0, 1.0);
+	return vec4(pres(uv).r * 0.98, dv, 0.0, 1.0);
 }
 
 vec4 jacobi(vec2 uv)
@@ -227,11 +250,11 @@ vec4 advectDye(vec2 uv)
 {
 	// MacCormack: forward semi-Lagrangian, then a backward pass corrects its error, clamped to the
 	// texels it came from so it never overshoots
-	vec2 off = vel(uv).xy * velTexel;
+	vec2 off = vel(uv).xy * velTexel + sm_drift(uv);
 	vec2 p = uv - off;
 	vec4 fwd = dye(p);
 	vec2 q = uv + off;
-	vec4 back = dye(q - vel(q).xy * velTexel);
+	vec4 back = dye(q - vel(q).xy * velTexel - sm_drift(q));
 	vec4 res = fwd + 0.5 * (dye(uv) - back);
 	vec2 pp = p * dyeSize - 0.5;
 	vec2 i0 = floor(pp);
@@ -245,11 +268,11 @@ vec4 advectDye(vec2 uv)
 	if (vel(uv).w < 1.5)
 		res = sm_seedDye(uv);
 	// smoke thins (Decay), heat cools
-	float keep = mix(0.985, 0.9992, clamp((decay - 0.8) * 5.0, 0.0, 1.0));
+	float keep = mix(0.988, 0.9995, clamp((decay - 0.8) * 5.0, 0.0, 1.0));
 	res.rgb *= keep;
 	res.a *= 0.992;
 	// the ceiling vents: smoke that reaches the top thins away instead of piling up
-	res *= mix(0.975, 1.0, smoothstep(0.0, 0.12, uv.y));
+	res *= mix(0.985, 1.0, smoothstep(0.0, 0.1, uv.y));
 	// emitters breathe smoke
 	vec2 asp = vec2(iResolution.x / iResolution.y, 1.0);
 	vec3 add = vec3(0.0);
@@ -258,11 +281,11 @@ vec4 advectDye(vec2 uv)
 		float fi = float(i);
 		vec2 q2 = (uv - emitAt(vec2(fi, 0.0)).xy) * asp;
 		float d2 = dot(q2, q2);
-		if (d2 > 0.03)
+		if (d2 > 0.04)
 			continue;
 		float w = sm_emitWeight(fi);
 		float flick = 1.0 + 0.6 * iHat * sin(fi * 7.1 + iTime * 40.0);
-		float core = exp(-d2 / 0.0012) * (0.1 + 0.08 * iFlow) * flick;
+		float core = exp(-d2 / 0.0025) * (0.09 + 0.08 * iFlow) * flick;
 		float pb = exp(-d2 / 0.004) * iKick * puff * 0.35;
 		vec3 col = sm_emitColour(fi);
 		add += col * (core + pb) * w;
@@ -299,7 +322,7 @@ vec4 feedback(vec2 uv)
 	// a hot core where the smoke is thick
 	col += vec3(1.0, 0.95, 0.85) * smoothstep(1.2, 3.0, dens) * 0.25 * glow;
 	vec2 q = (uv - 0.5) * vec2(iResolution.x / iResolution.y, 1.0);
-	float h = smokePalette + iHuePhase + 0.55;
+	float h = smokePalette + iHuePhase + 0.2;
 	vec3 groundCol = mix(hsv2rgb(vec3(fract(h), 0.85, 0.32)), hsv2rgb(vec3(fract(h + 0.08), 0.9, 0.08)), smoothstep(0.0, 0.95, length(q)));
 	groundCol *= 0.3 + 1.4 * ground;
 	float cover = 1.0 - exp(-dens * 1.2);

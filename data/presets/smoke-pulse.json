@@ -1,0 +1,27 @@
+{
+  "name": "Smoke — Pulse",
+  "patch": "smoke.glsl",
+  "values": {
+    "macro1": 0.6,
+    "macro2": 0.55,
+    "macro3": 0.5,
+    "macro4": 0.85,
+    "macro5": 0.3,
+    "macro6": 0.4,
+    "macro7": 0.6,
+    "macro8": 0.5,
+    "u.puff": 1.5,
+    "zoom": 1.01,
+    "rotate": 0.0,
+    "decay": 0.975,
+    "mod.low.macro6": 0.5,
+    "mod.mid.macro2": 0.4,
+    "mod.high.macro7": 0.3,
+    "mod.flow.hueShift": 0.1
+  },
+  "tags": [
+    "organic",
+    "simulation",
+    "live"
+  ]
+}
