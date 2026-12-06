@@ -19,14 +19,13 @@
 // Macros: 1 network (fine lace > thick highways), 2 speed, 3 rivalry between species, 4 palette,
 // 5 food, 6 trail persistence, 7 glow.
 
-// @state agents 1024x576 full wrap
-// @state trail 1 wrap
+// @state agents 640x360 full wrap
+// @state trail 0.5 wrap
 // @state glow 0.25 wrap
 // @state clock 1x1 full
 // @step tick -> clock
 // @step move -> agents
 // @step rebin -> agents
-// @scatter deposit agents -> trail accumulate
 // @step move -> agents
 // @step rebin -> agents
 // @scatter deposit agents -> trail accumulate
@@ -81,7 +80,7 @@ vec3 ph_geometry()
 {
 	float n = clamp(network, 0.0, 1.0);
 	float sa = mix(0.45, 0.65, n);
-	float so = mix(16.0, 50.0, n);
+	float so = mix(10.0, 31.0, n);
 	float ra = mix(0.65, 0.83, n);
 	return vec3(sa * sensorSpread, so, ra);
 }
@@ -187,10 +186,12 @@ vec4 rebin(vec2 uv)
 			vec2 nb = bin + vec2(float(i), float(j));
 			vec4 a = agentsAt(nb);
 			vec2 d = floor(fract(a.xy) * agentsSize) - bin;
-			float key = ph_hash3(vec3(rc_mod(nb, agentsSize), salt)).x;
-			if (a.w > 0.0 && abs(d.x) + abs(d.y) < 0.5 && key < bestKey) {
-				best = a;
-				bestKey = key;
+			if (a.w > 0.0 && abs(d.x) + abs(d.y) < 0.5) {
+				float key = ph_hash3(vec3(rc_mod(nb, agentsSize), salt)).x;
+				if (key < bestKey) {
+					best = a;
+					bestKey = key;
+				}
 			}
 		}
 	}

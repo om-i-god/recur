@@ -1,4 +1,4 @@
-// Murmuration: a starling flock at dusk, tens of thousands of birds (a table of about 410,000 places)
+// Murmuration: a starling flock at dusk, tens of thousands of birds (a table of 230,400 places)
 // that steer by the flock around them rather than by rules about single neighbours. Every bird is
 // splatted (its velocity and a count) into a field that a blur pyramid smooths; each bird then
 // turns toward the local average heading (alignment), toward denser flock (cohesion), away from
@@ -7,9 +7,9 @@
 // away, and the hole and the shock wave ripple through the cloud before it closes again.
 // The sky is a dusk gradient (deep indigo overhead, through violet to a burning horizon over dark
 // hills); the birds are soft streaks, black silhouettes against the glow or lit like embers.
-// Simulation: a bird table (854x480, one bird per texel: position and velocity) moves twice per tick;
-// the field (854x480: summed velocity, count) takes each bird's splat after each move and fades, so
-// it doubles as the streaks you see; a 214x120 coarse field blurs it at growing radii for the
+// Simulation: a bird table (640x360, one bird per texel: position and velocity) moves once per tick;
+// the field (640x360: summed velocity, count) takes each bird's splat after its move and fades, so
+// it doubles as the streaks you see; a 160x90 coarse field blurs it at growing radii for the
 // steering. A bird whose way is taken holds for a move, birds arriving together are settled at
 // random, and empty places next to birds hatch new ones, keeping the flock near its Flock Size.
 // Audio: snares send the falcon (the flock scatters), kicks tighten the flock, flow speeds the
@@ -19,15 +19,12 @@
 // Macros: 1 cohesion (loose cloud > tight ball), 2 speed, 3 wind, 4 sky, 5 birds (silhouettes >
 // embers), 6 streak length, 7 falcon.
 
-// @state birds 854x480 full wrap
-// @state field 854x480 wrap
-// @state coarse 214x120 wrap
+// @state birds 640x360 full wrap
+// @state field 640x360 wrap
+// @state coarse 160x90 wrap
 // @state clock 1x1 full
 // @step tick -> clock
 // @step fade -> field
-// @step fly -> birds
-// @step rebin -> birds
-// @scatter splat birds -> field accumulate
 // @step fly -> birds
 // @step rebin -> birds
 // @scatter splat birds -> field accumulate
@@ -227,10 +224,12 @@ vec4 rebin(vec2 uv)
 			vec2 nb = bin + vec2(float(i), float(j));
 			vec4 a = birdsAt(nb);
 			vec2 d = floor(fract(a.xy) * birdsSize) - bin;
-			float key = mm_hash3(vec3(rc_mod(nb, birdsSize), salt)).x;
-			if (a.w > 0.0 && abs(d.x) + abs(d.y) < 0.5 && key < bestKey) {
-				best = a;
-				bestKey = key;
+			if (a.w > 0.0 && abs(d.x) + abs(d.y) < 0.5) {
+				float key = mm_hash3(vec3(rc_mod(nb, birdsSize), salt)).x;
+				if (key < bestKey) {
+					best = a;
+					bestKey = key;
+				}
 			}
 		}
 	}
@@ -255,7 +254,7 @@ vec4 coarsen(vec2 uv)
 	if (iStep < 0.5) {
 		vec2 h = fieldTexel;
 		vec4 b = field(uv + vec2(h.x, h.y)) + field(uv + vec2(-h.x, h.y)) + field(uv + vec2(h.x, -h.y)) + field(uv - h);
-		b *= 4.0 / (2.0 + 4.0 * clamp(streak, 0.0, 1.0)); // roughly per bird, whatever the streak length
+		b *= 4.0 / (1.0 + 2.0 * clamp(streak, 0.0, 1.0)); // roughly per bird, whatever the streak length
 		return vec4(b.rgb, b.b);
 	}
 	vec2 o = coarseTexel * 0.5 * exp2(iStep - 1.0);
