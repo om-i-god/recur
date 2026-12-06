@@ -1,8 +1,10 @@
 /* pixel_test — checks the pixel kit (src/dock/rc_pixel.*): glyph coverage, folding, wrapping, sprites,
  * integer scale, crisp blit; and the panel's repaint economy under LFO routes (the animation timer runs
  * only while something on screen moves, and repaints only that), and the game controller's feedback (pad glyph,
- * FRZ, the right stick's macro pair, bends as second ticks; fixture pad.json). Writes <out>/fonts.png (both fonts,
- * x4), <out>/pad_strip.png (the bezel strip: no pad / pad / pad lit, x4) and <out>/pad_macro.png (MACRO, x2).
+ * FRZ, the right stick's macro pair, bends as second ticks; fixture pad.json), and audio's economy (the meters and
+ * audio-routed knobs repaint only on a state that moved them, never on a timer; fixture audio.json). Writes <out>/fonts.png (both fonts,
+ * x4), <out>/pad_strip.png (the bezel strip: no pad / pad / pad lit, x4), <out>/pad_macro.png (MACRO, x2) and
+ * <out>/audio_meters.png (MOD's meters, x4 over the panel's scale).
  *   QT_QPA_PLATFORM=offscreen pixel_test [out dir] [dock fixtures dir]
  */
 #include "dock/rc_panel.h"
@@ -575,6 +577,129 @@ void panelPad(const QByteArray &pad, const QString &out)
 	}
 }
 
+/* ------------------------------------------------------------------------------- panel: audio */
+
+/* audio.json with its audio values (and, when given, only the routes `routes`; gpu_ms to make a poll differ) */
+QByteArray withAudio(const QByteArray &json, double low, double mid, double high, double flow, double active,
+		     const QHash<QString, double> *routes = nullptr, double gpuMs = 0.6)
+{
+	QJsonObject o = QJsonDocument::fromJson(routes ? withRoutes(json, *routes) : json).object();
+	QJsonObject a = o.value(QLatin1String("audio")).toObject();
+	a[QLatin1String("low")] = low;
+	a[QLatin1String("mid")] = mid;
+	a[QLatin1String("high")] = high;
+	a[QLatin1String("flow")] = flow;
+	a[QLatin1String("active")] = active;
+	o[QLatin1String("audio")] = a;
+	o[QLatin1String("gpu_ms")] = gpuMs;
+	return QJsonDocument(o).toJson();
+}
+
+bool touches(const QRegion &painted, const QRect &r)
+{
+	return painted.intersects(r);
+}
+
+void panelAudio(const QByteArray &audio, const QString &out)
+{
+	using P = RcPanel;
+	auto meters = [](RcPanel &p) {
+		QList<QRect> m;
+		for (int i = 0; i < 4; i++)
+			m << p.modRect(P::PartMeter, i);
+		return m;
+	};
+	/* the meters draw the state's levels: LOW 0.82 fills ~9 of 11 rows, MID 0.35 ~4 */
+	{
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.applyState(audio);
+		p.setTab(P::TabMod);
+		pump(50);
+		const QImage im = p.grab().toImage().convertToFormat(QImage::Format_ARGB32);
+		auto rows = [&](int i) {
+			const QRect r = p.modRect(P::PartMeter, i);
+			int n = 0;
+			for (int y = r.top(); y <= r.bottom(); y += p.scale())
+				n += im.pixel(r.center().x(), y) == shade(Dark);
+			return n;
+		};
+		check(rows(0) == 9 && rows(1) == 4 && rows(2) == 7 && rows(3) == 5, "audio_meters_show_levels",
+		      QString("%1 %2 %3 %4").arg(rows(0)).arg(rows(1)).arg(rows(2)).arg(rows(3)));
+		const QRect all = meters(p).first().united(meters(p).last()).adjusted(-16, -4, 8, 4);
+		QImage big = im.copy(all).scaled(all.size() * 4, Qt::IgnoreAspectRatio, Qt::FastTransformation);
+		check(big.save(out + QStringLiteral("/audio_meters.png")), "audio_meters_png", out);
+	}
+	/* silence on MOD: polls that differ elsewhere (the readout) never repaint a meter; sound repaints only
+	 * the meters that moved */
+	{
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.applyState(withAudio(audio, 0, 0, 0, 0, 0));
+		p.setTab(P::TabMod);
+		pump(100);
+		const bool idleLive = !p.audioLive();
+		p.resetPainted();
+		for (int i = 0; i < 5; i++) {
+			p.applyState(withAudio(audio, 0, 0, 0, 0, 0, nullptr, 0.6 + 0.1 * (i + 1)));
+			pump(20);
+		}
+		const QList<QRect> m = meters(p);
+		bool none = true;
+		for (const QRect &r : m)
+			none = none && !touches(p.painted(), r);
+		check(idleLive && none, "audio_meters_idle_no_repaint", QString("live %1 none %2").arg(!idleLive).arg(none));
+		p.resetPainted();
+		p.applyState(withAudio(audio, 0.8, 0, 0, 0, 1));
+		pump(20);
+		const bool low = touches(p.painted(), m[0]) && !touches(p.painted(), m[1]) && !touches(p.painted(), m[2]) &&
+				 !touches(p.painted(), m[3]);
+		check(low && p.audioLive(), "audio_meter_repaints_alone", QString("low %1 live %2").arg(low).arg(p.audioLive()));
+		/* the same level again: nothing; MOD hidden or a menu open: not live */
+		p.resetPainted();
+		p.applyState(withAudio(audio, 0.8, 0, 0, 0, 1, nullptr, 2.0));
+		pump(20);
+		bool still = true;
+		for (const QRect &r : m)
+			still = still && !touches(p.painted(), r);
+		p.hide();
+		const bool hidden = !p.audioLive();
+		check(still && hidden, "audio_meter_same_level_no_repaint", QString("%1 %2").arg(still).arg(hidden));
+	}
+	/* FDBK, LOW on zoom only: no timer (audio moves with the state), silence paints nothing for a second,
+	 * sound repaints the zoom knob alone */
+	{
+		const QHash<QString, double> lowZoom = {{QStringLiteral("mod.low.zoom"), 0.5}};
+		RcPanel p;
+		p.resize(320, 520);
+		p.show();
+		p.applyState(withAudio(audio, 0, 0, 0, 0, 0, &lowZoom));
+		p.setTab(P::TabFeedback);
+		pump(100);
+		p.resetPainted();
+		pump(1000);
+		check(!p.animating() && !p.audioLive() && p.painted().isEmpty(), "audio_route_idle_no_timer_no_paint",
+		      QString("timer %1 live %2 painted %3").arg(p.animating()).arg(p.audioLive()).arg(p.painted().boundingRect().width()));
+		RcControl *zoom = p.control(QStringLiteral("zoom"));
+		RcControl *rot = p.control(QStringLiteral("rotate"));
+		const int z0 = zoom ? zoom->paints() : 0, r0 = rot ? rot->paints() : 0;
+		p.resetPainted();
+		p.applyState(withAudio(audio, 0.9, 0, 0, 0, 1, &lowZoom));
+		pump(200);
+		const QRegion painted = p.painted();
+		const bool inside = zoom && QRegion(zoom->geometry()).united(painted) == QRegion(zoom->geometry());
+		check(!p.animating() && p.audioLive() && zoom && zoom->paints() > z0 && rot && rot->paints() == r0 && inside,
+		      "audio_route_repaints_only_its_knob",
+		      QString("timer %1 live %2 zoom +%3 rotate +%4 inside %5").arg(p.animating()).arg(p.audioLive())
+			      .arg(zoom ? zoom->paints() - z0 : -1).arg(rot ? rot->paints() - r0 : -1).arg(inside));
+		/* the routed knob off screen (MACRO): sound is not live there */
+		p.setTab(P::TabMacros);
+		check(!p.audioLive() && !p.animating(), "audio_not_live_without_routed_knob_shown");
+	}
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -600,6 +725,11 @@ int main(int argc, char **argv)
 	check(!pad.isEmpty(), "pad_fixture_found", fixtures);
 	if (!pad.isEmpty())
 		panelPad(pad, out);
+	QFile af(fixtures + QStringLiteral("/audio.json"));
+	const QByteArray audio = af.open(QIODevice::ReadOnly) ? af.readAll() : QByteArray();
+	check(!audio.isEmpty(), "audio_fixture_found", fixtures);
+	if (!audio.isEmpty())
+		panelAudio(audio, out);
 	std::printf("%s\n", g_fail ? "FAILED" : "ALL PASSED");
 	return g_fail ? 1 : 0;
 }

@@ -92,8 +92,9 @@ public:
 	double maximum() const { return m_max; }
 	QString valueText() const;
 
-	/* LFO routing: `marker` 0 = not routed (no tick, no marker), 1..4 = the one LFO driving it, 5 = several
-	 * ('+'), 6 = only the game controller bends it (the tick, no tag). The face then shows a second tick
+	/* Routing: `marker` 0 = not routed (no tick, no marker), 1..4 = the one LFO driving it, 5 = several
+	 * ('+'), 6 = only the game controller bends it (the tick, no tag), 7..10 = the one audio source driving
+	 * it (LOW MID HIGH FLOW: 'L' 'M' 'H' 'F'). The face then shows a second tick
 	 * (between disc and ring) at `modulated`, the value the LFOs and bends move it to. Repaints only when the
 	 * tick's step or the marker changes; never calls onChange. */
 	void setMod(double modulated, int marker);

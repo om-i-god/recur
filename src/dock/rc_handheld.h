@@ -30,7 +30,7 @@ struct Chrome {
 	int page = 0, pages = 1;
 	bool noControls = false; /* PATCH: the patch has none */
 	QString patchName;       /* PATCH footer */
-	QString sourceField, inputField; /* SETUP */
+	QString sourceField, inputField, audioField; /* SETUP */
 	/* the in-screen menu over the screen: a list (rows shown, 'h' header / 'r' row each) or a delete
 	 * confirm for `confirmName` */
 	enum MenuMode { NoMenu, List, Confirm, Route };
@@ -52,10 +52,12 @@ struct Chrome {
 	QString bpm;
 	double bpmDial = 0;
 	bool tapDown = false; /* TAP shows pressed */
-	/* the route popup (menu == Route): the control's name, each LFO's amount in percent, the selected LFO
-	 * (0..3), the amount text and a line about the selected LFO ("SIN 0.25HZ") */
+	bool audioHooked = false; /* MOD: the audio meters' frames solid (hooked) or light (nothing heard from) */
+	/* the route popup (menu == Route): the control's name, each source's amount in percent (LFO 1-4, then
+	 * LOW MID HIGH FLOW), the selected source (0..7), the amount text and a line about the selected source
+	 * ("LFO 1: SIN 0.25HZ", "LOW: KICK + BASS") */
 	QString routeTitle, routeAmount, routeInfo;
-	int routeAmt[4] = {0, 0, 0, 0};
+	int routeAmt[8] = {0, 0, 0, 0, 0, 0, 0, 0};
 	int routeSel = 0;
 	QString key() const;
 	/* everything but the bezel strip (source, readout, LED): when only stripKey() changed, drawStrip()
@@ -77,8 +79,10 @@ QRect nameBar();
 QRect tabRect(int tab);
 QPoint cellPos(int index); /* the 4x2 control grid, index 0..7 */
 QPoint glidePos();
-QRect sourceFieldRect(bool empty = false); /* the empty screen shows it higher */
+QRect sourceFieldRect(bool empty = false); /* the empty screen shows it full width, label above */
 QRect inputFieldRect();
+QRect audioFieldRect();
+QPoint gainPos(int i); /* SETUP's audio knobs: 0 sensitivity, 1 bass, 2 mid, 3 high */
 int menuRows(); /* list rows that fit */
 QRect menuRow(int i); /* the i-th shown row */
 int menuArrowX();     /* the left edge of the ▲ ▼ column when a list scrolls */
@@ -95,8 +99,13 @@ QRect modRouteRect(int i, int line);
 QRect modBpmRect(); /* dial + value: drag here */
 QRect modTapRect();
 QRect modBeatRect(); /* the beat lamp beside TAP (the panel's) */
+/* the audio meters along the bottom (0 LOW, 1 MID, 2 HIGH, 3 FLOW): the frame with its letter; inner is
+ * what the panel fills (kMeterRows high) */
+QRect modMeterRect(int i);
+QRect modMeterInner(int i);
+constexpr int kMeterRows = 11;
 
-/* the route popup */
+/* the route popup: source cell i (0..3 LFO 1-4 on the first row, 4..7 LOW MID HIGH FLOW on the second) */
 QRect routeLfoRect(int i);
 QRect routeClearRect();
 QPoint routeKnobPos();

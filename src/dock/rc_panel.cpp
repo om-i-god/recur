@@ -17,6 +17,7 @@
 extern "C" {
 #include "core/rc_lfo.h"
 #include "core/rc_pad.h"
+#include "core/rc_preset.h"
 }
 
 #include <algorithm>
@@ -44,6 +45,12 @@ constexpr int kScopeCols = 20;   /* and width */
 
 const char *kShapeNames[] = {"SIN", "TRI", "SAW", "SQR", "RND"};
 const char *kDivNames[] = {"8 BARS", "4 BARS", "2 BARS", "1 BAR", "1/2", "1/4", "1/8", "1/16"};
+/* the audio sources as the route popup and the meters' tooltip name them */
+const char *kAudioInfo[] = {"LOW: KICK + BASS", "MID: SNARE + MIDS", "HIGH: HATS + HIGHS", "FLOW: ALL ENERGY"};
+/* SETUP's audio knobs: settings keys, labels (0..2, 1 = as heard) */
+const char *kGainKeys[] = {"audio_sens", "audio_bass", "audio_mid", "audio_high"};
+const char *kGainLabels[] = {"SENS", "BASS", "MID", "HIGH"};
+const char *kGainJson[] = {"sens", "bass", "mid", "high"};
 /* spec defaults: L1 sine 0.1 Hz, L2 tri 1 bar synced, L3 random 0.5 Hz, L4 saw 1/4 synced */
 const double kRateDef[] = {0.1, 1.0, 0.5, 1.0};
 
@@ -162,6 +169,28 @@ RcPanel::RcPanel(QWidget *parent) : QWidget(parent)
 	m_glide->setLabel(QStringLiteral("GLIDE"));
 	m_glide->setToolTip(T_("Dock.GlideTip", "Glide: seconds a preset change takes to morph"));
 	m_defs[QStringLiteral("morph")] = {kGlideDef};
+	const char *gainTips[] = {
+		"Sensitivity: how strongly Recur hears the audio source (1 = as it is)",
+		"Bass gain: how much the lows (and LOW) respond (1 = as they are)",
+		"Mid gain: how much the mids (and MID) respond (1 = as they are)",
+		"High gain: how much the highs (and HIGH) respond (1 = as they are)",
+	};
+	const char *gainTipKeys[] = {"Dock.AudioSensTip", "Dock.AudioBassTip", "Dock.AudioMidTip", "Dock.AudioHighTip"};
+	for (int i = 0; i < 4; i++) {
+		const QString key = QLatin1String(kGainKeys[i]);
+		m_gain[i] = makeKnob(key);
+		m_gain[i]->setRange(0.0, 2.0, 0.01, false);
+		m_gain[i]->setValue(1.0);
+		m_gain[i]->setLabel(QLatin1String(kGainLabels[i]));
+		m_gain[i]->setToolTip(T_(gainTipKeys[i], gainTips[i]));
+		/* a setting, not a value: a poll in the next moment leaves the hand's value alone */
+		m_gain[i]->onChange = [this, key](double v) {
+			hold(key);
+			if (onSet)
+				onSet(key, QVariant(v));
+		};
+		m_defs[key] = {1.0};
+	}
 
 	m_clock.start();
 	m_anim.setInterval(kAnimMs);
@@ -170,7 +199,7 @@ RcPanel::RcPanel(QWidget *parent) : QWidget(parent)
 	m_routeKnob->setRange(-100.0, 100.0, 1.0, true);
 	m_routeKnob->setDefault(0.0);
 	m_routeKnob->setLabel(QStringLiteral("AMOUNT"));
-	m_routeKnob->setToolTip(T_("Dock.RouteAmountTip", "How far the LFO swings this knob, either way (-100..100 %)"));
+	m_routeKnob->setToolTip(T_("Dock.RouteAmountTip", "How far the source swings this knob, either way (-100..100 %)"));
 	m_routeKnob->onChange = [this](double v) { setRouteAmount(m_routeSel, v / 100.0); };
 	adopt(m_routeKnob);
 
@@ -231,6 +260,7 @@ QRect RcPanel::buttonRect(Button b) const { return toWidget(rchh::buttonRect(b))
 QRect RcPanel::nameBarRect() const { return toWidget(rchh::nameBar()); }
 QRect RcPanel::sourceFieldRect() const { return toWidget(rchh::sourceFieldRect(m_empty)); }
 QRect RcPanel::inputFieldRect() const { return toWidget(rchh::inputFieldRect()); }
+QRect RcPanel::audioFieldRect() const { return toWidget(rchh::audioFieldRect()); }
 
 int RcPanel::menuRowsVisible() const { return rchh::menuRows(); }
 
@@ -426,7 +456,7 @@ void RcPanel::mousePressEvent(QMouseEvent *e)
 			return;
 		}
 	if (m_menu == MenuRoute) {
-		for (int i = 0; i < 4; i++)
+		for (int i = 0; i < kSources; i++)
 			if (rchh::routeLfoRect(i).contains(lp)) {
 				selectRouteLfo(i);
 				return;
@@ -470,6 +500,10 @@ void RcPanel::mousePressEvent(QMouseEvent *e)
 		}
 		if (!m_empty && rchh::inputFieldRect().contains(lp)) {
 			openMenu(MenuInputs);
+			return;
+		}
+		if (!m_empty && rchh::audioFieldRect().contains(lp)) {
+			openMenu(MenuAudio);
 			return;
 		}
 	}
@@ -627,6 +661,12 @@ bool RcPanel::event(QEvent *e)
 		case PartTap:
 			tip = T_("Dock.ModTapTip", "Tap the beat: sets the BPM, and the last tap becomes beat 1 of a bar");
 			break;
+		case PartMeter:
+			tip = T_("Dock.ModMeterTip", "What Recur hears: LOW (kick + bass), MID (snare + mids), HIGH (hats + highs), "
+						     "FLOW (all energy). Right-click any knob to route one to it");
+			if (!m_audioHooked)
+				tip += T_("Dock.ModMeterOffTip", ". Nothing heard yet: pick the audio source on SETUP");
+			break;
 		default: break;
 		}
 		if (tip.isEmpty())
@@ -701,6 +741,8 @@ void RcPanel::layoutControls()
 			break;
 		default:
 			at.insert(m_glide, rchh::glidePos());
+			for (int i = 0; i < 4; i++)
+				at.insert(m_gain[i], rchh::gainPos(i));
 			break;
 		}
 	}
@@ -723,6 +765,7 @@ void RcPanel::layoutControls()
 		c->setVisible(true);
 	}
 	updateAnim();
+	refreshMeters();
 }
 
 void RcPanel::refreshChrome()
@@ -743,6 +786,7 @@ void RcPanel::refreshChrome()
 	c.patchName = patchDisplayName(m_patch);
 	c.sourceField = m_sourceName.isEmpty() ? T_("Dock.Pick", "(pick a source)") : m_sourceName;
 	c.inputField = m_inputCurrent.isEmpty() ? T_("InputSource.None", "None") : m_inputCurrent;
+	c.audioField = m_audioCurrent.isEmpty() ? T_("AudioSource.None", "(none)") : m_audioCurrent;
 	if (m_tab == TabMod && !m_empty) {
 		for (int i = 0; i < 4; i++) {
 			rchh::Chrome::ModRow r;
@@ -757,19 +801,23 @@ void RcPanel::refreshChrome()
 								    : QString::number(m_bpm, 'f', 1);
 		c.bpmDial = (m_bpm - RC_BPM_MIN) / (RC_BPM_MAX - RC_BPM_MIN);
 		c.tapDown = m_tapDown;
+		c.audioHooked = m_audioHooked;
 	}
 	if (m_menu == MenuRoute) {
 		c.menu = rchh::Chrome::Route;
 		c.routeTitle = shortName(m_routeKey);
 		const auto amt = routes(m_routeKey);
-		for (int i = 0; i < 4; i++)
+		for (int i = 0; i < kSources; i++)
 			c.routeAmt[i] = (int)std::lround(amt[i] * 100.0);
 		c.routeSel = m_routeSel;
 		const int a = c.routeAmt[m_routeSel];
 		c.routeAmount = (a > 0 ? QStringLiteral("+") : QString()) + QString::number(a) + QStringLiteral("%");
-		c.routeInfo = QStringLiteral("LFO %1: %2 %3")
-				      .arg(m_routeSel + 1)
-				      .arg(QLatin1String(kShapeNames[std::clamp(m_lfo[m_routeSel].shape, 0, 4)]), rateText(m_routeSel));
+		if (m_routeSel < 4)
+			c.routeInfo = QStringLiteral("LFO %1: %2 %3")
+					      .arg(m_routeSel + 1)
+					      .arg(QLatin1String(kShapeNames[std::clamp(m_lfo[m_routeSel].shape, 0, 4)]), rateText(m_routeSel));
+		else
+			c.routeInfo = QLatin1String(kAudioInfo[m_routeSel - 4]);
 	} else if (m_menu == MenuConfirmDelete) {
 		c.menu = rchh::Chrome::Confirm;
 		c.confirmName = m_presetNames.value(m_confirmId);
@@ -867,6 +915,19 @@ void RcPanel::paintEvent(QPaintEvent *e)
 		const QRect br = toWidget(rchh::modBeatRect());
 		if (e->rect().intersects(br))
 			p.fillRect(br, QColor::fromRgb(rcpx::shade(m_beatOn ? rcpx::Darkest : rcpx::Light)));
+		/* the audio meters: the latest level of each, filled up from the bottom */
+		for (int i = 0; i < 4; i++) {
+			const QRect in = rchh::modMeterInner(i);
+			const QRect mr = toWidget(in);
+			if (!e->rect().intersects(mr))
+				continue;
+			const int lvl = meterLevel(i);
+			m_meterShown[i] = lvl;
+			p.fillRect(mr, QColor::fromRgb(rcpx::shade(rcpx::Lightest)));
+			if (lvl > 0)
+				p.fillRect(toWidget(QRect(in.left(), in.bottom() - lvl + 1, in.width(), lvl)),
+					   QColor::fromRgb(rcpx::shade(rcpx::Dark)));
+		}
 	}
 }
 
@@ -930,6 +991,12 @@ void RcPanel::setEmpty(const QString &message)
 	m_padBend.clear();
 	m_frozen = false;
 	m_padPair = 0;
+	for (int i = 0; i < 4; i++) {
+		m_audio[i] = 0.0;
+		m_meterShown[i] = -1;
+	}
+	m_audioActive = 0.0;
+	m_audioHooked = false;
 	updatePadMarks();
 	if (m_menu != MenuNone) {
 		m_menu = MenuNone;
@@ -968,6 +1035,17 @@ void RcPanel::setInputs(const QStringList &names, const QString &current)
 	m_inputNames = names;
 	m_inputCurrent = current;
 	if (m_menu == MenuInputs)
+		rebuildMenuRows();
+	refreshChrome();
+}
+
+void RcPanel::setAudioSources(const QStringList &names, const QString &current)
+{
+	if (names == m_audioNames && current == m_audioCurrent)
+		return;
+	m_audioNames = names;
+	m_audioCurrent = current;
+	if (m_menu == MenuAudio)
 		rebuildMenuRows();
 	refreshChrome();
 }
@@ -1137,6 +1215,7 @@ bool RcPanel::applyState(const QByteArray &json)
 
 	applyMod(st);
 	applyPad(st);
+	applyAudio(st);
 	if (m_menu == MenuRoute && !m_routable.contains(m_routeKey))
 		closeMenu();
 
@@ -1155,7 +1234,69 @@ bool RcPanel::applyState(const QByteArray &json)
 		layoutControls();
 	updateWarning();
 	updateAnim();
+	refreshMeters();
 	return moved;
+}
+
+/* the state's "audio": the four sources' latest values (drawn as they are: audio is too jumpy to
+ * extrapolate), whether the source is hooked, and the gains for SETUP's knobs */
+void RcPanel::applyAudio(const QJsonObject &st)
+{
+	const QJsonObject a = st.value(QLatin1String("audio")).toObject();
+	static const char *names[] = {"low", "mid", "high", "flow"};
+	auto unit = [](double v) { return std::isfinite(v) ? std::clamp(v, 0.0, 1.0) : 0.0; };
+	for (int i = 0; i < 4; i++)
+		m_audio[i] = unit(a.value(QLatin1String(names[i])).toDouble());
+	m_audioActive = unit(a.value(QLatin1String("active")).toDouble());
+	m_audioHooked = a.value(QLatin1String("hooked")).toBool();
+	const QJsonObject gain = a.value(QLatin1String("gain")).toObject();
+	for (int i = 0; i < 4; i++) {
+		const QJsonValue v = gain.value(QLatin1String(kGainJson[i]));
+		if (!v.isDouble() || m_gain[i]->busy() || held(QLatin1String(kGainKeys[i])))
+			continue;
+		if (std::fabs(m_gain[i]->value() - v.toDouble()) > 1e-6)
+			m_gain[i]->setValue(v.toDouble());
+	}
+}
+
+int RcPanel::meterLevel(int i) const
+{
+	return (int)std::lround(m_audio[i] * rchh::kMeterRows);
+}
+
+bool RcPanel::refreshMeters()
+{
+	if (m_empty || m_menu != MenuNone || m_tab != TabMod || !isVisible()) {
+		/* not shown: the next time MOD shows, every meter repaints */
+		for (int &l : m_meterShown)
+			l = -1;
+		return false;
+	}
+	bool any = false;
+	for (int i = 0; i < 4; i++)
+		if (meterLevel(i) != m_meterShown[i]) {
+			update(toWidget(rchh::modMeterInner(i)));
+			any = true;
+		}
+	return any;
+}
+
+bool RcPanel::audioLive() const
+{
+	if (m_empty || m_menu != MenuNone || !isVisible())
+		return false;
+	if (m_audioActive <= 0.0 && m_audio[0] <= 0.0 && m_audio[1] <= 0.0 && m_audio[2] <= 0.0 && m_audio[3] <= 0.0)
+		return false;
+	if (m_tab == TabMod)
+		return true;
+	for (auto it = m_routes.cbegin(); it != m_routes.cend(); ++it) {
+		RcControl *c = m_controls.value(it.key(), nullptr);
+		if (c && c->isVisible())
+			for (int i = 4; i < kSources; i++)
+				if (it.value()[i] != 0.0)
+					return true;
+	}
+	return false;
 }
 
 void RcPanel::applyValues(const QJsonObject &values, bool *moved)
@@ -1330,6 +1471,8 @@ void RcPanel::rebuildMenuRows()
 			want = m_sourceUuid;
 		else if (m_menu == MenuInputs)
 			want = m_inputCurrent;
+		else if (m_menu == MenuAudio)
+			want = m_audioCurrent;
 	}
 	m_menuRows.clear();
 	switch (m_menu) {
@@ -1358,6 +1501,14 @@ void RcPanel::rebuildMenuRows()
 		if (!m_inputCurrent.isEmpty() && !m_inputNames.contains(m_inputCurrent)) /* named but not there (yet) */
 			m_menuRows.append({m_inputCurrent + QStringLiteral(" (missing)"), m_inputCurrent, false, false});
 		break;
+	case MenuAudio:
+		/* "(none)" listens to nothing; a named source not (yet) there stays listed */
+		m_menuRows.append({T_("AudioSource.None", "(none)"), QString(), false, false});
+		for (const QString &n : std::as_const(m_audioNames))
+			m_menuRows.append({n, n, false, false});
+		if (!m_audioCurrent.isEmpty() && !m_audioNames.contains(m_audioCurrent))
+			m_menuRows.append({m_audioCurrent + QStringLiteral(" (missing)"), m_audioCurrent, false, false});
+		break;
 	default:
 		break;
 	}
@@ -1383,6 +1534,8 @@ void RcPanel::openMenu(int menu)
 		onSourcesPopup();
 	else if (menu == MenuInputs && onInputsPopup)
 		onInputsPopup();
+	else if (menu == MenuAudio && onAudioPopup)
+		onAudioPopup();
 	if (menu == MenuPresets && m_empty)
 		return;
 	m_menu = menu;
@@ -1531,6 +1684,13 @@ void RcPanel::menuPick(int row)
 		refreshChrome();
 		if (onInput)
 			onInput(value);
+	} else if (menu == MenuAudio) {
+		if (value == m_audioCurrent)
+			return;
+		m_audioCurrent = value;
+		refreshChrome();
+		if (onAudio)
+			onAudio(value);
 	}
 }
 
@@ -1609,9 +1769,9 @@ double RcPanel::lfoValue(int i) const
 	return i >= 0 && i < 4 ? lfoValueAt(i, nowS()) : 0.0;
 }
 
-std::array<double, 4> RcPanel::routes(const QString &key) const
+std::array<double, RcPanel::kSources> RcPanel::routes(const QString &key) const
 {
-	return m_routes.value(key, {0.0, 0.0, 0.0, 0.0});
+	return m_routes.value(key, std::array<double, kSources>{});
 }
 
 int RcPanel::markerFor(const QString &key) const
@@ -1619,11 +1779,12 @@ int RcPanel::markerFor(const QString &key) const
 	const auto it = m_routes.constFind(key);
 	if (it == m_routes.constEnd())
 		return 0;
+	/* 1..4 one LFO, 7..10 one audio source (LOW MID HIGH FLOW), 5 several */
 	int n = 0, which = 0;
-	for (int i = 0; i < 4; i++)
+	for (int i = 0; i < kSources; i++)
 		if ((*it)[i] != 0.0) {
 			n++;
-			which = i + 1;
+			which = i < 4 ? i + 1 : i + 3;
 		}
 	return n > 1 ? 5 : which;
 }
@@ -1667,32 +1828,36 @@ void RcPanel::applyMod(const QJsonObject &st)
 	for (const QJsonValue &v : st.value(QLatin1String("routable")).toArray())
 		m_routable.append(v.isObject() ? v.toObject().value(QLatin1String("key")).toString() : v.toString());
 
-	/* routes: mod.<1-4>.<target> = amount (audio routes, mod.low|mid|high|flow.<target>, are skipped); one
-	 * the hand just set keeps its local value */
-	QHash<QString, std::array<double, 4>> next;
+	/* routes: mod.<1-4|low|mid|high|flow>.<target> = amount; one the hand just set keeps its local value */
+	auto parse = [](const QString &k, int *src, QString *target) {
+		if (!k.startsWith(QLatin1String("mod.")))
+			return false;
+		const QByteArray kb = k.toUtf8();
+		const char *t = nullptr;
+		if (!rc_mod_key_parse(kb.constData(), src, &t) || *src < 0 || *src >= kSources)
+			return false;
+		*target = QString::fromUtf8(t);
+		return true;
+	};
+	QHash<QString, std::array<double, kSources>> next;
 	const QJsonObject values = st.value(QLatin1String("values")).toObject();
 	for (auto it = values.constBegin(); it != values.constEnd(); ++it) {
-		const QString &k = it.key();
-		if (!k.startsWith(QLatin1String("mod.")) || k.size() < 7 || k[5] != QLatin1Char('.'))
-			continue;
-		const int lfo = k[4].digitValue() - 1;
-		if (lfo < 0 || lfo > 3 || held(k))
+		int src = 0;
+		QString target;
+		if (!parse(it.key(), &src, &target) || held(it.key()))
 			continue;
 		const double a = std::clamp(it.value().toDouble(), -1.0, 1.0);
 		if (a != 0.0)
-			next[k.mid(6)][lfo] = a;
+			next[target][src] = a;
 	}
 	for (auto it = m_userHold.cbegin(); it != m_userHold.cend(); ++it) {
-		const QString &k = it.key();
-		if (!k.startsWith(QLatin1String("mod.")) || k.size() < 7 || k[5] != QLatin1Char('.') || !held(k))
+		int src = 0;
+		QString target;
+		if (!held(it.key()) || !parse(it.key(), &src, &target))
 			continue;
-		const int lfo = k[4].digitValue() - 1;
-		if (lfo < 0 || lfo > 3)
-			continue; /* audio routes (mod.low|mid|high|flow.<key>) are the source's alone for now */
-		const QString target = k.mid(6);
-		const double a = m_routes.value(target, {0, 0, 0, 0})[lfo];
+		const double a = routes(target)[src];
 		if (a != 0.0)
-			next[target][lfo] = a;
+			next[target][src] = a;
 	}
 	m_routes = next;
 }
@@ -1702,9 +1867,11 @@ void RcPanel::applyMod(const QJsonObject &st)
 void RcPanel::updateModKnobs(bool visibleOnly)
 {
 	const double t = nowS();
-	float lfo[RC_MOD_SOURCES] = {}; /* audio sources (4..7) are not drawn yet: they rest at 0 here */
+	float lfo[RC_MOD_SOURCES] = {}; /* LFOs extrapolated to now; audio as the last state had it */
 	for (int i = 0; i < 4; i++)
 		lfo[i] = (float)lfoValueAt(i, t);
+	for (int i = 0; i < 4; i++)
+		lfo[4 + i] = (float)m_audio[i];
 	for (auto it = m_controls.cbegin(); it != m_controls.cend(); ++it) {
 		auto *k = dynamic_cast<RcKnob *>(it.value());
 		if (!k || (visibleOnly && !k->isVisible()))
@@ -1719,7 +1886,9 @@ void RcPanel::updateModKnobs(bool visibleOnly)
 		float v = (float)k->value();
 		if (marker) {
 			const auto a = routes(it.key());
-			const float amt[RC_MOD_SOURCES] = {(float)a[0], (float)a[1], (float)a[2], (float)a[3]};
+			float amt[RC_MOD_SOURCES] = {};
+			for (int i = 0; i < kSources && i < RC_MOD_SOURCES; i++)
+				amt[i] = (float)a[i];
 			v = rc_mod_apply(v, (float)k->minimum(), (float)k->maximum(), k->isInt(), lfo, amt);
 		} else {
 			marker = 6; /* the controller alone: the tick without a tag */
@@ -1736,9 +1905,12 @@ bool RcPanel::wantAnim() const
 		return false;
 	if (m_tab == TabMod)
 		return true;
+	/* only LFO motion runs between polls; audio moves with the state */
 	for (auto it = m_routes.cbegin(); it != m_routes.cend(); ++it)
-		if (RcControl *c = m_controls.value(it.key(), nullptr); c && c->isVisible() && markerFor(it.key()))
-			return true;
+		if (RcControl *c = m_controls.value(it.key(), nullptr); c && c->isVisible())
+			for (int i = 0; i < 4; i++)
+				if (it.value()[i] != 0.0)
+					return true;
 	return false;
 }
 
@@ -1889,7 +2061,7 @@ void RcPanel::openRoute(const QString &key)
 	m_routeKey = key;
 	const auto a = routes(key);
 	m_routeSel = 0;
-	for (int i = 0; i < 4; i++)
+	for (int i = 0; i < kSources; i++)
 		if (a[i] != 0.0) {
 			m_routeSel = i;
 			break;
@@ -1902,7 +2074,7 @@ void RcPanel::openRoute(const QString &key)
 
 void RcPanel::selectRouteLfo(int lfo)
 {
-	m_routeSel = std::clamp(lfo, 0, 3);
+	m_routeSel = std::clamp(lfo, 0, kSources - 1);
 	m_routeKnob->setValue(std::round(routes(m_routeKey)[m_routeSel] * 100.0));
 	refreshChrome();
 }
@@ -1913,7 +2085,7 @@ void RcPanel::setRouteAmount(int lfo, double amount)
 		return;
 	amount = std::clamp(amount, -1.0, 1.0);
 	auto a = routes(m_routeKey);
-	const QString key = QStringLiteral("mod.%1.%2").arg(lfo + 1).arg(m_routeKey);
+	const QString key = QStringLiteral("mod.%1.%2").arg(QLatin1String(rc_mod_source_key(lfo)), m_routeKey);
 	hold(key);
 	if (a[lfo] == amount)
 		return;
@@ -1932,7 +2104,7 @@ void RcPanel::setRouteAmount(int lfo, double amount)
 		}
 	}
 	a[lfo] = amount;
-	if (a[0] == 0.0 && a[1] == 0.0 && a[2] == 0.0 && a[3] == 0.0)
+	if (std::all_of(a.begin(), a.end(), [](double v) { return v == 0.0; }))
 		m_routes.remove(m_routeKey);
 	else
 		m_routes[m_routeKey] = a;
@@ -1944,9 +2116,9 @@ void RcPanel::setRouteAmount(int lfo, double amount)
 
 void RcPanel::clearRoute()
 {
-	for (int i = 0; i < 4; i++) {
-		/* every LFO's key is written 0, even one already at 0: a preset value the dock has not seen yet */
-		const QString key = QStringLiteral("mod.%1.%2").arg(i + 1).arg(m_routeKey);
+	for (int i = 0; i < kSources; i++) {
+		/* every source's key is written 0, even one already at 0: a preset value the dock has not seen yet */
+		const QString key = QStringLiteral("mod.%1.%2").arg(QLatin1String(rc_mod_source_key(i)), m_routeKey);
 		hold(key);
 		if (onSet)
 			onSet(key, QVariant(0.0));
@@ -1960,8 +2132,8 @@ void RcPanel::clearRoute()
 void RcPanel::routePress(Button b)
 {
 	switch (b) {
-	case BtnLeft: selectRouteLfo((m_routeSel + 3) % 4); break;
-	case BtnRight: selectRouteLfo((m_routeSel + 1) % 4); break;
+	case BtnLeft: selectRouteLfo((m_routeSel + kSources - 1) % kSources); break;
+	case BtnRight: selectRouteLfo((m_routeSel + 1) % kSources); break;
 	case BtnUp:
 	case BtnDown: {
 		const double cur = std::round(routes(m_routeKey)[m_routeSel] * 100.0);
@@ -2068,6 +2240,11 @@ int RcPanel::modPartAt(QPoint lp, int *lfo, int *line) const
 				return PartRoute;
 			}
 	}
+	for (int i = 0; i < 4; i++)
+		if (rchh::modMeterRect(i).adjusted(-6, 0, 0, 0).contains(lp)) {
+			*lfo = i;
+			return PartMeter;
+		}
 	*lfo = 0;
 	if (rchh::modBpmRect().contains(lp))
 		return PartBpm;
@@ -2088,6 +2265,7 @@ QRect RcPanel::modRect(int part, int lfo, int line) const
 	case PartTap: return toWidget(rchh::modTapRect());
 	case PartRouteLfo: return toWidget(rchh::routeLfoRect(lfo));
 	case PartRouteClear: return toWidget(rchh::routeClearRect());
+	case PartMeter: return toWidget(rchh::modMeterInner(lfo));
 	default: return QRect();
 	}
 }
