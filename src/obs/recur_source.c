@@ -5,7 +5,9 @@
  * recur_save, recur_delete, recur_revert, recur_tap) and obs_source_update. Four LFOs move routed controls
  * on the render path only: modulation never writes the settings. A game controller plays it through
  * recur_pad (stick bends, SMEAR/FLASH holds: transient, after the LFOs), recur_keep, recur_freeze,
- * recur_shuffle, recur_hue_kick and recur_step.
+ * recur_shuffle, recur_hue_kick and recur_step. It listens to one OBS audio source (recur_listen): the
+ * audio uniforms and the LOW/MID/HIGH/FLOW mod sources, which route like LFOs (recur_audio_feed plays a
+ * synthetic pattern for tests).
  *
  * Threads: update, tick and render run on the video thread (create runs update on the UI thread); procs
  * run on the dock's (UI) thread. Settings are written on the UI thread only (rc_queue_settings). What the
@@ -30,6 +32,7 @@
 #include "core/rc_preset.h"
 #include "core/rc_str.h"
 #include "dock/rc_dock_api.h"
+#include "obs/recur_listen.h"
 #include "obs/recur_presets.h"
 
 #define T_(s) obs_module_text(s)
@@ -138,6 +141,9 @@ typedef struct recur_source {
 	double hue_phase; /* iHuePhase: Hue Shift accumulated per step, in turns, kept in 0..1 */
 	rc_lfo_state lfo;           /* the LFOs' phases and the beat clock, stepped by tick on the video clock */
 	float lfo_out[RC_LFO_COUNT]; /* their outputs this frame, -1..1 */
+	rc_listen *listen;          /* the audio source and its analyser (own locking) */
+	rc_listen_out aud;          /* what this frame hears (tick) */
+	float mod_src[RC_MOD_SOURCES]; /* the routes' sources this frame: LFO 1-4 (-1..1), LOW MID HIGH FLOW (0..1) */
 	gs_texrender_t *gen_tr, *in_tr, *fb[2];
 	int fb_read; /* fb[fb_read] holds the latest feedback result */
 	int tw, th;  /* size the texrenders were made for */
@@ -761,6 +767,7 @@ static void rc_edit_overlay(rc_valueset *vals, const rc_valueset *edit)
 typedef struct {
 	obs_weak_source_t *weak;
 	char *code, *err, *input, *patch, *preset;
+	char *audio;           /* audio_source (the hooked audio source was renamed) */
 	obs_data_t *vals;      /* control values (a preset's), applied over the settings */
 	int clear_routes;      /* unset every route first: a preset's routes replace the old ones */
 	rc_uniform_list *defs; /* the patch uniforms' annotation defaults, for the panel */
@@ -816,12 +823,14 @@ static void rc_settings_task_run(void *param)
 			obs_data_set_string(st, "code", t->code);
 		if (t->input)
 			obs_data_set_string(st, "input_source", t->input);
+		if (t->audio)
+			obs_data_set_string(st, "audio_source", t->audio);
 		if (t->preset)
 			obs_data_set_string(st, "preset", t->preset);
 		obs_data_release(st);
 		/* the panel shows the written text; defaults need no rebuild: a compile that adds controls
 		 * rebuilds the panel after this task, which was queued first */
-		if (t->code || t->input || t->preset)
+		if (t->code || t->input || t->preset || t->audio)
 			obs_source_update_properties(s);
 		obs_source_release(s);
 	}
@@ -838,6 +847,7 @@ static void rc_settings_task_free(rc_settings_task *t)
 	bfree(t->code);
 	bfree(t->err);
 	bfree(t->input);
+	bfree(t->audio);
 	bfree(t->patch);
 	bfree(t->preset);
 	obs_data_release(t->vals);
@@ -1737,6 +1747,7 @@ static void rc_update(void *data, obs_data_t *st)
 		f->input_dirty = 1;
 	}
 	pthread_mutex_unlock(&f->input_mutex);
+	rc_listen_settings(f->listen, st);
 
 	rc_panel_sync(f);
 }
@@ -1755,6 +1766,7 @@ static void rc_defaults(obs_data_t *st)
 	obs_data_set_default_bool(st, "alpha", false);
 	obs_data_set_default_double(st, "alpha_threshold", 0.1);
 	obs_data_set_default_double(st, "alpha_softness", 0.2);
+	rc_listen_defaults(st);
 	for (int i = 0; i < RC_C_COUNT; i++) {
 		const rc_control_def *d = rc_control_def_get((rc_control_id)i);
 		obs_data_set_default_double(st, d->key, d->def);
@@ -1865,6 +1877,7 @@ static obs_properties_t *rc_properties(void *data)
 	obs_properties_add_float_slider(tg, "alpha_threshold", T_("Alpha.Threshold"), 0.0, 1.0, 0.01);
 	obs_properties_add_float_slider(tg, "alpha_softness", T_("Alpha.Softness"), 0.01, 1.0, 0.01);
 	obs_properties_add_group(props, "grp_Transparency", T_("Group.Transparency"), OBS_GROUP_NORMAL, tg);
+	rc_listen_properties(props); /* per-source, like the input: never in presets */
 
 	obs_properties_add_text(props, "code", T_("Code"), OBS_TEXT_MULTILINE);
 
@@ -1918,6 +1931,12 @@ static void rc_on_rename(void *data, calldata_t *cd)
 	pthread_mutex_unlock(&f->input_mutex);
 	if (ours)
 		rc_queue_settings(f, NULL, NULL, nn, NULL, tok);
+	/* the hooked audio source: follow it and save its new name (the listener keeps the hook meanwhile) */
+	if (rc_listen_renamed(f->listen, src, pn, nn)) {
+		rc_settings_task *t = bzalloc(sizeof(*t));
+		t->audio = bstrdup(nn);
+		rc_queue_task(f, t);
+	}
 }
 
 /* ------------------------------------------------------------------------------------------- procs */
@@ -2148,6 +2167,31 @@ static void rc_proc_state(void *data, calldata_t *cd)
 	rc_json_num(&j, pkick);
 	dstr_cat(&j, "}");
 	rc_valueset_free(&pbend);
+	/* "audio": the listened source, whether it is hooked, and what it hears (0..1): active, the four mod
+	 * sources (low mid high flow), the drum envelopes and level; plus its sensitivity and gains */
+	{
+		rc_listen_status as = {0};
+		rc_listen_get_status(f->listen, &as);
+		dstr_cat(&j, ",\"audio\":{\"source\":");
+		rc_json_str(&j, as.source ? as.source : "");
+		dstr_catf(&j, ",\"hooked\":%s,\"feeding\":%s", as.hooked ? "true" : "false", as.feeding ? "true" : "false");
+		const char *const nk[] = {"active", "low", "mid", "high", "flow", "kick", "snare", "hat", "level"};
+		const float nv[] = {as.out.active, as.out.src[0], as.out.src[1], as.out.src[2], as.out.src[3],
+				    as.out.kick, as.out.snare, as.out.hat, as.out.level};
+		for (size_t i = 0; i < sizeof(nk) / sizeof(nk[0]); i++) {
+			dstr_catf(&j, ",\"%s\":", nk[i]);
+			rc_json_num(&j, nv[i]);
+		}
+		dstr_cat(&j, ",\"gain\":{\"sens\":");
+		rc_json_num(&j, as.sens);
+		const char *const gk[] = {"bass", "mid", "high"};
+		for (int i = 0; i < 3; i++) {
+			dstr_catf(&j, ",\"%s\":", gk[i]);
+			rc_json_num(&j, as.gain[i]);
+		}
+		dstr_cat(&j, "}}");
+		rc_listen_status_free(&as);
+	}
 
 	dstr_cat(&j, ",\"core\":[");
 	for (int i = 0; i < RC_C_MACRO1; i++) {
@@ -2501,6 +2545,16 @@ static void rc_proc_step(void *data, calldata_t *cd)
 	rc_now_free(&now);
 }
 
+/* recur_audio_feed(in string pattern): "kick120" plays a synthetic 120 BPM kick/snare/hat pattern into the
+ * analyser (real audio is ignored meanwhile); "off" stops it. For tests. */
+static void rc_proc_audio_feed(void *data, calldata_t *cd)
+{
+	recur_source *f = data;
+	const char *p = calldata_string(cd, "pattern");
+	if (!rc_listen_feed(f->listen, p))
+		blog(LOG_WARNING, "[recur] recur_audio_feed: unknown pattern '%s'", p ? p : "");
+}
+
 static void *rc_create(obs_data_t *settings, obs_source_t *source)
 {
 	recur_source *f = bzalloc(sizeof(*f));
@@ -2526,6 +2580,7 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 	f->pad_armed[0] = f->pad_armed[1] = 1;
 	for (int i = 0; i < RC_LFO_KEYS; i++)
 		rc_lfo_param_set(f, i, rc_lfo_key_get(i)->def);
+	f->listen = rc_listen_create();
 	f->creating = 1;
 	rc_update(f, settings);
 	f->creating = 0;
@@ -2543,6 +2598,7 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 	proc_handler_add(ph, "void recur_shuffle()", rc_proc_shuffle, f);
 	proc_handler_add(ph, "void recur_hue_kick()", rc_proc_hue_kick, f);
 	proc_handler_add(ph, "void recur_step(in int dpatch, in int dpreset)", rc_proc_step, f);
+	proc_handler_add(ph, "void recur_audio_feed(in string pattern)", rc_proc_audio_feed, f);
 	return f;
 }
 
@@ -2580,6 +2636,8 @@ static void rc_destroy(void *data)
 {
 	recur_source *f = data;
 	signal_handler_disconnect(obs_get_signal_handler(), "source_rename", rc_on_rename, f);
+	rc_listen_destroy(f->listen); /* unhooks first: no audio callback reaches it afterwards */
+	f->listen = NULL;
 	obs_enter_graphics();
 	rc_destroy_targets(f);
 	rc_sim_destroy(f);
@@ -2747,7 +2805,7 @@ static void rc_check_ui(recur_source *f)
 		blog(LOG_WARNING, "[recur] no UI task ran: settings are not written in this host");
 }
 
-/* The values the shaders get: base and the uniforms plus each route's LFO motion (rc_mod_apply: clamped
+/* The values the shaders get: base and the uniforms plus each route's LFO / audio motion (rc_mod_apply: clamped
  * to the control's range, ints whole). Routes whose target the patch lacks are dormant; at most
  * RC_MOD_MAX_ROUTES non-zero routes act. routed[i] (optional) is set for each moved control (index as
  * rc_route_target). Modulation never touches base/uval or the settings. */
@@ -2772,7 +2830,7 @@ static void rc_modulated(const recur_source *f, float mb[RC_C_COUNT], float mu[R
 			 unsigned char *routed)
 {
 	enum { N = RC_C_COUNT + RC_MAX_UNIFORMS };
-	float amt[N][RC_LFO_COUNT];
+	float amt[N][RC_MOD_SOURCES];
 	unsigned char hit[N];
 	memcpy(mb, f->base, sizeof(f->base));
 	for (int i = 0; i < RC_MAX_UNIFORMS; i++)
@@ -2811,12 +2869,12 @@ static void rc_modulated(const recur_source *f, float mb[RC_C_COUNT], float mu[R
 			continue;
 		if (t < RC_C_COUNT) {
 			const rc_control_def *d = rc_control_def_get((rc_control_id)t);
-			mb[t] = rc_mod_apply(mb[t], d->min, d->max, 0, f->lfo_out, amt[t]);
+			mb[t] = rc_mod_apply(mb[t], d->min, d->max, 0, f->mod_src, amt[t]);
 		} else {
 			const rc_uniform *u = &f->ulist->u[t - RC_C_COUNT];
 			if (!(u->max > u->min))
 				continue; /* no range to move within */
-			mu[t - RC_C_COUNT] = rc_mod_apply(mu[t - RC_C_COUNT], u->min, u->max, u->type == RC_U_INT, f->lfo_out, amt[t]);
+			mu[t - RC_C_COUNT] = rc_mod_apply(mu[t - RC_C_COUNT], u->min, u->max, u->type == RC_U_INT, f->mod_src, amt[t]);
 		}
 		if (routed)
 			routed[t] = 1;
@@ -2947,6 +3005,12 @@ static void rc_tick(void *data, float seconds)
 	rc_lfo_step(&f->lfo, f->lfo_params, f->bpm, seconds);
 	for (int i = 0; i < RC_LFO_COUNT; i++)
 		f->lfo_out[i] = rc_lfo_value(&f->lfo, &f->lfo_params[i], i);
+	/* what the source hears this frame: audio uniforms and the LOW/MID/HIGH/FLOW sources */
+	rc_listen_tick(f->listen, seconds, &f->aud);
+	for (int i = 0; i < RC_LFO_COUNT; i++)
+		f->mod_src[i] = f->lfo_out[i];
+	for (int i = 0; i < 4; i++)
+		f->mod_src[RC_MOD_LOW + i] = f->aud.src[i];
 	rc_publish(f);
 }
 
@@ -3056,10 +3120,17 @@ static void rc_set_uniforms(recur_source *f, gs_effect_t *e, int w, int h, gs_te
 		snprintf(name, sizeof(name), "lfo%d", i + 1);
 		set_f(e, name, f->lfo_out[i]);
 	}
-	/* audio is a later round */
-	static const char *const zero[] = {"iLevel", "iBass", "iMid", "iHigh", "iOnset"};
-	for (size_t i = 0; i < sizeof(zero) / sizeof(zero[0]); i++)
-		set_f(e, zero[i], 0.0f);
+	/* what the source hears (recur_listen): all 0 with no audio */
+	set_f(e, "iLevel", f->aud.level);
+	set_f(e, "iBass", f->aud.bass);
+	set_f(e, "iMid", f->aud.mid);
+	set_f(e, "iHigh", f->aud.high);
+	set_f(e, "iOnset", f->aud.onset);
+	set_f(e, "iKick", f->aud.kick);
+	set_f(e, "iSnare", f->aud.snare);
+	set_f(e, "iHat", f->aud.hat);
+	set_f(e, "iFlow", f->aud.flow);
+	set_f(e, "iAudio", f->aud.active);
 	/* transparency is the host's job: patches never handle alpha */
 	set_f(e, "rcAlpha", f->alpha);
 	set_f(e, "rcAlphaThreshold", f->alpha_threshold);

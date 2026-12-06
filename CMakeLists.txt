@@ -52,6 +52,7 @@ rc_test(presetio)
 rc_test(lfo)
 rc_test(pad)
 rc_test(sim)
+rc_test(audio)
 
 # rc_obs_module(<target> <data dir> <sources...>): an OBS plugin module linked against rc_core.
 # macOS: <target>.plugin bundle with <data dir> in Contents/Resources. Windows: <target>.dll staged as
@@ -164,7 +165,8 @@ function(rc_qt_tool name modules)
 endfunction()
 
 if(RC_OBS_OK)
-  rc_obs_module(recur data src/obs/recur_module.c src/obs/recur_source.c src/obs/recur_presets.c)
+  rc_obs_module(recur data src/obs/recur_module.c src/obs/recur_source.c src/obs/recur_presets.c
+    src/obs/recur_listen.c)
   if(RECUR_BUILD_DOCK)
     set(RC_QT_OK OFF)
     if(APPLE)

@@ -214,6 +214,20 @@ static void mod_key_parse(void)
 	CHECK(rc_mod_key_parse("modx", &lfo, &target) == 0, "modx");
 	CHECK(rc_mod_key_parse(NULL, &lfo, &target) == 0, "null");
 	CHECK(rc_mod_key_parse("mod.2.x", NULL, NULL) == 1, "null outs");
+	CHECK(rc_mod_key_parse("mod.low.zoom", &lfo, &target) == 1 && lfo == 4 && !strcmp(target, "zoom"), "mod.low");
+	CHECK(rc_mod_key_parse("mod.mid.u.x", &lfo, &target) == 1 && lfo == 5 && !strcmp(target, "u.x"), "mod.mid");
+	CHECK(rc_mod_key_parse("mod.high.macro2", &lfo, &target) == 1 && lfo == 6 && !strcmp(target, "macro2"), "mod.high");
+	CHECK(rc_mod_key_parse("mod.flow.decay", &lfo, &target) == 1 && lfo == 7 && !strcmp(target, "decay"), "mod.flow");
+	CHECK(rc_mod_key_parse("mod.low.", &lfo, &target) == 0, "audio empty target");
+	CHECK(rc_mod_key_parse("mod.lowx.zoom", &lfo, &target) == 0, "lowx");
+	CHECK(rc_mod_key_parse("mod.bass.zoom", &lfo, &target) == 0, "bass is no source");
+	CHECK(rc_mod_key_parse("mod.flow", &lfo, &target) == 0, "flow no dot");
+	for (int i = 0; i < 8; i++) {
+		char k[32];
+		snprintf(k, sizeof k, "mod.%s.zoom", rc_mod_source_key(i));
+		CHECK(rc_mod_key_parse(k, &lfo, NULL) == 1 && lfo == i, "source key %d round-trips (%s)", i, k);
+	}
+	CHECK(rc_mod_source_key(8) == NULL && rc_mod_source_key(-1) == NULL, "source key range");
 }
 
 int main(void)

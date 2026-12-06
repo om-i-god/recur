@@ -27,9 +27,12 @@ void rc_valueset_lerp(const rc_valueset *a, const rc_valueset *b, float t, rc_va
  * a key absent from `cur` counts as differing. Keys only in `cur` are ignored. Route keys (mod.L.<target>)
  * absent on either side count as amount 0 there: a route added to or dropped from `cur` is an edit. */
 int rc_valueset_differs(const rc_valueset *preset, const rc_valueset *cur, float eps);
-/* 1 if `key` is a route key "mod.<1-4>.<target>" with a non-empty target: *lfo = 0..3, *target points
- * into key. 0 otherwise (outputs untouched). */
+/* 1 if `key` is a route key "mod.<source>.<target>" with a non-empty target, source 1-4 (the LFOs) or
+ * low|mid|high|flow (audio): *lfo = the source index 0..7 (RC_MOD_SOURCES order), *target points into key.
+ * 0 otherwise (outputs untouched). */
 int rc_mod_key_parse(const char *key, int *lfo, const char **target);
+/* the <source> part of a route key for source index 0..7 ("1".."4", "low", "mid", "high", "flow"), or NULL */
+const char *rc_mod_source_key(int src);
 /* bitmask over rc_control_id: bit set if `code` references that core control as a whole-word
  * identifier outside comments. */
 unsigned rc_core_usage(const char *code);

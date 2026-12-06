@@ -160,9 +160,40 @@ static void lfo_keys_round_trip(void)
 	rc_preset_doc_free(&b);
 }
 
+/* audio routes (mod.low|mid|high|flow.<key>) are ordinary values too; a preset without them is unchanged */
+static void audio_route_keys_round_trip(void)
+{
+	const char *j = "{\"name\": \"a\", \"patch\": \"ink.glsl\", \"values\": {\"mod.low.zoom\": 0.4,"
+			" \"mod.mid.macro2\": -0.2, \"mod.high.u.sparkle\": 0.6, \"mod.flow.hueShift\": 0.1, \"mod.2.zoom\": 0.5}}";
+	rc_preset_doc a = {0}, b = {0};
+	char err[128] = "";
+	CHECK(rc_preset_parse(j, &a, err, sizeof(err)) == 0, "parse (%s)", err);
+	char *w = rc_preset_write(&a);
+	CHECK(w && rc_preset_parse(w, &b, err, sizeof(err)) == 0, "reparse (%s)", err);
+	static const char *const keys[] = {"mod.low.zoom", "mod.mid.macro2", "mod.high.u.sparkle", "mod.flow.hueShift", "mod.2.zoom"};
+	static const float want[] = {0.4f, -0.2f, 0.6f, 0.1f, 0.5f};
+	for (int i = 0; i < 5; i++) {
+		const rc_value *v = rc_valueset_get(&b.values, keys[i]);
+		CHECK(v && near(v->v[0], want[i]), "%s round-trips", keys[i]);
+	}
+	CHECK(b.values.count == 5, "5 values, got %zu", b.values.count);
+	free(w);
+	rc_preset_doc_free(&a);
+	rc_preset_doc_free(&b);
+
+	/* an old preset (LFO routes only) parses to exactly its own keys: no audio keys appear */
+	const char *old = "{\"name\": \"o\", \"patch\": \"ink.glsl\", \"values\": {\"zoom\": 1.02, \"mod.1.zoom\": 0.3}}";
+	rc_preset_doc o = {0};
+	CHECK(rc_preset_parse(old, &o, err, sizeof(err)) == 0, "old parse (%s)", err);
+	CHECK(o.values.count == 2 && rc_valueset_get(&o.values, "mod.1.zoom") && !rc_valueset_get(&o.values, "mod.low.zoom"),
+	      "old preset unchanged (%zu values)", o.values.count);
+	rc_preset_doc_free(&o);
+}
+
 int main(void)
 {
 	lfo_keys_round_trip();
+	audio_route_keys_round_trip();
 	hostile();
 	parses_full_preset();
 	rejects_bad();

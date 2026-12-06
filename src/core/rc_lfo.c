@@ -118,14 +118,14 @@ int rc_tap_add(rc_tap *t, double now, float *bpm)
 	return 1;
 }
 
-float rc_mod_apply(float base, float min, float max, int is_int, const float lfo[RC_LFO_COUNT],
-		   const float amount[RC_LFO_COUNT])
+float rc_mod_apply(float base, float min, float max, int is_int, const float src[RC_MOD_SOURCES],
+		   const float amount[RC_MOD_SOURCES])
 {
 	if (!isfinite(base))
 		return min;
 	double sum = 0.0;
-	for (int i = 0; i < RC_LFO_COUNT; i++) {
-		double term = (double)lfo[i] * (double)amount[i];
+	for (int i = 0; i < RC_MOD_SOURCES; i++) {
+		double term = (double)src[i] * (double)amount[i];
 		if (isfinite(term))
 			sum += term;
 	}

@@ -1667,7 +1667,8 @@ void RcPanel::applyMod(const QJsonObject &st)
 	for (const QJsonValue &v : st.value(QLatin1String("routable")).toArray())
 		m_routable.append(v.isObject() ? v.toObject().value(QLatin1String("key")).toString() : v.toString());
 
-	/* routes: mod.<1-4>.<target> = amount; one the hand just set keeps its local value */
+	/* routes: mod.<1-4>.<target> = amount (audio routes, mod.low|mid|high|flow.<target>, are skipped); one
+	 * the hand just set keeps its local value */
 	QHash<QString, std::array<double, 4>> next;
 	const QJsonObject values = st.value(QLatin1String("values")).toObject();
 	for (auto it = values.constBegin(); it != values.constEnd(); ++it) {
@@ -1683,9 +1684,11 @@ void RcPanel::applyMod(const QJsonObject &st)
 	}
 	for (auto it = m_userHold.cbegin(); it != m_userHold.cend(); ++it) {
 		const QString &k = it.key();
-		if (!k.startsWith(QLatin1String("mod.")) || !held(k))
+		if (!k.startsWith(QLatin1String("mod.")) || k.size() < 7 || k[5] != QLatin1Char('.') || !held(k))
 			continue;
 		const int lfo = k[4].digitValue() - 1;
+		if (lfo < 0 || lfo > 3)
+			continue; /* audio routes (mod.low|mid|high|flow.<key>) are the source's alone for now */
 		const QString target = k.mid(6);
 		const double a = m_routes.value(target, {0, 0, 0, 0})[lfo];
 		if (a != 0.0)
@@ -1699,7 +1702,7 @@ void RcPanel::applyMod(const QJsonObject &st)
 void RcPanel::updateModKnobs(bool visibleOnly)
 {
 	const double t = nowS();
-	float lfo[RC_LFO_COUNT];
+	float lfo[RC_MOD_SOURCES] = {}; /* audio sources (4..7) are not drawn yet: they rest at 0 here */
 	for (int i = 0; i < 4; i++)
 		lfo[i] = (float)lfoValueAt(i, t);
 	for (auto it = m_controls.cbegin(); it != m_controls.cend(); ++it) {
@@ -1716,7 +1719,7 @@ void RcPanel::updateModKnobs(bool visibleOnly)
 		float v = (float)k->value();
 		if (marker) {
 			const auto a = routes(it.key());
-			const float amt[RC_LFO_COUNT] = {(float)a[0], (float)a[1], (float)a[2], (float)a[3]};
+			const float amt[RC_MOD_SOURCES] = {(float)a[0], (float)a[1], (float)a[2], (float)a[3]};
 			v = rc_mod_apply(v, (float)k->minimum(), (float)k->maximum(), k->isInt(), lfo, amt);
 		} else {
 			marker = 6; /* the controller alone: the tick without a tag */
