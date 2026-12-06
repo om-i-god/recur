@@ -311,8 +311,52 @@ is built to render within 8 ms per frame there; lighter patches also run well at
 *Softness* to turn dark areas transparent, so the source can be keyed over other scenes. Output is
 opaque by default.
 
+**Audio** chooses the OBS audio source Recur listens to (*Desktop Audio* by default) and its
+**Sensitivity**, **Bass**, **Mid** and **High** gains (0 to 2, 1 is neutral). These belong to the
+source, like the input: presets never change them. See [Audio](#audio).
+
 **Code** holds the current patch's code, live-editable. Compile errors show under it while the last
 good shader keeps rendering.
+
+## Audio
+
+Recur listens to one OBS audio source, picked by name under **Audio** in the source's Properties
+(*Desktop Audio* by default; any source that carries sound works: a mic, a media source, an
+application capture). A renamed audio source stays heard under its new name; if it is removed, the
+audio values glide down to rest, and Recur hooks it again when a source with that name appears. The
+analyser auto-gains everything to 0..1, so a quiet mix and a loud one move the picture alike;
+**Sensitivity** lifts or lowers the whole response and **Bass / Mid / High** weight the three regions
+and their drums.
+
+**In patches**, the audio arrives as uniforms. All of them rest at 0 with no sound, so a patch looks
+the same in silence as without audio at all.
+
+| Uniform | What it is |
+|---------|------------|
+| `iLevel` | overall loudness, 0 to 1 |
+| `iBass iMid iHigh` | 60–250 Hz, 800 Hz–2.5 kHz and 2.5–8 kHz energy, 0 to 1, smoothed |
+| `iOnset` | transient strength: jumps on any hit, fades over about 0.15 s |
+| `iKick iSnare iHat` | drum hit envelopes, 0 to 1: jump on the hit (by its strength) and fade over about 0.15, 0.14 and 0.07 s |
+| `iFlow` | smooth overall energy, 0 to 1: rises over about 0.3 s, settles over a second or two, never steps |
+| `iAudio` | 0 to 1, eases to 1 while sound is present and back to 0 after a couple of seconds of silence |
+
+Use `iKick`/`iSnare`/`iHat` to fire things (a puff, a flash, a pebble) and `iFlow`, `iLevel` or the
+bands for motion that follows the music.
+
+**Routing audio to knobs.** Beside LFO 1–4, four audio sources route to any knob with an amount, as an
+LFO does (`mod.low.<knob>`, `mod.mid.<knob>`, `mod.high.<knob>`, `mod.flow.<knob>` in a preset's
+values):
+
+- **LOW**: the kick envelope, or the bass held under it (the larger of the two),
+- **MID**: the snare/clap envelope, or the mids,
+- **HIGH**: the hi-hat envelope, or the highs,
+- **FLOW**: the overall energy (`iFlow`).
+
+Audio sources run 0 to 1, so a positive amount pushes the knob up on each hit and lets it fall back;
+a negative amount dips it. Amounts add with any LFOs on the same knob and the result stays in the
+knob's range. Audio motion never changes the knob's own setting, and audio routes save with presets
+and scenes like LFO routes (up to 24 routes act at once). With no sound every audio source is 0, so a
+routed knob rests where it is set.
 
 ## Writing patches
 
@@ -348,7 +392,7 @@ to the middle of the range, so the patch's look at its defaults is the look of i
 | `iTime iDelta iResolution iFrame` | time in seconds, frame delta, render size, frame count |
 | `iHuePhase` | Hue Shift accumulated over time, in turns (0 to 1): add it to a palette hue so the knob sets how fast colours turn |
 | `lfo1` ... `lfo4` | the four LFOs' outputs, -1 to 1 (the MOD page sets their shape and rate) |
-| `iLevel iBass iMid iHigh iOnset` | audio values (0 until audio reactivity arrives) |
+| `iLevel iBass iMid iHigh iOnset iKick iSnare iHat iFlow iAudio` | what Recur hears, 0 to 1 (see [Audio](#audio)) |
 | `prev(uv) gen(uv) input(uv)` | previous frame, generated imagery, input source |
 
 Helpers provided by Recur: `rot`, `luma`, `hsv2rgb`, `rgb2hsv`, `hue_rotate`, `noise`, `palette`.
@@ -452,4 +496,4 @@ patch and preset under Direct3D 11, and uploads the zip and the rendered frames.
 
 ## Roadmap
 
-Coming next: audio reactivity and MIDI learn.
+Coming next: MIDI learn.

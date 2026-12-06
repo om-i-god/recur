@@ -4,7 +4,8 @@
  *   recur_host_test <recur.plugin | recur.dll> <out_dir> [case]
  * Cases (all, in order, when none is given): default_runs broken_code broken_from_start resize input_late
  * uniforms_exposed uniform_kinds input_used input_removed input_renamed alpha_mode input_cycle all_patches dark_input
- * presets_apply preset_edited morph_same_patch morph_retarget preset_save legacy_scene preset_cancel lfo_routes pad_bends.
+ * presets_apply preset_edited morph_same_patch morph_retarget preset_save legacy_scene preset_cancel lfo_routes pad_bends
+ * audio_react.
  * Each prints
  * "PASS <case>" or "FAIL <case>: why"; exits non-zero on any FAIL. Snapped frames go to <out_dir> as .ppm files.
  * macOS uses /Applications/OBS.app. Windows: run from OBS's bin/64bit with OBS_ROOT=<obs dir> and
@@ -1603,9 +1604,17 @@ static int st_range(obs_data_t *st, const char *key, double *mn, double *mx, cha
 		return 0;
 	}
 	if (!strncmp(key, "mod.", 4)) {
-		if (key[4] < '1' || key[4] > '4' || key[5] != '.')
+		/* mod.<1-4>.<target> (LFOs) or mod.<low|mid|high|flow>.<target> (audio) */
+		static const char *const srcs[] = {"1", "2", "3", "4", "low", "mid", "high", "flow"};
+		const char *target = NULL;
+		for (size_t i = 0; i < sizeof(srcs) / sizeof(srcs[0]) && !target; i++) {
+			size_t n = strlen(srcs[i]);
+			if (!strncmp(key + 4, srcs[i], n) && key[4 + n] == '.')
+				target = key + 5 + n;
+		}
+		if (!target || !*target)
 			return 0;
-		obs_data_t *hit = st_find(st, "routable", "key", key + 6);
+		obs_data_t *hit = st_find(st, "routable", "key", target);
 		obs_data_release(hit);
 		*mn = -1.0;
 		*mx = 1.0;
@@ -3010,6 +3019,297 @@ static void case_properties_open_dock(void)
 	printf("PASS %s\n", c);
 }
 
+/* ------------------------------------------------------------------------------------------------- audio */
+
+/* a test audio source: an audio-only input whose thread plays a 120 BPM kick (a 55 Hz thump every 0.5 s)
+ * through obs_source_output_audio, so Recur's capture callback hears it like any OBS audio source */
+static void *tone_create(obs_data_t *settings, obs_source_t *source)
+{
+	(void)settings;
+	return source;
+}
+static void tone_destroy(void *data) { (void)data; }
+static const char *tone_name(void *unused)
+{
+	(void)unused;
+	return "Recur test tone";
+}
+static struct obs_source_info tone_info = {
+	.id = "recur_test_tone",
+	.type = OBS_SOURCE_TYPE_INPUT,
+	.output_flags = OBS_SOURCE_AUDIO,
+	.get_name = tone_name,
+	.create = tone_create,
+	.destroy = tone_destroy,
+};
+static volatile long tone_run;
+static obs_source_t *tone_src; /* the thread's own reference */
+static pthread_t tone_thr;
+
+static void *tone_thread(void *arg)
+{
+	(void)arg;
+	float L[480];
+	double t = 0;
+	while (os_atomic_load_long(&tone_run)) {
+		for (int i = 0; i < 480; i++) {
+			float bt = (float)fmod(t, 0.5);
+			L[i] = 0.02f * sinf(6.2831853f * 330.0f * (float)fmod(t, 1.0)) +
+			       0.9f * expf(-bt * 9.0f) * sinf(6.2831853f * 55.0f * (float)fmod(t, 1.0));
+			t += 1.0 / 48000;
+		}
+		struct obs_source_audio a = {0};
+		a.data[0] = (const uint8_t *)L;
+		a.data[1] = (const uint8_t *)L;
+		a.frames = 480;
+		a.speakers = SPEAKERS_STEREO;
+		a.format = AUDIO_FORMAT_FLOAT_PLANAR;
+		a.samples_per_sec = 48000;
+		a.timestamp = os_gettime_ns();
+		obs_source_output_audio(tone_src, &a);
+		os_sleep_ms(10);
+	}
+	obs_source_release(tone_src);
+	tone_src = NULL;
+	return NULL;
+}
+
+/* recur_state's "audio" object (NULL when missing) */
+static obs_data_t *st_audio(obs_source_t *s)
+{
+	obs_data_t *st = rstate(s);
+	obs_data_t *a = st ? obs_data_get_obj(st, "audio") : NULL;
+	obs_data_release(st);
+	return a;
+}
+
+static int rfeed(obs_source_t *s, const char *pattern)
+{
+	return rcall_str(s, "recur_audio_feed", "pattern", pattern);
+}
+
+/* what the source hears over `sec` of OBS's clock (one sample per frame): the max of `key`, and of the
+ * effective value of `eff` (when given; *lo its min) */
+static double audio_watch(obs_source_t *s, double sec, const char *key, const char *eff, double *eff_lo, double *eff_hi)
+{
+	double mx = 0;
+	if (eff_lo)
+		*eff_lo = 1e9;
+	if (eff_hi)
+		*eff_hi = -1e9;
+	uint64_t end = obs_now() + (uint64_t)(sec * 1e9);
+	do {
+		frame f = run_frames(s, 1);
+		frame_free(&f);
+		obs_data_t *a = st_audio(s);
+		double v = a ? obs_data_get_double(a, key) : 0;
+		obs_data_release(a);
+		mx = v > mx ? v : mx;
+		double e;
+		if (eff && st_effective(s, eff, &e)) {
+			*eff_lo = e < *eff_lo ? e : *eff_lo;
+			*eff_hi = e > *eff_hi ? e : *eff_hi;
+		}
+	} while (obs_now() < end);
+	return mx;
+}
+
+/* the audio values that must rest at 0 with no sound */
+static double audio_sum(obs_data_t *a)
+{
+	static const char *const k[] = {"active", "low", "mid", "high", "flow", "kick", "snare", "hat", "level"};
+	double sum = 0;
+	for (size_t i = 0; a && i < sizeof(k) / sizeof(k[0]); i++)
+		sum += fabs(obs_data_get_double(a, k[i]));
+	return sum;
+}
+
+/* Recur listens. Silence (no audio source): every audio value and uniform is 0, so the picture is exactly
+ * what it was before audio existed (a probe patch that paints the audio uniforms stays black). The
+ * synthetic kick120 feed moves the uniforms (kick > 0.3 within 1 s); a LOW route pulses Zoom's rendered value
+ * on the kicks (falling back between them; LOW keeps a bass floor while bass plays) and glides back to the
+ * base once the sound stops, never touching the settings. A real audio source is heard
+ * through the capture callback, its rename is followed (and saved), and removing it while hooked crashes
+ * nothing: values glide to 0. */
+static void case_audio_react(void)
+{
+	const char *c = "audio_react";
+	char why[600] = "";
+	static const char *probe = "// paints the audio uniforms: black when they are all 0\n"
+				   "vec4 generate(vec2 uv)\n{\n"
+				   "    return vec4(iKick + iSnare + iHat, iFlow + iAudio, iLevel + iBass + iMid + iHigh + iOnset, 1.0);\n"
+				   "}\n";
+	obs_data_t *d = obs_data_create();
+	obs_data_set_string(d, "code", probe);
+	obs_data_set_int(d, "res", 720);
+	obs_source_t *ps = obs_source_create("recur_source", "audio_probe", d, NULL);
+	obs_data_release(d);
+	if (!ps)
+		FAILF(c, "obs_source_create returned NULL");
+	frame f = run_frames(ps, 30);
+	ui_drain();
+	long sum0 = f.sum;
+	int read0 = f.rgb != NULL;
+	frame_free(&f);
+	obs_data_t *a = st_audio(ps);
+	obs_data_t *set = obs_source_get_settings(ps);
+	if (!a)
+		snprintf(why, sizeof(why), "recur_state has no audio object");
+	else if (strcmp(obs_data_get_string(a, "source"), "Desktop Audio") != 0 ||
+		 strcmp(obs_data_get_string(set, "audio_source"), "Desktop Audio") != 0)
+		snprintf(why, sizeof(why), "default audio source '%s' (settings '%s'), want Desktop Audio",
+			 obs_data_get_string(a, "source"), obs_data_get_string(set, "audio_source"));
+	else if (obs_data_get_bool(a, "hooked"))
+		snprintf(why, sizeof(why), "hooked with no audio source in this host");
+	else if (audio_sum(a) != 0.0)
+		snprintf(why, sizeof(why), "silence: audio values sum to %g, want exactly 0", audio_sum(a));
+	else if (!read0 || sum0 != 0)
+		snprintf(why, sizeof(why), "silence: the audio-uniform probe is not black (sum %ld)", sum0);
+	else if (fabs(obs_data_get_double(set, "audio_sens") - 1.0) > 1e-9 || fabs(obs_data_get_double(set, "audio_bass") - 1.0) > 1e-9)
+		snprintf(why, sizeof(why), "audio_sens/audio_bass defaults are not 1");
+	obs_data_release(set);
+	obs_data_release(a);
+
+	/* the synthetic pattern: the uniforms move */
+	double kick = 0, flow = 0;
+	long sum1 = 0;
+	if (!*why) {
+		if (!rfeed(ps, "kick120"))
+			snprintf(why, sizeof(why), "recur_audio_feed proc missing");
+		else {
+			kick = audio_watch(ps, 1.0, "kick", NULL, NULL, NULL);
+			flow = audio_watch(ps, 0.5, "flow", NULL, NULL, NULL);
+			f = run_frames(ps, 1);
+			sum1 = f.sum;
+			if (f.rgb)
+				write_ppm(&f, "audio_probe_fed");
+			frame_free(&f);
+			a = st_audio(ps);
+			int feeding = a && obs_data_get_bool(a, "feeding");
+			obs_data_release(a);
+			if (!(kick > 0.3))
+				snprintf(why, sizeof(why), "kick120: kick peaked at %g within 1 s, want > 0.3", kick);
+			else if (!(flow > 0.1))
+				snprintf(why, sizeof(why), "kick120: flow peaked at %g, want > 0.1", flow);
+			else if (!feeding)
+				snprintf(why, sizeof(why), "state audio.feeding is false while fed");
+			else if (sum1 <= 0)
+				snprintf(why, sizeof(why), "kick120: the audio-uniform probe stayed black");
+		}
+	}
+	rfeed(ps, "off");
+	obs_source_release(ps);
+
+	/* LOW -> Zoom: the rendered zoom moves on the kicks and returns between them; settings untouched */
+	obs_source_t *rs = NULL;
+	double zlo = 0, zhi = 0, zoom0 = 0, base = 0;
+	if (!*why) {
+		rs = preset_source("audio_route", "factory/default", 0.0);
+		frames(rs, 10);
+		set = obs_source_get_settings(rs);
+		zoom0 = obs_data_get_double(set, "zoom");
+		obs_data_release(set);
+		obs_data_t *st = rstate(rs);
+		if (!st || !st_value(st, "zoom", &base))
+			base = zoom0;
+		obs_data_release(st);
+		d = obs_data_create();
+		obs_data_set_double(d, "mod.low.zoom", 0.5);
+		obs_source_update(rs, d);
+		obs_data_release(d);
+		frames(rs, 5);
+		double v;
+		if (st_effective(rs, "zoom", &v) && fabs(v - base) > 1e-6)
+			snprintf(why, sizeof(why), "LOW route moved zoom in silence (%g vs base %g)", v, base);
+	}
+	if (!*why) {
+		rfeed(rs, "kick120");
+		audio_watch(rs, 1.0, "low", NULL, NULL, NULL); /* the analyser finds its range */
+		audio_watch(rs, 2.0, "low", "zoom", &zlo, &zhi);
+		rfeed(rs, "off");
+		/* the sound stops: the route glides back to the base */
+		double rlo = 0, rhi = 0, zend = 0;
+		audio_watch(rs, 3.0, "low", NULL, NULL, NULL);
+		audio_watch(rs, 0.2, "low", "zoom", &rlo, &rhi);
+		zend = rhi;
+		set = obs_source_get_settings(rs);
+		double zoom1 = obs_data_get_double(set, "zoom");
+		int extra = obs_data_has_user_value(set, "mod.low.mid") || obs_data_has_user_value(set, "audio_source");
+		obs_data_release(set);
+		obs_data_t *st = rstate(rs);
+		double rv = 0;
+		int listed = st && st_value(st, "mod.low.zoom", &rv) && fabs(rv - 0.5) < 1e-6;
+		obs_data_release(st);
+		if (!(zhi - base > 0.01))
+			snprintf(why, sizeof(why), "LOW->zoom: rendered zoom peaked %g over base %g, want > +0.01", zhi, base);
+		else if (!(zhi - zlo > 0.35 * (zhi - base)))
+			snprintf(why, sizeof(why), "LOW->zoom does not pulse (falls back only %g of its %g rise between kicks)",
+				 zhi - zlo, zhi - base);
+		else if (!(fabs(zend - base) < 0.002))
+			snprintf(why, sizeof(why), "LOW->zoom did not return to base %g 3 s after the sound stopped (%g)", base, zend);
+		else if (fabs(zoom1 - zoom0) > 1e-9 || extra)
+			snprintf(why, sizeof(why), "settings changed under audio modulation (zoom %g -> %g, extra keys %d)", zoom0, zoom1, extra);
+		else if (!listed)
+			snprintf(why, sizeof(why), "recur_state values do not list mod.low.zoom = 0.5");
+	}
+
+	/* a real audio source: heard through the capture callback, rename followed, removal survived */
+	double heard = 0, after = 1;
+	if (!*why) {
+		obs_register_source(&tone_info);
+		obs_source_t *tone = obs_source_create("recur_test_tone", "aud_tone", NULL, NULL);
+		tone_src = obs_source_get_ref(tone);
+		os_atomic_set_long(&tone_run, 1);
+		pthread_create(&tone_thr, NULL, tone_thread, NULL);
+		d = obs_data_create();
+		obs_data_set_string(d, "audio_source", "aud_tone");
+		obs_source_update(rs, d);
+		obs_data_release(d);
+		heard = audio_watch(rs, 1.5, "kick", NULL, NULL, NULL);
+		a = st_audio(rs);
+		int hooked = a && obs_data_get_bool(a, "hooked");
+		obs_data_release(a);
+		obs_source_set_name(tone, "aud_tone_renamed");
+		frames(rs, 10);
+		ui_drain();
+		set = obs_source_get_settings(rs);
+		char nm[128];
+		snprintf(nm, sizeof(nm), "%s", obs_data_get_string(set, "audio_source"));
+		obs_data_release(set);
+		frames(rs, 5);
+		a = st_audio(rs);
+		int still = a && obs_data_get_bool(a, "hooked");
+		obs_data_release(a);
+		/* removed while hooked and still playing */
+		obs_source_remove(tone);
+		obs_source_release(tone);
+		frames(rs, 20);
+		os_atomic_set_long(&tone_run, 0);
+		pthread_join(tone_thr, NULL);
+		audio_watch(rs, 4.0, "low", NULL, NULL, NULL);
+		a = st_audio(rs);
+		after = audio_sum(a);
+		int gone = a && !obs_data_get_bool(a, "hooked");
+		double low = a ? obs_data_get_double(a, "low") : 1, act = a ? obs_data_get_double(a, "active") : 1;
+		obs_data_release(a);
+		if (!hooked)
+			snprintf(why, sizeof(why), "not hooked to the test tone source");
+		else if (!(heard > 0.3))
+			snprintf(why, sizeof(why), "the test tone's kicks peaked at %g through the capture callback, want > 0.3", heard);
+		else if (strcmp(nm, "aud_tone_renamed") != 0 || !still)
+			snprintf(why, sizeof(why), "rename: settings audio_source '%s', hooked %d", nm, still);
+		else if (!gone)
+			snprintf(why, sizeof(why), "still hooked after the audio source was removed");
+		else if (!(low < 0.02 && act < 0.1))
+			snprintf(why, sizeof(why), "4 s after removal low %g active %g, want gliding to 0", low, act);
+	}
+	obs_source_release(rs);
+	if (*why)
+		FAILF(c, "%s", why);
+	printf("PASS %s (kick %.2f, flow %.2f, zoom %.3f..%.3f over base %.3f, tone kick %.2f, after removal %.3f)\n", c,
+	       kick, flow, zlo, zhi, base, heard, after);
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 3) {
@@ -3123,7 +3423,8 @@ int main(int argc, char **argv)
 		       {"scene_reload", case_scene_reload},
 		       {"properties_open_dock", case_properties_open_dock},
 		       {"lfo_routes", case_lfo_routes},
-		       {"pad_bends", case_pad_bends}};
+		       {"pad_bends", case_pad_bends},
+		       {"audio_react", case_audio_react}};
 	int ran = 0;
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		/* later cases build on default_runs' source */

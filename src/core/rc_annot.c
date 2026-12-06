@@ -9,6 +9,7 @@ static const char *const builtins[] = {
 	"zoom", "rotate", "decay", "hueShift", "saturation", "inputMix", "brightness",
 	"macro1", "macro2", "macro3", "macro4", "macro5", "macro6", "macro7", "macro8",
 	"iTime", "iDelta", "iHuePhase", "iResolution", "iFrame", "iLevel", "iBass", "iMid", "iHigh", "iOnset",
+	"iKick", "iSnare", "iHat", "iFlow", "iAudio",
 	"lfo1", "lfo2", "lfo3", "lfo4", "ViewProj", "prevTex", "genTex", "inputTex",
 	"rcAlpha", "rcAlphaThreshold", "rcAlphaSoftness", "rcHueKick",
 	/* prelude helpers, stage samplers and types (input/output: the names patch authors write) */

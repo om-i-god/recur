@@ -55,6 +55,11 @@ uniform float iBass;
 uniform float iMid;
 uniform float iHigh;
 uniform float iOnset;
+uniform float iKick;
+uniform float iSnare;
+uniform float iHat;
+uniform float iFlow;
+uniform float iAudio; // 0..1, eases to 1 while sound is present
 uniform float lfo1;
 uniform float lfo2;
 uniform float lfo3;

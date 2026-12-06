@@ -80,6 +80,9 @@ static void builtin_name_rejected(void)
 		      rc_is_builtin_name("iHuePhase") && rc_is_builtin_name("rcHueKick"),
 	      "names");
 	CHECK(!rc_is_builtin_name("warp") && !rc_is_builtin_name("macro9"), "non-names");
+	CHECK(rc_is_builtin_name("iKick") && rc_is_builtin_name("iSnare") && rc_is_builtin_name("iHat") &&
+		      rc_is_builtin_name("iFlow") && rc_is_builtin_name("iAudio"),
+	      "audio uniforms are built-ins");
 }
 
 /* prelude helpers, stage names and prelude types are reserved too: a uniform using one gets the clear error */
