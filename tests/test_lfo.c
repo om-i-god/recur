@@ -105,19 +105,19 @@ static void phase_offset(void)
 
 static void route_clamps(void)
 {
-	float l[RC_LFO_COUNT] = {1, 0, 0, 0}, a[RC_LFO_COUNT] = {1, 0, 0, 0};
+	float l[RC_MOD_SOURCES] = {1, 0, 0, 0}, a[RC_MOD_SOURCES] = {1, 0, 0, 0};
 	CHECK(rc_mod_apply(0.95f, 0, 1, 0, l, a) == 1.0f, "clamps to max");
-	float ln[RC_LFO_COUNT] = {-1, 0, 0, 0};
+	float ln[RC_MOD_SOURCES] = {-1, 0, 0, 0};
 	CHECK(rc_mod_apply(0.05f, 0, 1, 0, ln, a) == 0.0f, "clamps to min");
 	CHECK(rc_mod_apply(NAN, 0.2f, 1, 0, l, a) == 0.2f, "NaN base -> min");
-	float lnan[RC_LFO_COUNT] = {NAN, 0, 0, 0};
+	float lnan[RC_MOD_SOURCES] = {NAN, 0, 0, 0};
 	float r = rc_mod_apply(0.5f, 0, 1, 0, lnan, a);
 	CHECK(r >= 0.0f && r <= 1.0f, "NaN lfo stays in range (%f)", r);
 }
 
 static void route_int_rounds(void)
 {
-	float l[RC_LFO_COUNT] = {0.3f, 0, 0, 0}, a[RC_LFO_COUNT] = {0.5f, 0, 0, 0};
+	float l[RC_MOD_SOURCES] = {0.3f, 0, 0, 0}, a[RC_MOD_SOURCES] = {0.5f, 0, 0, 0};
 	CHECK(rc_mod_apply(2, 0, 8, 1, l, a) == 3.0f, "int rounds: %f", rc_mod_apply(2, 0, 8, 1, l, a));
 	float r = rc_mod_apply(2, 0, 8, 0, l, a);
 	CHECK(near(r, 2.6f, 1e-5f), "float keeps fraction: %f", r);
@@ -125,10 +125,29 @@ static void route_int_rounds(void)
 
 static void route_sums(void)
 {
-	float l[RC_LFO_COUNT] = {0.5f, 0.5f, 0, 0}, a[RC_LFO_COUNT] = {0.5f, -0.5f, 0, 0};
+	float l[RC_MOD_SOURCES] = {0.5f, 0.5f, 0, 0}, a[RC_MOD_SOURCES] = {0.5f, -0.5f, 0, 0};
 	CHECK(near(rc_mod_apply(0.4f, 0, 1, 0, l, a), 0.4f, 1e-6f), "cancel");
-	float a2[RC_LFO_COUNT] = {0.5f, 0.5f, 0, 0};
+	float a2[RC_MOD_SOURCES] = {0.5f, 0.5f, 0, 0};
 	CHECK(near(rc_mod_apply(0.4f, 0, 1, 0, l, a2), 0.65f, 1e-6f), "sum");
+}
+
+/* audio sources (LOW MID HIGH FLOW, 0..1 unipolar) add like LFOs: + value x amount x half the range */
+static void route_audio_sources(void)
+{
+	CHECK(RC_MOD_SOURCES == 8 && RC_MOD_LOW == 4 && RC_MOD_FLOW == 7, "8 sources, audio at 4..7");
+	CHECK(RC_MOD_MAX_ROUTES == 24, "route cap 24");
+	float s[RC_MOD_SOURCES] = {0, 0, 0, 0, 1.0f, 0, 0, 0}, a[RC_MOD_SOURCES] = {0, 0, 0, 0, 0.5f, 0, 0, 0};
+	CHECK(near(rc_mod_apply(0.2f, 0, 1, 0, s, a), 0.45f, 1e-6f), "LOW at 1 pushes up: %f", rc_mod_apply(0.2f, 0, 1, 0, s, a));
+	s[4] = 0.0f;
+	CHECK(near(rc_mod_apply(0.2f, 0, 1, 0, s, a), 0.2f, 1e-6f), "LOW at 0 rests on the base");
+	/* an LFO and FLOW together sum */
+	float s2[RC_MOD_SOURCES] = {1, 0, 0, 0, 0, 0, 0, 0.5f}, a2[RC_MOD_SOURCES] = {0.2f, 0, 0, 0, 0, 0, 0, 0.4f};
+	CHECK(near(rc_mod_apply(0.0f, -1, 1, 0, s2, a2), 0.4f, 1e-6f), "lfo + flow: %f", rc_mod_apply(0.0f, -1, 1, 0, s2, a2));
+	/* the old 4-source behaviour: audio slots at 0 change nothing */
+	float l[RC_MOD_SOURCES] = {0.5f, -0.25f, 1, 0}, am[RC_MOD_SOURCES] = {0.5f, 0.5f, -0.1f, 0.3f};
+	CHECK(near(rc_mod_apply(0.5f, 0, 1, 0, l, am), 0.5f + (0.25f - 0.125f - 0.1f) * 0.5f, 1e-6f), "lfo-only unchanged");
+	float nan_s[RC_MOD_SOURCES] = {0, 0, 0, 0, 0, 0, NAN, 0}, nan_a[RC_MOD_SOURCES] = {0, 0, 0, 0, 0, 0, 1, 0};
+	CHECK(near(rc_mod_apply(0.3f, 0, 1, 0, nan_s, nan_a), 0.3f, 1e-6f), "NaN audio term skipped");
 }
 
 static void tap_tempo(void)
@@ -155,6 +174,7 @@ int main(void)
 	route_clamps();
 	route_int_rounds();
 	route_sums();
+	route_audio_sources();
 	tap_tempo();
 	if (fails) {
 		printf("%d failure(s)\n", fails);

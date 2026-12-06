@@ -48,15 +48,28 @@ void rc_valueset_free(rc_valueset *s)
 	s->count = s->cap = 0;
 }
 
+static const char *const rc_mod_src_keys[8] = {"1", "2", "3", "4", "low", "mid", "high", "flow"};
+
+const char *rc_mod_source_key(int src)
+{
+	return src >= 0 && src < 8 ? rc_mod_src_keys[src] : NULL;
+}
+
 int rc_mod_key_parse(const char *key, int *lfo, const char **target)
 {
-	if (!key || strncmp(key, "mod.", 4) != 0 || key[4] < '1' || key[4] > '4' || key[5] != '.' || !key[6])
+	if (!key || strncmp(key, "mod.", 4) != 0)
 		return 0;
-	if (lfo)
-		*lfo = key[4] - '1';
-	if (target)
-		*target = key + 6;
-	return 1;
+	for (int i = 0; i < 8; i++) {
+		size_t n = strlen(rc_mod_src_keys[i]);
+		if (strncmp(key + 4, rc_mod_src_keys[i], n) != 0 || key[4 + n] != '.' || !key[5 + n])
+			continue;
+		if (lfo)
+			*lfo = i;
+		if (target)
+			*target = key + 5 + n;
+		return 1;
+	}
+	return 0;
 }
 
 void rc_valueset_lerp(const rc_valueset *a, const rc_valueset *b, float t, rc_valueset *out)

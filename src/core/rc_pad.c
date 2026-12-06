@@ -77,8 +77,8 @@ float rc_pad_kick_decay(float cur, float dt)
 
 float rc_pad_keep(float base, float bend, float min, float max, int is_int)
 {
-	float lfo[RC_LFO_COUNT] = {bend, 0, 0, 0};
-	float amt[RC_LFO_COUNT] = {1, 0, 0, 0};
+	float lfo[RC_MOD_SOURCES] = {bend};
+	float amt[RC_MOD_SOURCES] = {1};
 	return rc_mod_apply(base, min, max, is_int, lfo, amt);
 }
 
