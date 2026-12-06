@@ -1,0 +1,17 @@
+{
+  "name": "Physarum — Lace",
+  "patch": "physarum.glsl",
+  "values": {
+    "macro1": 0.1,
+    "macro2": 0.6,
+    "macro3": 0.2,
+    "macro4": 0.15,
+    "macro5": 0.3,
+    "macro6": 0.75,
+    "macro7": 0.6
+  },
+  "tags": [
+    "organic",
+    "simulation"
+  ]
+}

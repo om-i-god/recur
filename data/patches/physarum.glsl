@@ -1,14 +1,15 @@
-// Physarum: a slime mould of about 230,000 agents in three species, run as a real simulation
+// Physarum: a slime mould of tens of thousands of agents in three species, run as a real simulation
 // (Jones 2010: sense, rotate, move, deposit). Each agent sniffs the trail ahead of it through three
 // sensors, turns toward the strongest scent and steps forward, laying its own species' trail as it
 // goes; the trails spread and fade. Agents follow their own kind and shy away from the other two, so
 // the colony grows into glowing veined networks in three bold colours that braid, compete for
 // territory and constantly rewire. Drifting food spots pull every species, so highways form between
 // them like a mould spanning oat flakes.
-// Simulation: an agent table (640x360, one agent per texel: position, heading, species) moves twice
+// Simulation: an agent table (1024x576, one agent per texel: position, heading, species) moves twice
 // per tick; the trail (render size, wrapping: one channel per species plus the shared food scent in
 // alpha) takes the agents' deposits, then blurs and decays; a quarter-size glow buffer blooms it.
-// Agents that collide merge, and empty table texels slowly hatch new agents, so the colony stays full.
+// A move into a taken texel is refused (Jones), arrivals that collide are settled at random, and empty
+// texels beside agents hatch copies of them, holding the colony near its Population share.
 // Audio: flow (overall energy) speeds the agents up, kicks make them branch and turn off their veins,
 // snares flash the glow, hats sharpen the fine veins.
 // Core controls: Zoom / Rotate drift the glowing afterimage of the network (scaled by Afterglow
@@ -42,7 +43,8 @@ uniform float food = 0.5; // @range 0 1 @macro 5 @label "Food"
 uniform float persistence = 0.5; // @range 0 1 @macro 6 @label "Trail Persistence"
 uniform float glowAmount = 0.75; // @range 0 1.5 @macro 7 @label "Glow"
 // @group Colony
-uniform float population = 0.22; // @range 0.08 0.4 @step 0.05 @label "Population (Share of the Table)"
+uniform float population = 0.12; // @range 0.04 0.3 @step 0.05 @label "Population (Share of the Table)"
+uniform float sensorSpread = 1.0; // @range 0.5 2 @step 0.05 @label "Sensor Spread"
 uniform float wander = 0.3; // @range 0 1 @step 0.05 @label "Wander"
 uniform float kickBranch = 0.7; // @range 0 1 @step 0.05 @label "Kick Branching"
 uniform float flowSpeed = 0.6; // @range 0 1 @step 0.05 @label "Flow Speed-up"
@@ -79,23 +81,23 @@ float ph_food(vec2 uv)
 vec3 ph_geometry()
 {
 	float n = clamp(network, 0.0, 1.0);
-	float sa = mix(0.39, 0.62, n);
-	float so = mix(13.0, 42.0, n);
-	float ra = mix(0.6, 0.8, n);
-	return vec3(sa, so, ra);
+	float sa = mix(0.45, 0.65, n);
+	float so = mix(16.0, 50.0, n);
+	float ra = mix(0.65, 0.83, n);
+	return vec3(sa * sensorSpread, so, ra);
 }
 
 // the clock: x = ticks since the start, y = the share of table texels holding an agent (sampled)
 vec4 tick(vec2 uv)
 {
 	vec4 c = clockAt(vec2(0.0, 0.0));
-	vec2 stp = agentsSize / vec2(48.0, 27.0);
+	vec2 stp = agentsSize / vec2(32.0, 18.0);
 	float n = 0.0;
-	for (int j = 0; j < 27; j++) {
-		for (int i = 0; i < 48; i++)
+	for (int j = 0; j < 18; j++) {
+		for (int i = 0; i < 32; i++)
 			n += step(0.5, agentsAt(floor((vec2(float(i), float(j)) + 0.37) * stp)).w);
 	}
-	return vec4(c.x + 1.0, n / 1296.0, 0.0, 1.0);
+	return vec4(c.x + 1.0, n / 576.0, 0.0, 1.0);
 }
 
 float ph_sense(vec2 p, vec3 w)
@@ -127,7 +129,7 @@ vec4 move(vec2 uv)
 		vec4 par = agentsAt(bin + vec2(rc_mod(kk, 3.0), floor(kk / 3.0)) - 1.0);
 		if (par.w > 0.0 && rnd.x < deficit * 2.0)
 			return vec4((bin + 0.2 + 0.6 * r2.yz) * agentsTexel, par.z + (rnd.y - 0.5) * 0.6, par.w);
-		if (rnd.x > 1.0 - deficit * 0.05 - 0.00002)
+		if (rnd.x > 1.0 - deficit * 0.01 - 0.00002)
 			return vec4((bin + 0.5) * agentsTexel, r2.z * 6.2832, floor(r2.y * 2.999) + 1.0);
 		return vec4(0.0, 0.0, 0.0, 0.0);
 	}
@@ -168,7 +170,33 @@ vec4 move(vec2 uv)
 	return vec4(np, hd, a.w);
 }
 
-vec4 rebin(vec2 uv) { return agentsRebin(uv); }
+// hands agents on to the texel they moved into, like agentsRebin, but when several arrive at once the
+// winner is drawn at random each tick: a fixed neighbour order would favour one direction of travel
+// and slowly comb the whole colony into parallel lanes
+vec4 rebin(vec2 uv)
+{
+	vec2 bin = floor(uv * agentsSize);
+	vec4 own = agentsAt(bin);
+	vec2 d0 = floor(fract(own.xy) * agentsSize) - bin;
+	if (own.w > 0.0 && abs(d0.x) + abs(d0.y) < 0.5)
+		return own; // an agent that stays keeps its texel
+	vec4 best = vec4(0.0, 0.0, 0.0, 0.0);
+	float bestKey = 2.0;
+	float salt = rc_mod(iTime * 60.0, 4096.0) + 7.0 * iStep;
+	for (int j = -1; j <= 1; j++) {
+		for (int i = -1; i <= 1; i++) {
+			vec2 nb = bin + vec2(float(i), float(j));
+			vec4 a = agentsAt(nb);
+			vec2 d = floor(fract(a.xy) * agentsSize) - bin;
+			float key = ph_hash3(vec3(rc_mod(nb, agentsSize), salt)).x;
+			if (a.w > 0.0 && abs(d.x) + abs(d.y) < 0.5 && key < bestKey) {
+				best = a;
+				bestKey = key;
+			}
+		}
+	}
+	return best;
+}
 
 Splat deposit(vec2 uv)
 {
@@ -232,7 +260,11 @@ vec3 ph_compose(vec2 uv)
 	float vig = 1.0 - 0.35 * dot(uv - 0.5, uv - 0.5) * 2.0;
 	vec3 col = groundCol * vig;
 	col += (c0 * gv.r + c1 * gv.g + c2 * gv.b) * glowAmount * 0.55 * flash;
-	col += c0 * v.r + c1 * v.g + c2 * v.b;
+	col += (c0 * v.r + c1 * v.g + c2 * v.b) * 0.8;
+	// vein cores: where the trail stands above its own blurred surroundings, a hotter, lighter line
+	vec3 ridge = vec3(1.0, 1.0, 1.0) - exp(-max(t.rgb - g.rgb * 1.25, vec3(0.0, 0.0, 0.0)) * gain * 1.5);
+	col += (mix(c0, vec3(1.0, 1.0, 1.0), 0.35) * ridge.r + mix(c1, vec3(1.0, 1.0, 1.0), 0.35) * ridge.g +
+		mix(c2, vec3(1.0, 1.0, 1.0), 0.35) * ridge.b) * 0.45;
 	// where veins pile up they burn toward white
 	float hot = v.r * v.g + v.g * v.b + v.b * v.r;
 	col += vec3(1.0, 0.95, 0.9) * hot * 0.35;
