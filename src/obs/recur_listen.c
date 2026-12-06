@@ -294,9 +294,9 @@ void rc_listen_tick(rc_listen *l, float dt, rc_listen_out *out)
 	o.hat = rc_listen_unit(a.hat);
 	/* flow idles above 0 in silence; scaled by `active` it rests at 0 with no sound at all */
 	o.flow = rc_listen_unit(a.flow * o.active);
-	o.src[0] = fmaxf(o.kick, o.bass * 0.6f);
-	o.src[1] = fmaxf(o.snare, o.mid * 0.6f);
-	o.src[2] = fmaxf(o.hat, o.high * 0.6f);
+	o.src[0] = fmaxf(o.kick, o.bass * 0.25f);
+	o.src[1] = fmaxf(o.snare, o.mid * 0.25f);
+	o.src[2] = fmaxf(o.hat, o.high * 0.25f);
 	o.src[3] = o.flow;
 	*out = o;
 	pthread_mutex_lock(&l->mu);
