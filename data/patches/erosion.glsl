@@ -16,9 +16,9 @@
 // Audio: kicks burst the storm cells into cloudbursts, the overall flow (iFlow) thickens the rain,
 // snares flash lightning across the land, hats make the water glint.
 
-// @state land 0.5 full wrap
-// @state flux 0.5 full wrap
-// @state fluxd 0.5 full wrap
+// @state land 0.4 full wrap
+// @state flux 0.4 full wrap
+// @state fluxd 0.4 full wrap
 // @state cam 1x1 full
 // @step view -> cam
 // @step flowOrth -> flux
@@ -189,7 +189,8 @@ vec4 flowDiag(vec2 uv)
 }
 
 // one erosion substep; `part` (0..2) staggers which rows refresh the costly uplift target, so each
-// substep refreshes one row in 24 and the whole target is fresh every 8 ticks (it morphs over tens
+// substep refreshes one band of 8 rows in 24 (whole bands keep GPU tiles together) and the whole
+// target is fresh every 8 ticks (it morphs over tens
 // of seconds, so nobody sees the lag)
 vec4 er_erode(vec2 uv, float part)
 {
@@ -203,7 +204,7 @@ vec4 er_erode(vec2 uv, float part)
 		return vec4(b0, max(sea0 - b0, 0.0) + 0.02, 0.0, b0 + 1.0);
 	}
 	float tick = floor(t * 60.0 + 0.5);
-	float tgt = rc_mod(px.y + tick * 3.0 + part, 24.0) < 0.5 ? er_target(uv, t) : c.a - 1.0;
+	float tgt = rc_mod(floor(px.y / 8.0) + tick * 3.0 + part, 24.0) < 0.5 ? er_target(uv, t) : c.a - 1.0;
 	vec4 f = fluxAt(px);
 	vec4 fd = fluxdAt(px);
 	// inflows: each neighbour's outflow towards this cell
