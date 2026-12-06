@@ -6,7 +6,8 @@
  * Writes <out>/<fixture>_<tab>_<width>.png (the handheld as the dock's scroll area shows it, one per screen
  * page fdbk/macro/patch/mod/setup) at 320 and 480 px, plus empty_320.png, empty_setup_320.png and
  * paging_patch_320.png, menu_presets_320.png, menu_confirm_320.png, menu_sources_320.png and
- * route_popup_<320|480>.png (the LFO route popup on mod.json's Zoom); prints "PASS <check>" / "FAIL <check>: why" and
+ * route_popup_<320|480>.png (the LFO route popup on mod.json's Zoom), route_audio_<320|480>.png (the popup on
+ * audio.json's LOW-routed Zoom) and menu_audio_320.png (SETUP's audio source list); prints "PASS <check>" / "FAIL <check>: why" and
  * exits non-zero on any FAIL. Fixtures: tools/dock_fixtures (captured with the host test's
  * RECUR_STATE_DUMP=1, plus a hand-written one with colour, int and toggle controls).
  * With RECUR_WRITE_DOC_PNG=1 it also writes the README's docs/dock.png (next to the fixtures' tools/ dir).
@@ -96,6 +97,7 @@ void render(const QString &name, const QByteArray &json, const QString &outDir)
 			dock->setSources({{QStringLiteral("a"), QStringLiteral("Recur 1")}, {QStringLiteral("b"), QStringLiteral("Recur 2")}},
 					 QStringLiteral("a"));
 			dock->setInputs({QStringLiteral("Webcam"), QStringLiteral("Display Capture")}, QStringLiteral("Webcam"));
+			dock->setAudioSources({QStringLiteral("Desktop Audio"), QStringLiteral("Mic/Aux")}, QStringLiteral("Desktop Audio"));
 			dock->applyState(json);
 			dock->setLagging(name.contains(QLatin1String("plasma")));
 			dock->setTab(t);
@@ -838,9 +840,10 @@ void modPage(const QByteArray &mod)
 	const bool turned = sets.value(QStringLiteral("mod.3.zoom")).toDouble() > -0.2;
 	setCount = 0;
 	click(&p, p.modRect(P::PartRouteClear).center());
-	bool cleared = setCount == 4;
-	for (int i = 1; i <= 4; i++)
-		cleared = cleared && sets.value(QStringLiteral("mod.%1.zoom").arg(i)).toDouble() == 0.0;
+	bool cleared = setCount == 8;
+	for (const char *src : {"1", "2", "3", "4", "low", "mid", "high", "flow"})
+		cleared = cleared && sets.contains(QStringLiteral("mod.%1.zoom").arg(QLatin1String(src))) &&
+			  sets.value(QStringLiteral("mod.%1.zoom").arg(QLatin1String(src))).toDouble() == 0.0;
 	cleared = cleared && zoom->modMarker() == 0;
 	key(&p, Qt::Key_Escape);
 	const bool closed = p.menu() == P::MenuNone && p.routeKey().isEmpty() && zoom->isVisible() && !p.routeKnob()->isVisible();
@@ -860,6 +863,205 @@ void modPage(const QByteArray &mod)
 	o[QLatin1String("patch")] = QStringLiteral("other.glsl");
 	p.applyState(QJsonDocument(o).toJson());
 	check(open2 && p.menu() == P::MenuNone, "route_popup_closes_on_patch_change");
+}
+
+/* round 7: audio — the route popup's eight sources, audio markers and ticks, SETUP's audio field and knobs
+ * (fixture audio.json: plasma hearing sound, LOW on zoom, FLOW on rotate, HIGH on M2, MID + LFO 2 on M3) */
+QByteArray withAudioValues(const QByteArray &json, double low, double mid, double high, double flow, double active)
+{
+	QJsonObject o = QJsonDocument::fromJson(json).object();
+	QJsonObject a = o.value(QLatin1String("audio")).toObject();
+	a[QLatin1String("low")] = low;
+	a[QLatin1String("mid")] = mid;
+	a[QLatin1String("high")] = high;
+	a[QLatin1String("flow")] = flow;
+	a[QLatin1String("active")] = active;
+	o[QLatin1String("audio")] = a;
+	return QJsonDocument(o).toJson();
+}
+
+void audioPage(const QByteArray &audio)
+{
+	using P = RcPanel;
+	/* the popup on an audio-routed knob, as the dock shows it */
+	for (int w : {320, 480}) {
+		auto *dock = new RcPanel;
+		dock->setSources({{QStringLiteral("a"), QStringLiteral("Recur 1")}}, QStringLiteral("a"));
+		dock->applyState(audio);
+		QWidget *wrap = rc_panel_wrap(dock);
+		wrap->resize(w, w * rcpx::kHandheldH / rcpx::kHandheldW + 24);
+		wrap->show();
+		QApplication::processEvents();
+		dock->openRoute(QStringLiteral("zoom"));
+		QApplication::processEvents();
+		check(dock->menu() == P::MenuRoute && dock->routeLfo() == 4, "route_popup_opens_on_its_audio_source",
+		      QString::number(dock->routeLfo()));
+		savePng(wrap->grab(), QStringLiteral("%1/route_audio_%2.png").arg(g_out).arg(w));
+		delete wrap;
+	}
+
+	RcPanel p;
+	p.resize(320, 520);
+	p.show();
+	p.setAudioSources({QStringLiteral("Desktop Audio"), QStringLiteral("Mic/Aux")}, QStringLiteral("Desktop Audio"));
+	p.applyState(audio);
+	QApplication::processEvents();
+	QHash<QString, QVariant> sets;
+	QStringList order;
+	p.onSet = [&](const QString &k, const QVariant &v) {
+		sets.insert(k, v);
+		order << k;
+	};
+
+	/* markers: L on zoom, F on rotate, H on M2, '+' on M3 (MID and LFO 2), 1 on hue */
+	auto knob = [&](const char *k) { return dynamic_cast<RcKnob *>(p.control(QLatin1String(k))); };
+	RcKnob *zoom = knob("zoom"), *rot = knob("rotate"), *m2 = knob("macro2"), *m3 = knob("macro3"), *hue = knob("hueShift");
+	const bool markers = zoom && rot && m2 && m3 && hue && zoom->modMarker() == 7 && rot->modMarker() == 10 &&
+			     m2->modMarker() == 9 && m3->modMarker() == 5 && hue->modMarker() == 1 &&
+			     std::fabs(p.routes(QStringLiteral("zoom"))[4] - 0.4) < 1e-9;
+	check(markers, "audio_route_markers",
+	      zoom && rot && m2 && m3 ? QString("%1 %2 %3 %4").arg(zoom->modMarker()).arg(rot->modMarker()).arg(m2->modMarker())
+						     .arg(m3->modMarker())
+				  : QString());
+	check(sets.isEmpty(), "audio_state_does_not_write");
+	/* the audio tick: LOW 0.82 x 0.4 pushes zoom up, FLOW x -0.3 pulls rotate down; silence puts them back */
+	const bool up = zoom && zoom->modValue() > zoom->value() + 1e-6 && rot && rot->modValue() < rot->value() - 1e-6;
+	p.applyState(withAudioValues(audio, 0, 0, 0, 0, 0));
+	const bool rest = zoom && std::fabs(zoom->modValue() - zoom->value()) < 1e-9 && std::fabs(rot->modValue() - rot->value()) < 1e-9;
+	check(up && rest, "audio_tick_follows_state", QString("up %1 rest %2").arg(up).arg(rest));
+	p.applyState(audio);
+
+	/* the popup: eight cells; ◀ ▶ walk all eight and wrap; a click picks any */
+	p.openRoute(QStringLiteral("zoom"));
+	QList<int> right, left;
+	for (int i = 0; i < 8; i++) {
+		p.press(P::BtnRight);
+		right << p.routeLfo();
+	}
+	for (int i = 0; i < 8; i++) {
+		p.press(P::BtnLeft);
+		left << p.routeLfo();
+	}
+	check(right == QList<int>({5, 6, 7, 0, 1, 2, 3, 4}) && left == QList<int>({3, 2, 1, 0, 7, 6, 5, 4}), "route_walks_eight_sources");
+	bool clicks = true, apart = true;
+	for (int i = 0; i < 8; i++) {
+		const QRect r = p.modRect(P::PartRouteLfo, i);
+		clicks = clicks && p.screenRect().contains(r);
+		for (int j = 0; j < i; j++)
+			apart = apart && !r.intersects(p.modRect(P::PartRouteLfo, j));
+		click(&p, r.center());
+		clicks = clicks && p.routeLfo() == i;
+	}
+	check(clicks && apart, "route_eight_cells_click", QString("clicks %1 apart %2").arg(clicks).arg(apart));
+	/* FLOW on zoom: ▲ writes mod.flow.zoom 0.1, the marker turns '+'; CLEAR writes every source's key */
+	click(&p, p.modRect(P::PartRouteLfo, 7).center());
+	p.press(P::BtnUp);
+	const bool flow = std::fabs(sets.value(QStringLiteral("mod.flow.zoom")).toDouble() - 0.1) < 1e-9 &&
+			  p.routes(QStringLiteral("zoom"))[7] == 0.1 && zoom->modMarker() == 5;
+	/* the amount knob drives the selected audio source */
+	click(&p, p.modRect(P::PartRouteLfo, 5).center());
+	drag(p.routeKnob(), -30);
+	const bool knobbed = sets.value(QStringLiteral("mod.mid.zoom")).toDouble() > 0.0;
+	order.clear();
+	click(&p, p.modRect(P::PartRouteClear).center());
+	const bool cleared = order.size() == 8 && order.contains(QStringLiteral("mod.low.zoom")) &&
+			     order.contains(QStringLiteral("mod.flow.zoom")) && sets.value(QStringLiteral("mod.low.zoom")).toDouble() == 0.0 &&
+			     zoom->modMarker() == 0;
+	check(flow && knobbed && cleared, "route_audio_amount_and_clear",
+	      QString("flow %1 knob %2 clear %3 (%4)").arg(flow).arg(knobbed).arg(cleared).arg(order.join(',')));
+	key(&p, Qt::Key_Escape);
+
+	/* the cap counts audio routes too: 24 routes in place, a 25th (LOW on hue) is refused, a change is not */
+	{
+		QJsonObject o = QJsonDocument::fromJson(audio).object();
+		QJsonObject v = o.value(QLatin1String("values")).toObject();
+		for (const QString &k : v.keys())
+			if (k.startsWith(QLatin1String("mod.")))
+				v.remove(k);
+		for (const char *t : {"zoom", "rotate", "decay"})
+			for (const char *src : {"1", "2", "3", "4", "low", "mid", "high", "flow"})
+				v[QStringLiteral("mod.%1.%2").arg(QLatin1String(src), QLatin1String(t))] = 0.2;
+		o[QLatin1String("values")] = v;
+		RcPanel c;
+		c.resize(320, 520);
+		c.show();
+		c.applyState(QJsonDocument(o).toJson());
+		QHash<QString, QVariant> cs;
+		c.onSet = [&](const QString &k, const QVariant &val) { cs.insert(k, val); };
+		c.openRoute(QStringLiteral("hueShift"));
+		c.press(P::BtnLeft);
+		c.press(P::BtnLeft);
+		c.press(P::BtnLeft);
+		c.press(P::BtnLeft); /* LFO 1 -> FLOW HIGH MID LOW */
+		c.press(P::BtnUp);
+		const bool refused = c.routeLfo() == 4 && !cs.contains(QStringLiteral("mod.low.hueShift")) &&
+				     c.routes(QStringLiteral("hueShift"))[4] == 0.0;
+		key(&c, Qt::Key_Escape);
+		c.openRoute(QStringLiteral("decay"));
+		c.press(P::BtnLeft); /* FLOW */
+		c.press(P::BtnUp);
+		const bool changed = std::fabs(cs.value(QStringLiteral("mod.flow.decay")).toDouble() - 0.3) < 1e-9;
+		check(refused && changed, "route_cap_counts_audio", QString("refused %1 changed %2").arg(refused).arg(changed));
+	}
+
+	/* SETUP: the audio field opens the list of audio sources ("(none)" first, the current one under the
+	 * cursor); a pick goes out through onAudio. The gain knobs show the state's gains and write settings. */
+	p.setTab(P::TabSetup);
+	QApplication::processEvents();
+	int popups = 0;
+	QStringList picked;
+	p.onAudioPopup = [&] { popups++; };
+	p.onAudio = [&](const QString &n) { picked << n; };
+	click(&p, p.audioFieldRect().center());
+	const bool listed = p.menu() == P::MenuAudio && popups == 1 &&
+			    p.menuItems() == QStringList({QStringLiteral("(none)"), QStringLiteral("Desktop Audio"), QStringLiteral("Mic/Aux")}) &&
+			    p.menuCursor() == 1;
+	savePng(p.grab(), QStringLiteral("%1/menu_audio_320.png").arg(g_out));
+	p.press(P::BtnDown);
+	p.press(P::BtnA);
+	click(&p, p.audioFieldRect().center());
+	p.press(P::BtnUp);
+	p.press(P::BtnUp);
+	p.press(P::BtnA);
+	check(listed && picked == QStringList({QStringLiteral("Mic/Aux"), QString()}) && p.menu() == P::MenuNone,
+	      "setup_audio_field_lists_and_picks", p.menuItems().join(',') + " | " + picked.join(','));
+	p.setAudioSources({QStringLiteral("Mic/Aux")}, QStringLiteral("Desktop Audio"));
+	click(&p, p.audioFieldRect().center());
+	check(p.menuItems().contains(QStringLiteral("Desktop Audio (missing)")), "setup_audio_missing_listed", p.menuItems().join(','));
+	key(&p, Qt::Key_Escape);
+	RcKnob *sens = knob("audio_sens"), *bass = knob("audio_bass"), *mid = knob("audio_mid"), *high = knob("audio_high");
+	RcControl *glide = p.control(QStringLiteral("morph"));
+	const bool shown = sens && bass && mid && high && glide && sens->isVisible() && high->isVisible() && glide->isVisible() &&
+			   std::fabs(sens->value() - 1.2) < 1e-9 && std::fabs(bass->value() - 1.5) < 1e-9 &&
+			   std::fabs(high->value() - 0.8) < 1e-9;
+	bool clear = shown;
+	const QList<QRect> boxes = {p.sourceFieldRect(), p.inputFieldRect(), p.audioFieldRect()};
+	for (RcControl *c : {(RcControl *)sens, (RcControl *)bass, (RcControl *)mid, (RcControl *)high, glide})
+		for (const QRect &b : boxes)
+			clear = clear && c && !c->geometry().intersects(b);
+	clear = clear && p.screenRect().contains(high->geometry()) && p.screenRect().contains(glide->geometry());
+	drag(sens, -20);
+	const bool wrote = sets.contains(QStringLiteral("audio_sens")) && sets.value(QStringLiteral("audio_sens")).toDouble() > 1.2;
+	/* a poll right after the turn leaves the hand's value */
+	const double turned = sens->value();
+	p.applyState(withAudioValues(audio, 0.1, 0.1, 0.1, 0.1, 1));
+	const bool kept = std::fabs(sens->value() - turned) < 1e-9;
+	p.onSet = nullptr;
+	rightClick(sens);
+	check(shown && clear && wrote && kept && p.menu() == P::MenuNone, "setup_audio_knobs",
+	      QString("shown %1 clear %2 wrote %3 kept %4 menu %5").arg(shown).arg(clear).arg(wrote).arg(kept).arg(p.menu()));
+	/* a state without "audio" (an older source): silence, gains at 1, no audio ticks */
+	{
+		QJsonObject o = QJsonDocument::fromJson(audio).object();
+		o.remove(QLatin1String("audio"));
+		RcPanel q;
+		q.applyState(QJsonDocument(o).toJson());
+		auto *qs = dynamic_cast<RcKnob *>(q.control(QStringLiteral("audio_sens")));
+		auto *qz = dynamic_cast<RcKnob *>(q.control(QStringLiteral("zoom")));
+		check(qs && qs->value() == 1.0 && q.audioValue(0) == 0.0 && qz && qz->modMarker() == 7 &&
+			      std::fabs(qz->modValue() - qz->value()) < 1e-9,
+		      "no_audio_state_is_silence");
+	}
 }
 
 /* Task 4: the in-screen menus — presets, source, input, delete confirm */
@@ -1415,14 +1617,21 @@ void look(const QList<QByteArray> &all, const QByteArray &kali, const QByteArray
 
 /* docs/dock.png: the five pages and the preset menu at the 480 px dock width, 3 + 3 on the dark neutral
  * (MOD from the routed fixture) */
-void writeDocPng(const QByteArray &kali, const QByteArray &user, const QByteArray &mod, const QString &path)
+void writeDocPng(const QByteArray &kali, const QByteArray &user, QByteArray mod, const QByteArray &audio, const QString &path)
 {
 	using P = RcPanel;
+	/* MOD hears something: the routed fixture with audio.json's "audio" */
+	if (!audio.isEmpty()) {
+		QJsonObject o = QJsonDocument::fromJson(mod).object();
+		o[QLatin1String("audio")] = QJsonDocument::fromJson(audio).object().value(QLatin1String("audio"));
+		mod = QJsonDocument(o).toJson();
+	}
 	QList<QImage> tiles;
 	for (int t = P::TabFeedback; t <= P::TabCount; t++) {
 		RcPanel p;
 		p.setSources({{QStringLiteral("a"), QStringLiteral("Recur 1")}}, QStringLiteral("a"));
 		p.setInputs({QStringLiteral("Webcam")}, QStringLiteral("Webcam"));
+		p.setAudioSources({QStringLiteral("Desktop Audio")}, QStringLiteral("Desktop Audio"));
 		p.resize(480, 780);
 		p.show();
 		p.applyState(t == P::TabMod ? mod : t == P::TabPatch || t == P::TabCount ? user : kali);
@@ -1479,13 +1688,17 @@ int main(int argc, char **argv)
 		check(!mod.isEmpty(), "mod_fixture_found");
 		if (!mod.isEmpty())
 			modPage(mod);
+		const QByteArray audio = readFile(fixtures + QStringLiteral("/audio.json"));
+		check(!audio.isEmpty(), "audio_fixture_found");
+		if (!audio.isEmpty())
+			audioPage(audio);
 		QList<QByteArray> all;
 		for (const QString &f : files)
 			all << readFile(fixtures + QLatin1Char('/') + f);
 		look(all, kali, user);
 		/* RECUR_WRITE_DOC_PNG=1: also write the README's screenshot to <repo>/docs/dock.png */
 		if (qEnvironmentVariableIntValue("RECUR_WRITE_DOC_PNG") == 1 && !mod.isEmpty())
-			writeDocPng(kali, user, mod, QFileInfo(fixtures).absoluteDir().absoluteFilePath(QStringLiteral("../docs/dock.png")));
+			writeDocPng(kali, user, mod, readFile(fixtures + QStringLiteral("/audio.json")), QFileInfo(fixtures).absoluteDir().absoluteFilePath(QStringLiteral("../docs/dock.png")));
 	}
 	std::printf(g_fail ? "DOCK PREVIEW FAILED (%d)\n" : "DOCK PREVIEW PASSED\n", g_fail);
 	return g_fail ? 1 : 0;

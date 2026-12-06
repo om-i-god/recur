@@ -1,0 +1,609 @@
+{
+    "preset": "factory/plasma",
+    "preset_name": "Plasma",
+    "edited": true,
+    "patch": "plasma.glsl",
+    "gpu_ms": 0.6,
+    "gpu_ms_kind": "cpu",
+    "snapshots": 0,
+    "morph": 0,
+    "mod": {
+        "bpm": 124,
+        "beat": 5.49999967,
+        "t": 2.74999984,
+        "lfos": [
+            {
+                "shape": 0,
+                "rate": 0.25,
+                "sync": 0,
+                "div": 3,
+                "phase": 0,
+                "cycle": 0.274999988,
+                "value": 0.987688363
+            },
+            {
+                "shape": 1,
+                "rate": 1,
+                "sync": 1,
+                "div": 3,
+                "phase": 0,
+                "cycle": 0.374999918,
+                "value": 0.499999672
+            },
+            {
+                "shape": 4,
+                "rate": 0.5,
+                "sync": 0,
+                "div": 3,
+                "phase": 0.25,
+                "cycle": 0.374999918,
+                "value": -0.0569361188
+            },
+            {
+                "shape": 2,
+                "rate": 1,
+                "sync": 1,
+                "div": 5,
+                "phase": 0,
+                "cycle": 0.499999672,
+                "value": -6.55651093e-07
+            }
+        ]
+    },
+    "routable": [
+        {
+            "key": "zoom"
+        },
+        {
+            "key": "rotate"
+        },
+        {
+            "key": "decay"
+        },
+        {
+            "key": "hueShift"
+        },
+        {
+            "key": "saturation"
+        },
+        {
+            "key": "inputMix"
+        },
+        {
+            "key": "brightness"
+        },
+        {
+            "key": "macro1"
+        },
+        {
+            "key": "macro2"
+        },
+        {
+            "key": "macro3"
+        },
+        {
+            "key": "macro4"
+        },
+        {
+            "key": "macro5"
+        },
+        {
+            "key": "macro6"
+        },
+        {
+            "key": "macro7"
+        },
+        {
+            "key": "macro8"
+        },
+        {
+            "key": "u.orbit"
+        },
+        {
+            "key": "u.ghost"
+        }
+    ],
+    "effective": {
+        "zoom": 1.0215,
+        "hueShift": 0.0247,
+        "macro3": 0.9,
+        "u.orbit": 0.47,
+        "macro5": 0.0
+    },
+    "core": [
+        {
+            "key": "zoom",
+            "label": "Zoom",
+            "min": 0.949999988,
+            "max": 1.04999995,
+            "def": 1.00999999,
+            "used": true
+        },
+        {
+            "key": "rotate",
+            "label": "Rotate",
+            "min": -0.0500000007,
+            "max": 0.0500000007,
+            "def": 0,
+            "used": true
+        },
+        {
+            "key": "decay",
+            "label": "Decay",
+            "min": 0.800000012,
+            "max": 1,
+            "def": 0.970000029,
+            "used": true
+        },
+        {
+            "key": "hueShift",
+            "label": "Hue Shift",
+            "min": -0.0500000007,
+            "max": 0.0500000007,
+            "def": 0,
+            "used": true
+        },
+        {
+            "key": "saturation",
+            "label": "Saturation",
+            "min": 0,
+            "max": 2,
+            "def": 1,
+            "used": false
+        },
+        {
+            "key": "inputMix",
+            "label": "Input Mix",
+            "min": 0,
+            "max": 1,
+            "def": 0,
+            "used": true
+        },
+        {
+            "key": "brightness",
+            "label": "Brightness",
+            "min": 0,
+            "max": 2,
+            "def": 1,
+            "used": false
+        }
+    ],
+    "macros": [
+        {
+            "n": 1,
+            "label": "Ring Density (Moiré)",
+            "used": true
+        },
+        {
+            "n": 2,
+            "label": "Plasma Scale",
+            "used": true
+        },
+        {
+            "n": 3,
+            "label": "Speed",
+            "used": true
+        },
+        {
+            "n": 4,
+            "label": "Palette",
+            "used": true
+        },
+        {
+            "n": 5,
+            "label": "Colour Bands",
+            "used": true
+        },
+        {
+            "n": 6,
+            "label": "Fringe Depth",
+            "used": true
+        },
+        {
+            "n": 7,
+            "label": "Macro 7",
+            "used": false
+        },
+        {
+            "n": 8,
+            "label": "Macro 8",
+            "used": false
+        }
+    ],
+    "uniforms": [
+        {
+            "key": "u.thirdRing",
+            "label": "Third Ring Set",
+            "group": "Moiré",
+            "type": "bool",
+            "min": 0,
+            "max": 1,
+            "step": 1,
+            "def": 1
+        },
+        {
+            "key": "u.orbit",
+            "label": "Ring Orbit Size",
+            "group": "Moiré",
+            "type": "float",
+            "min": 0,
+            "max": 1,
+            "step": 0.0500000007,
+            "def": 0.5
+        },
+        {
+            "key": "u.ghost",
+            "label": "Ghost Amount",
+            "group": "Ghost",
+            "type": "float",
+            "min": 0,
+            "max": 0.899999976,
+            "step": 0.00999999978,
+            "def": 0.550000012
+        }
+    ],
+    "values": {
+        "zoom": 1.00999999,
+        "rotate": 0,
+        "decay": 0.970000029,
+        "hueShift": 0,
+        "saturation": 1,
+        "inputMix": 0,
+        "brightness": 1,
+        "macro1": 0.5,
+        "macro2": 0.5,
+        "macro3": 0.5,
+        "macro4": 0.5,
+        "macro5": 0.5,
+        "macro6": 0.5,
+        "macro7": 0.5,
+        "macro8": 0.5,
+        "u.thirdRing": 1,
+        "u.orbit": 0.5,
+        "u.ghost": 0.550000012,
+        "bpm": 124,
+        "lfo1.shape": 0,
+        "lfo1.rate": 0.25,
+        "lfo1.sync": 0,
+        "lfo1.div": 3,
+        "lfo1.phase": 0,
+        "lfo2.shape": 1,
+        "lfo2.rate": 1,
+        "lfo2.sync": 1,
+        "lfo2.div": 3,
+        "lfo2.phase": 0,
+        "lfo3.shape": 4,
+        "lfo3.rate": 0.5,
+        "lfo3.sync": 0,
+        "lfo3.div": 3,
+        "lfo3.phase": 0.25,
+        "lfo4.shape": 2,
+        "lfo4.rate": 1,
+        "lfo4.sync": 1,
+        "lfo4.div": 5,
+        "lfo4.phase": 0,
+        "mod.1.hueShift": 0.5,
+        "mod.low.zoom": 0.4,
+        "mod.high.macro2": 0.6,
+        "mod.flow.rotate": -0.3,
+        "mod.mid.macro3": 0.5,
+        "mod.2.macro3": 0.3
+    },
+    "presets": [
+        {
+            "id": "factory/cells",
+            "name": "Cells",
+            "user": false
+        },
+        {
+            "id": "factory/cells-lava",
+            "name": "Cells — Lava Glass",
+            "user": false
+        },
+        {
+            "id": "factory/cells-mosaic",
+            "name": "Cells — Mosaic",
+            "user": false
+        },
+        {
+            "id": "factory/chrome",
+            "name": "Chrome",
+            "user": false
+        },
+        {
+            "id": "factory/chrome-beads",
+            "name": "Chrome — Mercury Beads",
+            "user": false
+        },
+        {
+            "id": "factory/chrome-gold",
+            "name": "Chrome — Molten Gold",
+            "user": false
+        },
+        {
+            "id": "factory/crt",
+            "name": "CRT",
+            "user": false
+        },
+        {
+            "id": "factory/crt-arcade",
+            "name": "CRT — Arcade Monitor",
+            "user": false
+        },
+        {
+            "id": "factory/crt-reception",
+            "name": "CRT — Bad Reception",
+            "user": false
+        },
+        {
+            "id": "factory/datamosh",
+            "name": "Datamosh",
+            "user": false
+        },
+        {
+            "id": "factory/datamosh-meltdown",
+            "name": "Datamosh — Meltdown",
+            "user": false
+        },
+        {
+            "id": "factory/datamosh-shatter",
+            "name": "Datamosh — Shatter",
+            "user": false
+        },
+        {
+            "id": "factory/default",
+            "name": "Default",
+            "user": false
+        },
+        {
+            "id": "factory/default-spiral-bloom",
+            "name": "Default — Spiral Bloom",
+            "user": false
+        },
+        {
+            "id": "factory/flame",
+            "name": "Flame",
+            "user": false
+        },
+        {
+            "id": "factory/flame-nebula",
+            "name": "Flame — Nebula",
+            "user": false
+        },
+        {
+            "id": "factory/flame-pinwheel",
+            "name": "Flame — Pinwheel",
+            "user": false
+        },
+        {
+            "id": "factory/hyperspace",
+            "name": "Hyperspace",
+            "user": false
+        },
+        {
+            "id": "factory/hyperspace-cruise",
+            "name": "Hyperspace — Cruise",
+            "user": false
+        },
+        {
+            "id": "factory/hyperspace-ionstorm",
+            "name": "Hyperspace — Ion Storm",
+            "user": false
+        },
+        {
+            "id": "factory/ink",
+            "name": "Ink",
+            "user": false
+        },
+        {
+            "id": "factory/ink-storm",
+            "name": "Ink — Storm",
+            "user": false
+        },
+        {
+            "id": "factory/ink-tidepool",
+            "name": "Ink — Tidepool",
+            "user": false
+        },
+        {
+            "id": "factory/julia",
+            "name": "Julia",
+            "user": false
+        },
+        {
+            "id": "factory/julia-dragon",
+            "name": "Julia — Dragon",
+            "user": false
+        },
+        {
+            "id": "factory/julia-rings",
+            "name": "Julia — Ring Trap",
+            "user": false
+        },
+        {
+            "id": "factory/kali",
+            "name": "Kali",
+            "user": false
+        },
+        {
+            "id": "factory/kali-deep-tunnel",
+            "name": "Kali — Deep Tunnel",
+            "user": false
+        },
+        {
+            "id": "factory/mandala",
+            "name": "Mandala",
+            "user": false
+        },
+        {
+            "id": "factory/mandala-lotus",
+            "name": "Mandala — Lotus",
+            "user": false
+        },
+        {
+            "id": "factory/mandala-starwheel",
+            "name": "Mandala — Star Wheel",
+            "user": false
+        },
+        {
+            "id": "factory/marble",
+            "name": "Marble",
+            "user": false
+        },
+        {
+            "id": "factory/marble-ebru",
+            "name": "Marble — Ebru Bath",
+            "user": false
+        },
+        {
+            "id": "factory/marble-malachite",
+            "name": "Marble — Malachite",
+            "user": false
+        },
+        {
+            "id": "factory/mirror",
+            "name": "Mirror",
+            "user": false
+        },
+        {
+            "id": "factory/mirror-rose-window",
+            "name": "Mirror — Rose Window",
+            "user": false
+        },
+        {
+            "id": "factory/pixelsort",
+            "name": "Pixelsort",
+            "user": false
+        },
+        {
+            "id": "factory/pixelsort-sparks",
+            "name": "Pixelsort — Rising Sparks",
+            "user": false
+        },
+        {
+            "id": "factory/pixelsort-melt",
+            "name": "Pixelsort — Sideways Melt",
+            "user": false
+        },
+        {
+            "id": "factory/plasma",
+            "name": "Plasma",
+            "user": false
+        },
+        {
+            "id": "factory/plasma-acid",
+            "name": "Plasma — Acid Bands",
+            "user": false
+        },
+        {
+            "id": "factory/plasma-opart",
+            "name": "Plasma — Op Art",
+            "user": false
+        },
+        {
+            "id": "factory/reaction",
+            "name": "Reaction",
+            "user": false
+        },
+        {
+            "id": "factory/reaction-mitosis",
+            "name": "Reaction — Mitosis",
+            "user": false
+        },
+        {
+            "id": "factory/reaction-maze",
+            "name": "Reaction — Neon Maze",
+            "user": false
+        },
+        {
+            "id": "factory/slitscan",
+            "name": "Slitscan",
+            "user": false
+        },
+        {
+            "id": "factory/slitscan-photofinish",
+            "name": "Slitscan — Photo Finish",
+            "user": false
+        },
+        {
+            "id": "factory/slitscan-waterfall",
+            "name": "Slitscan — Waterfall",
+            "user": false
+        },
+        {
+            "id": "factory/truchet",
+            "name": "Truchet",
+            "user": false
+        },
+        {
+            "id": "factory/truchet-candy",
+            "name": "Truchet — Candy Tubes",
+            "user": false
+        },
+        {
+            "id": "factory/truchet-neon",
+            "name": "Truchet — Neon Loops",
+            "user": false
+        },
+        {
+            "id": "factory/tunnel",
+            "name": "Tunnel",
+            "user": false
+        },
+        {
+            "id": "factory/tunnel-corridor",
+            "name": "Tunnel — Neon Corridor",
+            "user": false
+        },
+        {
+            "id": "factory/tunnel-wormhole",
+            "name": "Tunnel — Wormhole",
+            "user": false
+        },
+        {
+            "id": "factory/warp",
+            "name": "Warp",
+            "user": false
+        },
+        {
+            "id": "factory/warp-lava-lamp",
+            "name": "Warp — Lava Lamp",
+            "user": false
+        },
+        {
+            "id": "user/evil",
+            "name": "../../evil",
+            "user": true
+        },
+        {
+            "id": "user/con-preset",
+            "name": "CON",
+            "user": true
+        },
+        {
+            "id": "user/kali",
+            "name": "Kali",
+            "user": true
+        }
+    ],
+    "audio": {
+        "source": "Desktop Audio",
+        "hooked": true,
+        "feeding": false,
+        "active": 1.0,
+        "low": 0.82,
+        "mid": 0.35,
+        "high": 0.6,
+        "flow": 0.48,
+        "kick": 0.82,
+        "snare": 0.3,
+        "hat": 0.6,
+        "level": 0.55,
+        "gain": {
+            "sens": 1.2,
+            "bass": 1.5,
+            "mid": 1.0,
+            "high": 0.8
+        }
+    }
+}

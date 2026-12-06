@@ -243,7 +243,7 @@ QString RcKnob::valueText() const
 
 void RcKnob::setMod(double modulated, int marker)
 {
-	marker = std::clamp(marker, 0, 6);
+	marker = std::clamp(marker, 0, 10);
 	if (std::isfinite(modulated))
 		m_mod = std::clamp(modulated, m_min, m_max);
 	m_marker = marker;
@@ -273,7 +273,8 @@ QImage RcKnob::faceImage() const
 	return im;
 }
 
-/* the LFO marker: a 5x7 tag in the cell's top-left corner, the LFO number (or '+') knocked out of it */
+/* the route marker: a 5x7 tag (7x7 for M) in the cell's top-left corner, the LFO number, '+' or the audio
+ * source's letter knocked out of it */
 void RcKnob::setPadMark(int mark)
 {
 	mark = std::clamp(mark, 0, 2);
@@ -296,12 +297,16 @@ void RcKnob::decorate(QImage &cell) const
 			for (int x = 0; x < w; x++)
 				cell.setPixel(kCellW - w + x, y, (v ? up[y][x] : side[y][x]) == '#' ? ink : rcpx::shade(rcpx::Lightest));
 	}
-	if (!m_marker || m_marker > 5)
+	if (!m_marker || m_marker == 6)
 		return;
+	/* the LFO's number, '+' for several, or the audio source's letter (L M H F) */
+	static const char *audio[] = {"L", "M", "H", "F"};
+	const QString t = m_marker == 5 ? QStringLiteral("+") : m_marker > 6 ? QString(QLatin1String(audio[m_marker - 7]))
+									      : QString::number(m_marker);
+	const int w = rcpx::textWidth(rcpx::Font::Small, t) + 2;
 	for (int y = 0; y < 7; y++)
-		for (int x = 0; x < 5; x++)
+		for (int x = 0; x < w; x++)
 			cell.setPixel(x, y, ink);
-	const QString t = m_marker >= 5 ? QStringLiteral("+") : QString::number(m_marker);
 	rcpx::drawText(cell, 1, 1, rcpx::Font::Small, t, rcpx::shade(rcpx::Lightest));
 }
 

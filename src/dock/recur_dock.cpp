@@ -13,7 +13,8 @@
  * - Knob turns write single keys through obs_source_update, coalesced and at most every 16 ms (60 Hz).
  *   MOD's LFO cells and the route popup write the same way (lfoN.*, bpm, mod.<L>.<key>); TAP calls
  *   recur_tap. The LFO animation (scopes, routed knobs' ticks) runs in the panel from the polled state.
- * - recur_state is polled every 250 ms (50 ms while the values glide, e.g. a preset morph) and shortly
+ * - recur_state is polled every 250 ms (50 ms while the values glide, e.g. a preset morph; 67 ms while
+ *   the panel shows audio that is moving: MOD's meters or a knob with an audio route) and shortly
  *   after each write, only while something shows it: the dock on screen (shown and not tabbed behind
  *   another dock) or the code editor window open.
  * - The code editor (rc_code) is fed the source's "code" and "last_error" settings on that poll, only
@@ -59,6 +60,7 @@ namespace {
 
 constexpr int kPollMs = 250;
 constexpr int kGlidePollMs = 50;
+constexpr int kAudioPollMs = 67; /* the meters and audio-routed knobs: 15 fps while sound moves them */
 constexpr int kWriteMs = 16;     /* ≤ 60 Hz per key */
 constexpr qint64 kLagWindowMs = 3000;
 constexpr qint64 kRevertWaitMs = 1000; /* longest wait for a revert's code to show in the settings */
@@ -103,9 +105,11 @@ public:
 			glide();
 		};
 		m_panel->onInput = [this](const QString &name) { queueWrite(QStringLiteral("input_source"), name); };
+		m_panel->onAudio = [this](const QString &name) { queueWrite(QStringLiteral("audio_source"), name); };
 		m_panel->onSource = [this](const QString &uuid) { bind(uuid); };
 		m_panel->onSourcesPopup = [this] { refreshSources(); };
 		m_panel->onInputsPopup = [this] { refreshInputs(); };
+		m_panel->onAudioPopup = [this] { refreshAudio(); };
 		m_panel->onSave = [this] { save(); };
 		m_panel->onSaveAs = [this] { saveAs(); };
 		m_panel->onRevert = [this] { revert(); };
@@ -641,6 +645,7 @@ private:
 			m_editor->setBound(true);
 		refreshSources();
 		refreshInputs();
+		refreshAudio();
 		poll();
 	}
 
@@ -668,7 +673,7 @@ private:
 	{
 		const bool recur = m_recurChanged;
 		m_recurChanged = false;
-		/* a Recur source created/removed/renamed, or any input (the input list) */
+		/* a Recur source created/removed/renamed, or any input (the input and audio lists) */
 		if (m_weak) {
 			if (obs_source_t *s = source())
 				obs_source_release(s);
@@ -677,6 +682,7 @@ private:
 		}
 		refreshSources();
 		refreshInputs();
+		refreshAudio();
 	}
 
 	void refreshSources()
@@ -720,6 +726,31 @@ private:
 		m_panel->setInputs(names, pend.isValid() ? pend.toString() : cur);
 	}
 
+	/* SETUP's audio field: every OBS source with audio, and the audio_source setting */
+	void refreshAudio()
+	{
+		obs_source_t *self = source();
+		if (!self)
+			return;
+		QStringList names;
+		auto add = [](void *p, obs_source_t *s) {
+			if (!is_recur(s) && (obs_source_get_output_flags(s) & OBS_SOURCE_AUDIO)) {
+				const char *n = obs_source_get_name(s);
+				if (n && *n)
+					static_cast<QStringList *>(p)->append(QString::fromUtf8(n));
+			}
+			return true;
+		};
+		obs_enum_sources(add, &names);
+		obs_data_t *st = obs_source_get_settings(self);
+		const QString cur = QString::fromUtf8(obs_data_get_string(st, "audio_source"));
+		obs_data_release(st);
+		obs_source_release(self);
+		/* a just-picked source not written yet stays shown */
+		const QVariant pend = m_pending.value(QStringLiteral("audio_source"));
+		m_panel->setAudioSources(names, pend.isValid() ? pend.toString() : cur);
+	}
+
 	/* ------------------------------------------------------------------------------ state */
 
 	void poll()
@@ -752,8 +783,10 @@ private:
 
 		const bool moved = m_panel->applyState(json);
 		/* the input may be changed from Properties too: re-read it about once a second */
-		if (++m_polls % 4 == 0)
+		if (++m_polls % 4 == 0) {
 			refreshInputs();
+			refreshAudio();
+		}
 		if (m_panel->presetId() != m_presetForValues)
 			loadPresetValues(m_panel->presetId());
 		if (moved || m_panel->padBending())
@@ -761,6 +794,12 @@ private:
 		else if (m_glideUntil && now > m_glideUntil) {
 			m_glideUntil = 0;
 			m_poll.setInterval(kPollMs);
+		}
+		/* sound moving what the panel shows: poll at 15 fps (the glide's faster rate wins while it runs) */
+		if (!m_glideUntil) {
+			const int want = m_panel->audioLive() ? kAudioPollMs : kPollMs;
+			if (m_poll.interval() != want)
+				m_poll.setInterval(want);
 		}
 		feedEditor(); /* after applyState, so the title follows a preset change on the same poll */
 	}

@@ -26,10 +26,17 @@ constexpr int kTabsY = 37, kTabH = 9;
 /* two rows of 32x40 cells: faces at screen y 27-46 / 67-86, labels 49-60 / 89-100 */
 constexpr int kGridX = 13, kGridY = 49, kCellStepX = 34, kCellStepY = 40;
 constexpr int kFooterY = 134;
-constexpr int kSourceLabelY = 50, kInputLabelY = 72;
-const QRect kSourceField(13, 57, 134, 11);
-const QRect kInputField(13, 79, 134, 11);
-const QPoint kGlide(13, 92); /* its cell ends at 131, above the footer */
+/* SETUP: three fields, each with its label 6 px above; SOURCE and INPUT leave room for GLIDE at their
+ * right, AUDIO runs full width under it; the four audio knobs fill the bottom row (their labels end at
+ * 135, so the page has no footer). The empty screen shows the source field alone, full width. */
+constexpr int kEmptySourceLabelY = 42;
+const QRect kEmptySourceField(13, 49, 134, 11);
+constexpr int kFieldLabelUp = 6;
+const QRect kSourceField(13, 54, 101, 11);
+const QRect kInputField(13, 72, 101, 11);
+const QRect kAudioField(13, 90, 134, 11);
+const QPoint kGlide(115, 47); /* its cell ends at 86, above the audio field */
+constexpr int kGainY = 102;
 constexpr int kMenuTop = 24, kMenuRowH = 10, kMenuRows = 10;
 const QRect kMenuRow(13, kMenuTop, 134, kMenuRowH); /* row 0 */
 constexpr int kMenuRowWArrows = 127;                 /* a row's highlight with the ▲ ▼ column shown */
@@ -171,7 +178,8 @@ void drawField(QImage &im, const QString &label, int labelY, const QRect &r, con
 	fill(im, r, g(rcpx::Light));
 	frame(im, r, g(rcpx::Darkest));
 	const int arrowX = r.right() - 6;
-	rcpx::drawText(im, r.left() + 3, r.top() + 2, Font::Big, fit(Font::Big, value, arrowX - 3 - (r.left() + 3)), g(rcpx::Darkest));
+	/* the value may run to 2 px short of the ▼ (DISPLAY CAPTURE fits SETUP's short fields) */
+	rcpx::drawText(im, r.left() + 3, r.top() + 2, Font::Big, fit(Font::Big, value, arrowX - 2 - (r.left() + 3)), g(rcpx::Darkest));
 	rcpx::drawText(im, arrowX, r.top() + 2, Font::Big, QStringLiteral("▼"), g(rcpx::Darkest));
 }
 
@@ -310,7 +318,16 @@ void drawMod(QImage &im, const Chrome &c)
 	rcpx::drawText(im, b.left() + 1, b.top() + 4, Font::Small, QStringLiteral("BPM"), ink);
 	rcpx::drawDial(im, b.left() + 16, b.top() + 1, 11, c.bpmDial);
 	rcpx::drawText(im, b.left() + 30, b.top() + 3, Font::Big, c.bpm, ink);
-	rcpx::drawText(im, 66, b.top() + 4, Font::Small, QStringLiteral("SHIFT:PHASE"), g(rcpx::Dark));
+	/* the audio meters: a letter and a framed bar each (the fill is the panel's); light frames while
+	 * nothing is heard from the audio source */
+	static const char *letters[] = {"L", "M", "H", "F"};
+	for (int i = 0; i < 4; i++) {
+		const QRect m = modMeterRect(i);
+		const QString l = QLatin1String(letters[i]);
+		rcpx::drawText(im, m.left() - 7 + (5 - rcpx::textWidth(Font::Small, l)) / 2, b.top() + 4, Font::Small, l,
+			       c.audioHooked ? ink : g(rcpx::Dark));
+		frame(im, m, c.audioHooked ? ink : g(rcpx::Light));
+	}
 	const QRect tap = modTapRect();
 	fill(im, tap, c.tapDown ? g(rcpx::Light) : ink);
 	frame(im, tap, ink);
@@ -322,13 +339,20 @@ void drawRoute(QImage &im, const Chrome &c)
 	const QRgb ink = g(rcpx::Darkest);
 	fill(im, kNameBar, ink);
 	textCentred(im, kNameBar, kNameBar.top() + 2, Font::Big, QStringLiteral("ROUTE ") + shownName(c.routeTitle), g(rcpx::Lightest));
-	rcpx::drawText(im, kScreen.left() + 4, routeLfoRect(0).top() + 4, Font::Big, QStringLiteral("LFO"), ink);
-	for (int i = 0; i < 4; i++) {
+	/* two rows of source cells: LFO 1-4, then the audio sources (named in the small font, like the tabs) */
+	rcpx::drawText(im, kScreen.left() + 2, routeLfoRect(0).top() + 4, Font::Small, QStringLiteral("LFO"), g(rcpx::Dark));
+	rcpx::drawText(im, kScreen.left() + 2, routeLfoRect(4).top() + 4, Font::Small, QStringLiteral("AUDIO"), g(rcpx::Dark));
+	static const char *audio[] = {"LOW", "MID", "HIGH", "FLOW"};
+	for (int i = 0; i < 8; i++) {
 		const QRect r = routeLfoRect(i);
 		const bool lit = c.routeAmt[i] != 0;
+		const QRgb tc = lit ? g(rcpx::Lightest) : ink;
 		fill(im, r, lit ? ink : g(rcpx::Lightest));
 		frame(im, r, ink);
-		textCentred(im, r, r.top() + 4, Font::Big, QString::number(i + 1), lit ? g(rcpx::Lightest) : ink);
+		if (i < 4)
+			textCentred(im, r, r.top() + 3, Font::Big, QString::number(i + 1), tc);
+		else
+			textCentred(im, r, r.top() + 4, Font::Small, QLatin1String(audio[i - 4]), tc);
 		if (i == c.routeSel)
 			fill(im, QRect(r.left(), r.bottom() + 2, r.width(), 2), ink);
 	}
@@ -338,7 +362,7 @@ void drawRoute(QImage &im, const Chrome &c)
 	rcpx::drawText(im, tx, routeKnobPos().y() + 14, Font::Small, fit(Font::Small, c.routeInfo, kScreen.right() - 2 - tx), g(rcpx::Dark));
 	frame(im, cl, ink);
 	textCentred(im, cl, cl.top() + 3, Font::Big, QStringLiteral("CLEAR"), ink);
-	rcpx::drawText(im, kScreen.left() + 2, kFooterY, Font::Small, QStringLiteral("◀▶ LFO ▲▼ AMOUNT"), g(rcpx::Dark));
+	rcpx::drawText(im, kScreen.left() + 2, kFooterY, Font::Small, QStringLiteral("◀▶ SOURCE ▲▼ AMOUNT"), g(rcpx::Dark));
 	textRight(im, kScreen.right() - 2, kFooterY, Font::Small, QStringLiteral("B:DONE"), g(rcpx::Dark));
 }
 
@@ -357,7 +381,7 @@ void drawScreen(QImage &im, const Chrome &c)
 		if (c.tab == Setup) {
 			fill(im, kNameBar, g(rcpx::Darkest));
 			textCentred(im, kNameBar, kNameBar.top() + 2, Font::Big, QStringLiteral("SETUP"), g(rcpx::Lightest));
-			drawField(im, QStringLiteral("SOURCE"), kSourceLabelY - 8, sourceFieldRect(true), c.sourceField);
+			drawField(im, QStringLiteral("SOURCE"), kEmptySourceLabelY, sourceFieldRect(true), c.sourceField);
 			rcpx::drawText(im, kScreen.left() + 2, kFooterY, Font::Small, QStringLiteral("▲ BACK"), g(rcpx::Dark));
 			textRight(im, kScreen.right() - 2, kFooterY, Font::Small, QStringLiteral("A:SOURCE"), g(rcpx::Dark));
 		} else {
@@ -384,9 +408,9 @@ void drawScreen(QImage &im, const Chrome &c)
 	} else if (c.tab == Mod) {
 		drawMod(im, c);
 	} else if (c.tab == Setup) {
-		drawField(im, QStringLiteral("SOURCE"), kSourceLabelY, kSourceField, c.sourceField);
-		drawField(im, QStringLiteral("INPUT"), kInputLabelY, kInputField, c.inputField);
-		rcpx::drawText(im, kScreen.left() + 2, kFooterY, Font::Small, QStringLiteral("A:SOURCE"), g(rcpx::Dark));
+		drawField(im, QStringLiteral("SOURCE"), kSourceField.top() - kFieldLabelUp, kSourceField, c.sourceField);
+		drawField(im, QStringLiteral("INPUT"), kInputField.top() - kFieldLabelUp, kInputField, c.inputField);
+		drawField(im, QStringLiteral("AUDIO"), kAudioField.top() - kFieldLabelUp, kAudioField, c.audioField);
 	}
 }
 
@@ -475,7 +499,7 @@ QString Chrome::baseKey() const
 	const QStringList parts = {QString::number(tab),     QString::number(empty),      name,
 				   QString::number(edited),  QString::number(pressed),    QString::number(page),
 				   QString::number(pages),   QString::number(noControls), patchName,
-				   sourceField,              inputField,
+				   sourceField,              inputField,                  audioField,
 				   QString::number(menu),    menuRows.join(QLatin1Char('\x1e')),
 				   menuKinds,                QString::number(menuCursor),
 				   QString::number(moreAbove * 2 + moreBelow), QString::number(canDelete),
@@ -487,11 +511,12 @@ QString Chrome::baseKey() const
 				     .arg(r.routes.join(QLatin1Char('|')));
 	if (tab == Mod)
 		k += QStringLiteral("\x1e") + bpm + QLatin1Char('|') + QString::number(rcpx::knobStep(bpmDial)) +
-		     QLatin1Char('|') + QString::number(tapDown);
-	if (menu == Route)
-		k += QStringLiteral("\x1e%1|%2|%3|%4,%5,%6,%7|%8")
-			     .arg(routeTitle, routeAmount, routeInfo)
-			     .arg(routeAmt[0]).arg(routeAmt[1]).arg(routeAmt[2]).arg(routeAmt[3]).arg(routeSel);
+		     QLatin1Char('|') + QString::number(tapDown) + QLatin1Char('|') + QString::number(audioHooked);
+	if (menu == Route) {
+		k += QStringLiteral("\x1e%1|%2|%3|%4").arg(routeTitle, routeAmount, routeInfo).arg(routeSel);
+		for (int a : routeAmt)
+			k += QStringLiteral(",%1").arg(a);
+	}
 	return k;
 }
 
@@ -563,8 +588,10 @@ QRect nameBar() { return kNameBar; }
 QRect tabRect(int tab) { return QRect(kGridX + 27 * tab, kTabsY, 26, kTabH); }
 QPoint cellPos(int index) { return QPoint(kGridX + kCellStepX * (index % 4), kGridY + kCellStepY * (index / 4)); }
 QPoint glidePos() { return kGlide; }
-QRect sourceFieldRect(bool empty) { return empty ? kSourceField.translated(0, -8) : kSourceField; }
+QRect sourceFieldRect(bool empty) { return empty ? kEmptySourceField : kSourceField; }
 QRect inputFieldRect() { return kInputField; }
+QRect audioFieldRect() { return kAudioField; }
+QPoint gainPos(int i) { return QPoint(kGridX + kCellStepX * i, kGainY); }
 int menuRows() { return kMenuRows; }
 int menuArrowX() { return kMenuRow.left() + kMenuRowWArrows; }
 QRect menuRow(int i) { return kMenuRow.translated(0, i * kMenuRowH); }
@@ -580,10 +607,14 @@ QRect modRouteRect(int i, int line) { return QRect(114, modRow(i).top() + 3 + 7 
 QRect modBpmRect() { return QRect(13, 128, 49, 13); }
 QRect modTapRect() { return QRect(122, 129, 25, 12); }
 QRect modBeatRect() { return QRect(117, 133, 3, 3); }
+/* between the BPM and the beat lamp: a letter centred in 5 px, a 2 px gap, a 5x13 frame; 13 px a meter */
+QRect modMeterRect(int i) { return QRect(70 + 13 * i, 128, 5, kMeterRows + 2); }
+QRect modMeterInner(int i) { return modMeterRect(i).adjusted(1, 1, -1, -1); }
 
-QRect routeLfoRect(int i) { return QRect(40 + 27 * i, 40, 21, 15); }
-QRect routeClearRect() { return QRect(66, 98, 37, 13); }
-QPoint routeKnobPos() { return QPoint(22, 64); }
+/* two rows of four 23x13 source cells, 27 apart; both end at x 145 */
+QRect routeLfoRect(int i) { return QRect(41 + 27 * (i % 4), i < 4 ? 38 : 56, 23, 13); }
+QRect routeClearRect() { return QRect(66, 110, 37, 13); }
+QPoint routeKnobPos() { return QPoint(22, 76); }
 
 QRect buttonRect(int btn)
 {

@@ -26,7 +26,9 @@ class RcPanel : public QWidget {
 public:
 	enum Tab { TabFeedback, TabMacros, TabPatch, TabMod, TabSetup, TabCount };
 	enum Button { BtnUp, BtnDown, BtnLeft, BtnRight, BtnA, BtnB, BtnStart, BtnSelect };
-	enum Menu { MenuNone, MenuPresets, MenuSources, MenuInputs, MenuConfirmDelete, MenuRoute };
+	enum Menu { MenuNone, MenuPresets, MenuSources, MenuInputs, MenuConfirmDelete, MenuRoute, MenuAudio };
+	/* the route sources, in RC_MOD_SOURCES order: LFO 1-4, then the audio sources */
+	enum { kSources = 8 };
 
 	explicit RcPanel(QWidget *parent = nullptr);
 
@@ -42,6 +44,8 @@ public:
 	void setSources(const QVector<QPair<QString, QString>> &sources, const QString &currentUuid);
 	/* input source names (besides "None") and the current one */
 	void setInputs(const QStringList &names, const QString &current);
+	/* OBS sources with audio (besides "(none)") and the audio_source setting ("" = none) */
+	void setAudioSources(const QStringList &names, const QString &current);
 	/* the selected preset's stored values (key -> 1 or 3 floats): double-click goes back to these;
 	 * keys absent fall back to the control's default */
 	void setPresetValues(const QHash<QString, QVector<double>> &values);
@@ -64,11 +68,14 @@ public:
 	std::function<void(const QString &uuid)> onSource;
 	std::function<void(const QString &id)> onPreset;
 	std::function<void(const QString &name)> onInput;
+	/* SETUP's audio field picked a source ("" = none); the gain knobs go through onSet (audio_sens,
+	 * audio_bass, audio_mid, audio_high) */
+	std::function<void(const QString &name)> onAudio;
 	std::function<void()> onSave, onSaveAs, onRevert, onDelete, onEditCode;
 	/* MOD's TAP cell: the dock calls recur_tap */
 	std::function<void()> onTap;
 	/* a picker is about to open: refresh its list */
-	std::function<void()> onSourcesPopup, onInputsPopup;
+	std::function<void()> onSourcesPopup, onInputsPopup, onAudioPopup;
 
 	/* localised text (default: `fallback`); the dock points it at obs_module_text */
 	static std::function<QString(const char *key, const char *fallback)> text;
@@ -85,8 +92,8 @@ public:
 	QStringList presetOrder() const { return m_presetOrder; }
 	void stepPreset(int dir);
 
-	/* screen pages: FDBK (core knobs), MACRO, PATCH (8 controls a page), MOD (the four LFOs, BPM, TAP),
-	 * SETUP (source, input, glide) */
+	/* screen pages: FDBK (core knobs), MACRO, PATCH (8 controls a page), MOD (the four LFOs, BPM, TAP, the
+	 * audio meters), SETUP (source, input, audio source, glide, audio sensitivity and band gains) */
 	int tab() const { return m_tab; }
 	void setTab(int tab);
 	int patchPage() const { return m_page; }
@@ -96,7 +103,7 @@ public:
 	 * takes them all (see menu()) */
 	void press(Button b);
 	/* the in-screen menu: the name bar opens the presets (YOURS, SHIPPED), SETUP's fields (or A there) the
-	 * source and input lists. While one is open the buttons drive it: ▲ ▼ (and the wheel) move the cursor,
+	 * source, input and audio lists. While one is open the buttons drive it: ▲ ▼ (and the wheel) move the cursor,
 	 * ◀ ▶ page, A, Return or a click on a row picks, B / Escape close, SELECT / Delete on the current user preset
 	 * asks to delete it (A = yes). menuItems() are the rows (section headers included; the cursor skips
 	 * them), menuFirstRow() the top one shown. */
@@ -105,30 +112,39 @@ public:
 	int menuCursor() const { return m_menuCursor; }
 	int menuFirstRow() const { return m_menuFirst; }
 	int menuRowsVisible() const;
-	/* LFO routing. Right-click on a routable knob (a key in the state's "routable") opens the route popup
-	 * (menu() == MenuRoute): LFO 1-4 cells, one amount knob (-100..100 %) for the selected LFO, CLEAR.
-	 * ◀ ▶ pick the LFO, ▲ ▼ step the amount by 10, SELECT clears, A / B / Escape close. Writes go out as
-	 * onSet("mod.<lfo>.<key>", amount -1..1). openRoute() does nothing for a key that is not routable. */
+	/* Routing. Right-click on a routable knob (a key in the state's "routable") opens the route popup
+	 * (menu() == MenuRoute): eight source cells (LFO 1-4, LOW MID HIGH FLOW), one amount knob (-100..100 %)
+	 * for the selected source, CLEAR. ◀ ▶ walk the eight sources, ▲ ▼ step the amount by 10, SELECT clears,
+	 * A / B / Escape close. Writes go out as onSet("mod.<1-4|low|mid|high|flow>.<key>", amount -1..1).
+	 * openRoute() does nothing for a key that is not routable. */
 	void openRoute(const QString &key);
 	QString routeKey() const { return m_routeKey; }
-	int routeLfo() const { return m_routeSel; }
+	int routeLfo() const { return m_routeSel; } /* the selected source, 0..7 */
 	RcKnob *routeKnob() const { return m_routeKnob; }
-	/* the LFO amounts (-1..1) routed to `key` (all zero when none) */
-	std::array<double, 4> routes(const QString &key) const;
+	/* the amounts (-1..1) routed to `key` per source (all zero when none) */
+	std::array<double, kSources> routes(const QString &key) const;
 	/* LFO i's current output (-1..1), extrapolated from the last state with the LFO's parameters */
 	double lfoValue(int i) const;
+	/* audio source i (0 LOW, 1 MID, 2 HIGH, 3 FLOW): the last state's value, 0..1 (never extrapolated) */
+	double audioValue(int i) const { return i >= 0 && i < 4 ? m_audio[i] : 0.0; }
+	/* the state reports sound (active > 0 or a source above 0) and something shown follows it (MOD's meters,
+	 * or a visible knob with an audio route): the dock polls faster while this holds */
+	bool audioLive() const;
 	/* the one animation timer (≤ 15 fps): runs only while the panel is visible, no menu is open and MOD is
-	 * shown or a routed knob is; it repaints the scopes / those knobs only when what they show moved */
+	 * shown or a knob with an LFO route is; it repaints the scopes / those knobs only when what they show
+	 * moved. Audio needs no timer: meters and audio-routed knobs repaint on the state that moved them. */
 	bool animating() const { return m_anim.isActive(); }
 	/* MOD's parts in widget coordinates (see rc_handheld.h): what = 0 shape, 1 rate, 2 sync, 3 scope,
-	 * 4 route line (`line` 0/1), 5 BPM, 6 TAP; route popup: 7 LFO cell `lfo`, 8 CLEAR */
-	enum ModPart { PartShape, PartRate, PartSync, PartScope, PartRoute, PartBpm, PartTap, PartRouteLfo, PartRouteClear };
+	 * 4 route line (`line` 0/1), 5 BPM, 6 TAP, 9 audio meter `lfo` (0..3: LOW MID HIGH FLOW; the fill);
+	 * route popup: 7 source cell `lfo` (0..7), 8 CLEAR */
+	enum ModPart { PartShape, PartRate, PartSync, PartScope, PartRoute, PartBpm, PartTap, PartRouteLfo, PartRouteClear, PartMeter };
 	QRect modRect(int part, int lfo = 0, int line = 0) const;
 
 	/* where things are drawn, in widget coordinates; menuRowRect is empty for a row scrolled out of view */
 	QRect nameBarRect() const;
 	QRect sourceFieldRect() const;
 	QRect inputFieldRect() const;
+	QRect audioFieldRect() const;
 	QRect menuRowRect(int row) const;
 	/* where a button is drawn, in widget coordinates at the current scale */
 	QRect buttonRect(Button b) const;
@@ -209,6 +225,9 @@ private:
 	};
 	void applyMod(const QJsonObject &st);
 	void applyPad(const QJsonObject &st);
+	void applyAudio(const QJsonObject &st);
+	int meterLevel(int i) const;
+	bool refreshMeters(); /* MOD shown: repaint the meters whose level moved; true if any did */
 	void updatePadMarks();
 	double nowS() const;
 	double cyclesPerSec(int i) const;
@@ -236,7 +255,7 @@ private:
 	QElapsedTimer m_clock;
 	Lfo m_lfo[4];
 	double m_bpm = 120, m_beat = 0, m_beatT = 0, m_lastModT = -1, m_rndSpan = 0.25;
-	QHash<QString, std::array<double, 4>> m_routes; /* target key -> amount per LFO; only non-zero rows */
+	QHash<QString, std::array<double, kSources>> m_routes; /* target key -> amount per source; only non-zero rows */
 	QStringList m_routable;                         /* in state order */
 	QHash<QString, QElapsedTimer> m_userHold;      /* settings keys the hand wrote lately: polls leave them */
 	QTimer m_anim;
@@ -260,6 +279,14 @@ private:
 	int m_scale = 1;
 	QVector<RcKnob *> m_core, m_macros;
 	RcKnob *m_glide = nullptr;
+	RcKnob *m_gain[4] = {}; /* SETUP: audio_sens, audio_bass, audio_mid, audio_high */
+	/* the state's "audio": LOW MID HIGH FLOW, active, whether the source is hooked */
+	double m_audio[4] = {0, 0, 0, 0};
+	double m_audioActive = 0;
+	bool m_audioHooked = false;
+	int m_meterShown[4] = {-1, -1, -1, -1}; /* the levels last painted */
+	QStringList m_audioNames;
+	QString m_audioCurrent;
 	QStringList m_patchKeys; /* in page order */
 
 	QImage m_chrome, m_chromeScaled;

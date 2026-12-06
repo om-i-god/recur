@@ -63,8 +63,8 @@ Properties.
 **Pages.** The screen has five pages, named in the tab strip: **FDBK** (the core knobs: Zoom,
 Rotate, Decay, Hue Shift, Saturation, Input Mix, Brightness), **MACRO** (the eight macro knobs,
 labelled with what each drives in the current patch), **PATCH** (the current patch's own controls,
-grouped by its `@group`s), **MOD** (the four LFOs, the tempo and TAP) and **SETUP** (source, input
-and glide). A knob the current patch never reads is dimmed.
+grouped by its `@group`s), **MOD** (the four LFOs, the tempo and TAP, and the audio meters) and
+**SETUP** (source, input, audio source, glide and the audio knobs). A knob the current patch never reads is dimmed.
 
 **Buttons.**
 
@@ -114,18 +114,28 @@ Along the bottom, **BPM** sets the tempo for synced LFOs (drag, scroll, double-c
 four taps; a pause over two seconds starts afresh). The last tap also becomes beat 1 of a bar, so
 bar-long LFOs line up with the music. The lamp beside TAP blinks on each beat.
 
-**Routing a knob.** Right-click any knob on FDBK, MACRO or PATCH to route an LFO to it. The screen
-shows the LFO cells **1 2 3 4** (solid when that LFO already moves the knob), an **AMOUNT** knob for
-the selected LFO from -100 % to +100 % (how far either way the LFO swings the knob, as a share of
-half its range), and **CLEAR** (removes all four). In the popup, ◀ ▶ pick the LFO, ▲ ▼ change the
-amount by 10 %, SELECT clears, and A, B or **Escape** closes. A knob can take several LFOs at once;
-their amounts add. A routed knob shows a tag in its corner (the LFO's number, or **+** for several)
-and a second tick on its dial that follows where the LFOs move it; its own pointer stays where you
-set it. Routes and LFO settings save with presets and the scene, and a preset change fades routes in and
-out over the glide. Toggles and colours take no routes.
+Between BPM and TAP, four meters **L M H F** show what Recur hears right now: LOW, MID, HIGH and FLOW
+(see [Audio](#audio)). Their frames are dim while the audio source is not heard from (none picked, or
+not there). The dock refreshes faster while sound moves the meters or an audio-routed knob on screen,
+and goes quiet again in silence.
+
+**Routing a knob.** Right-click any knob on FDBK, MACRO or PATCH to route a source to it. The screen
+shows eight source cells, the LFOs **1 2 3 4** and the audio sources **LOW MID HIGH FLOW** (solid when
+that source already moves the knob), an **AMOUNT** knob for the selected source from -100 % to +100 %
+(how far the source swings the knob, as a share of half its range), and **CLEAR** (removes all
+eight). In the popup, ◀ ▶ walk the eight sources, ▲ ▼ change the amount by 10 %, SELECT clears, and
+A, B or **Escape** closes. A knob can take several sources at once; their amounts add (up to 24
+routes in all). A routed knob shows a tag in its corner (the LFO's number, **L M H F** for an audio
+source, or **+** for several) and a second tick on its dial that follows where the sources move it; its
+own pointer stays where you set it. Routes and LFO settings save with presets and the scene, and a
+preset change fades routes in and out over the glide. Toggles and colours take no routes.
 
 **SETUP.** **Source** picks which Recur source the dock plays (the list holds every Recur source),
-**Input** picks the source or scene fed into the loop, and **GLIDE** sets the morph time in seconds.
+**Input** picks the source or scene fed into the loop, **Audio** picks the OBS source Recur listens
+to (every source with sound, or *(none)*), and **GLIDE** sets the morph time in seconds. Below,
+**SENS** (sensitivity) and **BASS**, **MID**, **HIGH** set how strongly Recur hears the audio and each
+band, 0 to 2 (1 is as it comes in; double-click for 1). These are the same settings as the Audio group
+in the source's Properties and, like the input, never change with a preset.
 The readout at the top right of the bezel is the source's own render time per frame, averaged over
 the last second (CPU-side time on macOS, where GPU timers are not available; GPU time where they
 are). The power LED blinks while that time is over 8 ms. While OBS has missed render frames in the
