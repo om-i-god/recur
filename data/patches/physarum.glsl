@@ -168,35 +168,9 @@ vec4 move(vec2 uv)
 	return vec4(np, hd, a.w);
 }
 
-// hands agents on to the texel they moved into, like agentsRebin, but when several arrive at once the
-// winner is drawn at random each tick: a fixed neighbour order would favour one direction of travel
-// and slowly comb the whole colony into parallel lanes
-vec4 rebin(vec2 uv)
-{
-	vec2 bin = floor(uv * agentsSize);
-	vec4 own = agentsAt(bin);
-	vec2 d0 = floor(fract(own.xy) * agentsSize) - bin;
-	if (own.w > 0.0 && abs(d0.x) + abs(d0.y) < 0.5)
-		return own; // an agent that stays keeps its texel
-	vec4 best = vec4(0.0, 0.0, 0.0, 0.0);
-	float bestKey = 2.0;
-	float salt = rc_mod(iTime * 60.0, 4096.0) + 7.0 * iStep;
-	for (int j = -1; j <= 1; j++) {
-		for (int i = -1; i <= 1; i++) {
-			vec2 nb = bin + vec2(float(i), float(j));
-			vec4 a = agentsAt(nb);
-			vec2 d = floor(fract(a.xy) * agentsSize) - bin;
-			if (a.w > 0.0 && abs(d.x) + abs(d.y) < 0.5) {
-				float key = ph_hash3(vec3(rc_mod(nb, agentsSize), salt)).x;
-				if (key < bestKey) {
-					best = a;
-					bestKey = key;
-				}
-			}
-		}
-	}
-	return best;
-}
+// hands agents on to the texel they moved into (the engine's Rebin draws collision winners from a start
+// that varies per texel and tick, so no direction of travel is favoured)
+vec4 rebin(vec2 uv) { return agentsRebin(uv); }
 
 Splat deposit(vec2 uv)
 {
