@@ -17,7 +17,7 @@
 
 // @state wave 0.5 full
 // @state trig 2x1 full
-// @state cam 1x1 full
+// @state cam 2x1 full
 // @step view -> cam
 // @step listen -> trig
 // @step ripple -> wave x4
@@ -36,10 +36,13 @@ uniform float tileScale = 1.0; // @range 0.4 2.5 @step 0.05 @label "Floor Tile S
 uniform float glint = 1.0; // @range 0 2 @step 0.05 @label "Sun Glint"
 
 // state layout
-//   wave: r = surface height now, g = surface height one substep ago
+//   wave: r = surface height now, g = surface height one substep ago, b = the medium's wave speed
+//         squared and a = 1 + its wall amount (worked out on the first substep of a tick, the
+//         obstacles only move between ticks; a = 0: not seeded yet)
 //   trig: texel 0 = the drum envelopes last tick (kick, snare, hat); texel 1 = what drops this
 //         tick (x kick pebble, y snare splash, z hat droplets, w rain drop), each its strength
-//   cam:  x = obstacle angle, y = log obstacle scale, z = obstacle time (advances with the drift)
+//   cam:  texel 0: x = obstacle angle, y = log obstacle scale, z = obstacle time (advances with the
+//         drift); texel 1: where the two dippers are this tick (xy, zw)
 
 float rp_hash(vec2 p)
 {
@@ -48,9 +51,19 @@ float rp_hash(vec2 p)
 	return fract((p3.x + p3.y) * p3.z);
 }
 
+// the dippers: two points bobbing in phase, so their rings interfere (uv)
+vec4 rp_dippers()
+{
+	vec2 d0 = vec2(0.2 + 0.04 * sin(iTime * 0.06 - 1.0), 0.5 - (0.07 + 0.04 * sin(iTime * 0.07)) + 0.15 * sin(iTime * 0.045));
+	vec2 d1 = vec2(0.2 + 0.04 * sin(iTime * 0.06 + 1.0), 0.5 + (0.07 + 0.04 * sin(iTime * 0.07)) + 0.15 * sin(iTime * 0.045));
+	return vec4(d0, d1);
+}
+
 vec4 view(vec2 uv)
 {
-	vec4 c = cam(uv);
+	if (uv.x > 0.5)
+		return rp_dippers();
+	vec4 c = camAt(vec2(0.0, 0.0));
 	float k = obstacleDrift;
 	float ang = c.x + rotate * k * 0.5;
 	ang = rc_mod(ang + 3.14159265, 6.2831853) - 3.14159265;
@@ -116,9 +129,9 @@ vec4 ripple(vec2 uv)
 {
 	vec2 px = floor(uv * waveSize);
 	vec4 c = waveAt(px);
-	vec3 m = rp_medium(uv);
+	vec3 m = (iStep < 0.5 || c.a < 0.5) ? rp_medium(uv) : vec3(c.b, c.a - 1.0, 0.0);
 	if (m.y > 0.5)
-		return vec4(0.0, 0.0, 0.0, 1.0);
+		return vec4(0.0, 0.0, m.x, 1.0 + m.y);
 	float h = c.r;
 	vec4 n4 = waveAt(px + vec2(1.0, 0.0)) + waveAt(px - vec2(1.0, 0.0)) + waveAt(px + vec2(0.0, 1.0)) +
 		  waveAt(px - vec2(0.0, 1.0));
@@ -131,13 +144,19 @@ vec4 ripple(vec2 uv)
 	damp += 0.12 * (1.0 - smoothstep(0.0, 0.05, min(e.x, e.y)));
 	float hn = h + vel * (1.0 - damp) + m.x * lap;
 	float t = iTime + iStep / 240.0;
-	// dippers: two points bobbing in phase, so their rings interfere
+	// dippers: two points bobbing in phase, so their rings interfere (placed once a tick by view; a
+	// dimple of radius 0.006 is nothing past 0.04)
 	float dOn = smoothstep(0.02, 0.15, dippers);
-	float freq = mix(1.0, 9.0, dippers) * (1.0 + 0.5 * iFlow);
-	for (int i = 0; i < 2; i++) {
-		float fi = float(i) * 2.0 - 1.0;
-		vec2 dc = vec2(0.2 + 0.04 * sin(iTime * 0.06 + fi), 0.5 + fi * (0.07 + 0.04 * sin(iTime * 0.07)) + 0.15 * sin(iTime * 0.045));
-		hn += rp_drop(uv, dc, 0.006) * sin(t * freq * 6.2831853) * 0.35 * dOn;
+	if (dOn > 0.0) {
+		vec4 dcs = camAt(vec2(1.0, 0.0));
+		vec2 asp = vec2(iResolution.x / iResolution.y, 1.0);
+		vec2 q0 = (uv - dcs.xy) * asp;
+		vec2 q1 = (uv - dcs.zw) * asp;
+		if (min(dot(q0, q0), dot(q1, q1)) < 0.0016) {
+			float freq = mix(1.0, 9.0, dippers) * (1.0 + 0.5 * iFlow);
+			float bob = sin(t * freq * 6.2831853) * 0.35 * dOn;
+			hn += (rp_drop(uv, dcs.xy, 0.006) + rp_drop(uv, dcs.zw, 0.006)) * bob;
+		}
 	}
 	if (iStep < 0.5) {
 		vec4 f = trigAt(vec2(1.0, 0.0));
@@ -168,10 +187,10 @@ vec4 ripple(vec2 uv)
 			float d = length((uv - (0.15 + 0.7 * rk)) * asp);
 			hn += sin(d * 70.0) * exp(-d * 6.0) * 0.6 * smoothstep(0.35, 0.0, d);
 		}
-		return vec4(hn, hn, 0.0, 1.0);
+		return vec4(hn, hn, m.x, 1.0 + m.y);
 	}
 	hn = clamp(hn, -3.0, 3.0);
-	return vec4(hn, h, 0.0, 1.0);
+	return vec4(hn, h, m.x, 1.0 + m.y);
 }
 
 vec4 generate(vec2 uv) { return vec4(0.0, 0.0, 0.0, 1.0); }
@@ -196,7 +215,8 @@ vec3 rp_floor(vec2 q, float hue)
 vec4 output(vec2 uv)
 {
 	vec2 tx = waveTexel;
-	float h = wave(uv).r;
+	vec4 w0 = wave(uv);
+	float h = w0.r;
 	float hl = wave(uv - vec2(tx.x, 0.0)).r;
 	float hr = wave(uv + vec2(tx.x, 0.0)).r;
 	float hu = wave(uv - vec2(0.0, tx.y)).r;
@@ -216,16 +236,23 @@ vec4 output(vec2 uv)
 	vec3 fl = rp_floor(rq, hue);
 	vec3 light = hsv2rgb(vec3(fract(hue + 0.47), 0.35, 1.0));
 	vec3 col = fl * (0.35 + 0.65 * caustic) + light * max(caustic - 1.0, 0.0) * 0.45 * (0.5 + causticGain);
-	// lenses: tinted glass; walls: lit stone
-	vec3 m = rp_medium(uv);
-	col = mix(col, col * hsv2rgb(vec3(fract(hue + 0.12), 0.7, 1.4)), m.z * 0.5);
+	// lenses: tinted glass; walls: lit stone (the medium as the simulation stored it this tick: b is the
+	// wave speed squared, mix(0.45, 0.2, lens); a is 1 + the wall; near a wall it is worked out again
+	// at full resolution so the stone keeps crisp edges)
+	vec3 m = vec3(w0.b, 0.0, clamp((0.45 - w0.b) * 4.0, 0.0, 1.0));
+	if (w0.a > 1.0 || wave(uv + vec2(tx.x, -tx.y) * 2.0).a > 1.0)
+		m = rp_medium(uv);
+	if (m.z > 0.0)
+		col = mix(col, col * hsv2rgb(vec3(fract(hue + 0.12), 0.7, 1.4)), m.z * 0.5);
 	vec3 n = normalize(vec3(-g * 9.0, 1.0));
 	vec3 sun = normalize(vec3(0.4, -0.5, 0.75));
 	float spec = pow(clamp(dot(reflect(-sun, n), vec3(0.0, 0.0, 1.0)), 0.0, 1.0), 80.0);
 	col += vec3(1.0, 0.97, 0.9) * spec * glint * 0.9;
-	float wallEdge = rp_medium(uv + vec2(tx.x, -tx.y) * 2.0).y;
-	vec3 stone = hsv2rgb(vec3(fract(hue + 0.08), 0.85, 0.95)) * (0.7 + 0.5 * (1.0 - wallEdge));
-	col = mix(col, stone, m.y);
+	if (m.y > 0.0) {
+		float wallEdge = rp_medium(uv + vec2(tx.x, -tx.y) * 2.0).y;
+		vec3 stone = hsv2rgb(vec3(fract(hue + 0.08), 0.85, 0.95)) * (0.7 + 0.5 * (1.0 - wallEdge));
+		col = mix(col, stone, m.y);
+	}
 	float l = luma(col);
 	col = mix(vec3(l), col, saturation) * brightness;
 	return vec4(col, 1.0);
