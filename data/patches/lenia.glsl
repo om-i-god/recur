@@ -2,14 +2,17 @@
 // each tick it looks at its neighbourhood through a smooth ring-shaped kernel (radius 13 cells on
 // a quarter-size world, read on ten symmetric rings of taps) and grows or shrinks by a smooth
 // growth bump around what it sees. From that single rule come soft creatures that glide, wheel,
-// split, collide and die. The world opens with real Orbia (Chan's own Orbium unicaudatus pattern)
-// already swimming. The Species macro moves between five worlds from Chan's catalogue, each held
-// on a plateau: Scutium (gliding shields), Gyrorbium (orbia that wheel), Orbium (the classic
-// glider), Parorbium (orbia that split in two) and Hydrogeminium (three rings, dividing
-// colonies); Vitality narrows or widens the growth band so creatures thin and fade or swell and
-// divide. A census of the world (16 x 9 zones) keeps it alive: a zone that has emptied, frozen or
-// flooded hatches a newcomer (mostly an Orbium, sometimes a patch of noise), and where colliding
-// creatures explode into a spreading soup a blight sweeps through and withers it.
+// split, collide and die. The world opens with a brood of about twenty hatchlings spread across
+// it, swimming within a second or two: real Orbia (Chan's own Orbium unicaudatus pattern) in the
+// orbia worlds, patches of noise where a world grows from noise. The Species macro moves between
+// five worlds from Chan's catalogue, each held on a plateau: Scutium (gliding shields),
+// Gyrorbium (orbia that wheel), Orbium (the classic glider), Parorbium (orbia that split in two)
+// and Hydrogeminium (three rings, dividing colonies); Vitality narrows or widens the growth band
+// so creatures thin and fade or swell and divide. A census of the world (16 x 9 zones) keeps it
+// alive: a zone that has emptied, frozen or flooded hatches a newcomer (mostly an Orbium,
+// sometimes a patch of noise), and where colliding creatures explode into a spreading soup a
+// blight sweeps through and withers it. The view sits a touch closer than the whole world, so the
+// creatures read larger.
 // The world state holds density (r), growth (g), a glowing trail (b) and recent change (a); the
 // zones state holds each zone's mass, activity, reseed clock and blight, plus the view's drift.
 // Core controls: Zoom magnifies and Rotate turns the view while it slowly pans across the
@@ -51,7 +54,7 @@ float le_hash(vec2 p)
 vec4 le_set(float k)
 {
 	if (k < 0.5)
-		return vec4(0.29, 0.045, 13.0, 0.0); // Scutium solidus: a shield that glides
+		return vec4(0.29, 0.05, 13.0, 0.0); // Scutium solidus: a shield that glides (sigma a touch over Chan's 0.045, at which few hatchlings take)
 	if (k < 1.5)
 		return vec4(0.156, 0.0224, 13.0, 0.0); // Gyrorbium gyrans: an orbium that wheels around
 	if (k < 2.5)
@@ -103,7 +106,7 @@ vec2 le_growth(vec4 pm)
 {
 	float mu = pm.x;
 	float sg = pm.y;
-	sg *= mix(0.86, 1.18, vitality) * (1.0 + 0.12 * iKick);
+	sg *= mix(0.95, 1.18, vitality) * (1.0 + 0.12 * iKick);
 	return vec2(mu, sg);
 }
 
@@ -203,10 +206,10 @@ vec2 le_zone(vec2 uv)
 	return floor(uv * vec2(16.0, 9.0));
 }
 
-// the tick a zone's clock must reach to reseed (about 1.2 .. 6 s, sooner with more Reseeding)
+// the tick a zone's clock must reach to reseed (about 0.7 .. 5 s, sooner with more Reseeding)
 float le_zone_due(vec2 zc)
 {
-	float base = mix(360.0, 70.0, reseed);
+	float base = mix(240.0, 60.0, reseed);
 	return floor(base * (0.7 + 0.6 * le_hash(zc * 1.3 + 17.0)));
 }
 
@@ -230,14 +233,25 @@ vec4 grow(vec2 uv)
 	float R = le_radius(pm);
 
 	if (s.a < 0.5) {
-		// fresh start: seven Orbia and three patches of noise, so creatures move at once
+		// fresh start: a brood across the whole world, one hatchling to each cell of a 6 x 4 grid (set
+		// a little off its centre and turned its own way, so it never reads as a grid), each the
+		// kind its world takes to: Scutium grows out of patches of noise (few take, so it gets an
+		// 8 x 5 grid), Hydrogeminium out of noise and Orbia alike, the orbia worlds from Orbia
+		// (Gyrorbium's noise boils over into a soup, and Parorbium wants its Orbia a size up). A
+		// few cells are left empty
+		float sp = clamp(species, 0.0, 1.0) * 4.0;
+		vec2 grid = sp < 0.5 ? vec2(8.0, 5.0) : vec2(6.0, 4.0);
+		vec2 cell = floor(uv * grid);
+		float h0 = le_hash(cell + iSeed * 61.0);
+		float h1 = le_hash(cell.yx + 7.3 + iSeed * 23.0);
+		float h2 = le_hash(cell * 1.7 + 3.1 + iSeed * 41.0);
+		float noisy = sp < 0.5 ? 0.85 : (sp < 1.5 ? 0.1 : (sp < 3.5 ? 0.35 : 0.5));
+		vec2 c = (cell + 0.5 + (vec2(h0, h1) - 0.5) * 0.3) / grid;
 		float a0 = 0.0;
-		for (int i = 0; i < 10; i++) {
-			float fi = float(i);
-			vec2 c = vec2(le_hash(vec2(fi, iSeed * 97.0)), le_hash(vec2(fi + 31.0, iSeed * 53.0)));
-			float pa = i < 7 ? le_orbium(uv, c, fi * 2.4 + iSeed * 6.0, R)
-				: le_patch(uv, c, R * 0.9, fi + iSeed * 13.0);
-			a0 = max(a0, pa);
+		if (h2 > 0.08) {
+			float pa = h2 < noisy ? le_patch(uv, c, R * (0.8 + 0.3 * h0), h1 * 50.0 + iSeed * 13.0)
+				: le_orbium(uv, c, h0 * 6.2832, R * (1.0 + 0.3 * smoothstep(2.3, 3.0, sp) * step(sp, 3.5)));
+			a0 = max(pa, 0.0);
 		}
 		return vec4(a0, 0.0, a0 * 0.5, 1.0);
 	}
@@ -424,7 +438,7 @@ vec4 output(vec2 uv)
 	// the view drifts over the (wrapping) world: turned by Rotate, panned slowly, magnified by Zoom
 	vec4 gl = zonesAt(vec2(16.0, 0.0));
 	vec2 asp = vec2(iResolution.x / iResolution.y, 1.0);
-	vec2 p = rot((uv - 0.5) * asp, gl.x) / clamp(pow(max(zoom, 0.5), 10.0 * drift), 0.8, 1.6);
+	vec2 p = rot((uv - 0.5) * asp, gl.x) / (1.1 * clamp(pow(max(zoom, 0.5), 10.0 * drift), 0.8, 1.6));
 	vec2 q = p / asp + 0.5 + gl.yz;
 
 	vec4 s = le_smooth(q);
@@ -450,8 +464,8 @@ vec4 output(vec2 uv)
 	vec3 hotCol = hsv2rgb(vec3(fract(h + 0.06), 0.95, 1.0));
 	vec3 bodyCol = mix(coolCol, hotCol, smoothstep(0.3, 0.9, gr));
 	bodyCol = mix(bodyCol, vec3(1.0, 0.92, 0.7), smoothstep(0.7, 1.0, a) * 0.6);
-	c += hsv2rgb(vec3(fract(h + 0.92), 0.85, 1.0)) * halo * glow * 0.8;
-	c = mix(c, bodyCol * (0.7 + 0.5 * a + 0.6 * iKick), smoothstep(0.03, 0.45, a));
+	c += hsv2rgb(vec3(fract(h + 0.92), 0.85, 1.0)) * halo * glow * 1.1;
+	c = mix(c, bodyCol * (0.85 + 0.55 * a + 0.6 * iKick), smoothstep(0.03, 0.4, a));
 	// rim light on the creatures' edges, sparkling with the hats on the growing side
 	vec3 rimCol = hsv2rgb(vec3(fract(h + 0.5), 0.75, 1.0));
 	c += rimCol * edge * rim * (0.45 + 1.0 * iHat * gr);
