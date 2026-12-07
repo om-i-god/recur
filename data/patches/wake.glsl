@@ -49,7 +49,7 @@ uniform float stirSpeed = 0.5; // @range 0 1 @step 0.05 @label "Stirrer Speed (n
 // @step estimate -> lum
 // @step forces -> vel
 // @step divergence -> pres
-// @step jacobi -> pres x20
+// @step jacobi -> pres x10
 // @step project -> vel
 // @step advectDye -> dye
 
@@ -69,34 +69,58 @@ vec4 capture(vec2 uv)
 }
 
 // motion at uv (lum texels per tick) from gradient optical flow over a 3x3 window, and how sure
+// one point of the window: gradient of the average of both frames (central differences over 1.5 lum
+// texels each way, so the taps are shared with the neighbouring points), time derivative between them
+void wk_lk(vec2 c, vec2 l, vec2 r, vec2 u, vec2 d, inout vec4 a, inout vec2 b)
+{
+	float ix = (r.x + r.y - l.x - l.y) / 6.0;
+	float iy = (d.x + d.y - u.x - u.y) / 6.0;
+	float it = c.x - c.y;
+	a += vec4(ix * ix, ix * iy, iy * iy, abs(it));
+	b -= vec2(ix, iy) * it;
+}
+
 vec2 wk_flow(vec2 uv, out float conf)
 {
-	vec2 tx = vec2(lumTexel.x, 0.0);
-	vec2 ty = vec2(0.0, lumTexel.y);
-	float a11 = 0.0;
-	float a12 = 0.0;
-	float a22 = 0.0;
-	float b1 = 0.0;
-	float b2 = 0.0;
-	float mot = 0.0;
-	for (int j = -1; j <= 1; j++) {
-		for (int i = -1; i <= 1; i++) {
-			vec2 p = uv + vec2(float(i), float(j)) * lumTexel * 1.5;
-			vec2 c = lum(p).rg;
-			// gradient of the average of both frames, time derivative between them
-			vec2 gx = lum(p + tx).rg - lum(p - tx).rg;
-			vec2 gy = lum(p + ty).rg - lum(p - ty).rg;
-			float ix = (gx.x + gx.y) * 0.25;
-			float iy = (gy.x + gy.y) * 0.25;
-			float it = c.x - c.y;
-			a11 += ix * ix;
-			a12 += ix * iy;
-			a22 += iy * iy;
-			b1 -= ix * it;
-			b2 -= iy * it;
-			mot += abs(it);
-		}
-	}
+	vec2 o = lumTexel * 1.5;
+	vec2 tm1m2 = lum(uv + vec2(-1.0, -2.0) * o).rg;
+	vec2 t0m2 = lum(uv + vec2(0.0, -2.0) * o).rg;
+	vec2 t1m2 = lum(uv + vec2(1.0, -2.0) * o).rg;
+	vec2 tm2m1 = lum(uv + vec2(-2.0, -1.0) * o).rg;
+	vec2 tm1m1 = lum(uv + vec2(-1.0, -1.0) * o).rg;
+	vec2 t0m1 = lum(uv + vec2(0.0, -1.0) * o).rg;
+	vec2 t1m1 = lum(uv + vec2(1.0, -1.0) * o).rg;
+	vec2 t2m1 = lum(uv + vec2(2.0, -1.0) * o).rg;
+	vec2 tm20 = lum(uv + vec2(-2.0, 0.0) * o).rg;
+	vec2 tm10 = lum(uv + vec2(-1.0, 0.0) * o).rg;
+	vec2 t00 = lum(uv + vec2(0.0, 0.0) * o).rg;
+	vec2 t10 = lum(uv + vec2(1.0, 0.0) * o).rg;
+	vec2 t20 = lum(uv + vec2(2.0, 0.0) * o).rg;
+	vec2 tm21 = lum(uv + vec2(-2.0, 1.0) * o).rg;
+	vec2 tm11 = lum(uv + vec2(-1.0, 1.0) * o).rg;
+	vec2 t01 = lum(uv + vec2(0.0, 1.0) * o).rg;
+	vec2 t11 = lum(uv + vec2(1.0, 1.0) * o).rg;
+	vec2 t21 = lum(uv + vec2(2.0, 1.0) * o).rg;
+	vec2 tm12 = lum(uv + vec2(-1.0, 2.0) * o).rg;
+	vec2 t02 = lum(uv + vec2(0.0, 2.0) * o).rg;
+	vec2 t12 = lum(uv + vec2(1.0, 2.0) * o).rg;
+	vec4 a = vec4(0.0, 0.0, 0.0, 0.0);
+	vec2 b = vec2(0.0, 0.0);
+	wk_lk(tm1m1, tm2m1, t0m1, tm1m2, tm10, a, b);
+	wk_lk(t0m1, tm1m1, t1m1, t0m2, t00, a, b);
+	wk_lk(t1m1, t0m1, t2m1, t1m2, t10, a, b);
+	wk_lk(tm10, tm20, t00, tm1m1, tm11, a, b);
+	wk_lk(t00, tm10, t10, t0m1, t01, a, b);
+	wk_lk(t10, t00, t20, t1m1, t11, a, b);
+	wk_lk(tm11, tm21, t01, tm10, tm12, a, b);
+	wk_lk(t01, tm11, t11, t00, t02, a, b);
+	wk_lk(t11, t01, t21, t10, t12, a, b);
+	float a11 = a.x;
+	float a12 = a.y;
+	float a22 = a.z;
+	float b1 = b.x;
+	float b2 = b.y;
+	float mot = a.w;
 	mot /= 9.0;
 	float thr = mix(0.06, 0.008, sensitivity);
 	conf = smoothstep(thr, thr * 3.0, mot);
@@ -114,6 +138,9 @@ vec2 wk_flow(vec2 uv, out float conf)
 vec4 estimate(vec2 uv)
 {
 	vec4 c = lum(uv);
+	// no input feeding the air: nothing reads the motion, so skip the estimate
+	if (wk_feed() <= 0.0)
+		return vec4(c.r, c.g, 0.0, 0.0);
 	float conf = 0.0;
 	vec2 f = wk_flow(uv, conf);
 	return vec4(c.r, c.g, f * conf);
