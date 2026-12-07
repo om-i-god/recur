@@ -3545,7 +3545,9 @@ static void case_audio_react(void)
 		obs_data_set_string(d, "audio_source", "aud_tone");
 		obs_source_update(rs, d);
 		obs_data_release(d);
-		heard = audio_watch(rs, 1.5, "kick", NULL, NULL, NULL);
+		/* a software GPU reads the state every few hundred ms and can miss every 0.15 s kick: it watches
+		 * `active`, which eases up while sound arrives */
+		heard = audio_watch(rs, 1.5, software_gpu() ? "active" : "kick", NULL, NULL, NULL);
 		a = st_audio(rs);
 		int hooked = a && obs_data_get_bool(a, "hooked");
 		obs_data_release(a);
@@ -3574,9 +3576,9 @@ static void case_audio_react(void)
 		obs_data_release(a);
 		if (!hooked)
 			snprintf(why, sizeof(why), "not hooked to the test tone source");
-		/* a software GPU samples the 0.15 s envelope only every few hundred ms: heard at all is enough there */
 		else if (!(heard > (software_gpu() ? 0.05 : 0.3)))
-			snprintf(why, sizeof(why), "the test tone's kicks peaked at %g through the capture callback, want > 0.3", heard);
+			snprintf(why, sizeof(why), "the test tone's %s peaked at %g through the capture callback, want > %g",
+				 software_gpu() ? "activity" : "kicks", heard, software_gpu() ? 0.05 : 0.3);
 		else if (strcmp(nm, "aud_tone_renamed") != 0 || !still)
 			snprintf(why, sizeof(why), "rename: settings audio_source '%s', hooked %d", nm, still);
 		else if (!gone)
