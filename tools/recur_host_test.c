@@ -3547,7 +3547,7 @@ static void case_audio_react(void)
 		obs_data_release(d);
 		/* a software GPU reads the state every few hundred ms and can miss every 0.15 s kick: it watches
 		 * `active`, which eases up while sound arrives */
-		heard = audio_watch(rs, 1.5, software_gpu() ? "active" : "kick", NULL, NULL, NULL);
+		heard = audio_watch(rs, software_gpu() ? 4.0 : 1.5, software_gpu() ? "active" : "kick", NULL, NULL, NULL);
 		a = st_audio(rs);
 		int hooked = a && obs_data_get_bool(a, "hooked");
 		obs_data_release(a);
@@ -3589,7 +3589,7 @@ static void case_audio_react(void)
 	obs_source_release(rs);
 	if (*why)
 		FAILF(c, "%s", why);
-	printf("PASS %s (kick %.2f, flow %.2f, zoom %.3f..%.3f over base %.3f, tone kick %.2f, after removal %.3f)\n", c,
+	printf("PASS %s (kick %.2f, flow %.2f, zoom %.3f..%.3f over base %.3f, tone %.2f, after removal %.3f)\n", c,
 	       kick, flow, zlo, zhi, base, heard, after);
 }
 
