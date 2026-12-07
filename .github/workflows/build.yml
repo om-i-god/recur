@@ -147,7 +147,8 @@ jobs:
         timeout-minutes: 140
         env:
           RECUR_NO_BUDGET: "1"      # WARP renders at 60-500 ms/frame: no 8 ms budget
-          RECUR_PRESET_FRAMES: "6"  # 166 presets at 15 frames each overran an hour on WARP
+          RECUR_PRESET_FRAMES: "6"  # 266 presets at 15 frames each would overrun an hour on WARP
+          RECUR_STAB_FRAMES: "40"   # sim_stability: 10 sims x 3 runs x 600 frames is hours on WARP; 40 still compiles and NaN-checks each
           RECUR_SOFTWARE_GPU: "1"   # frame-rate-dependent motion checks print SKIP (also detected from the adapter)
         run: |
           $ws = $env:GITHUB_WORKSPACE

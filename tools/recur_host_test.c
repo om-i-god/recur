@@ -19,7 +19,7 @@
  * every patch must still compile, render and move. RECUR_SIM_DT=<s> gives each source created while it is set a
  * fixed frame time (sim_engine and sim_stability set it themselves); sim_engine reads its fixtures from
  * tools/sim_fixtures (or RECUR_FIXTURES=<dir>). sim_stability runs every patch with a "// @state" line (or
- * those RECUR_PATCH_ONLY names) for 600 frames at 1/30 s with the kick120 feed, at macro min, macro max and
+ * those RECUR_PATCH_ONLY names) for 600 frames (RECUR_STAB_FRAMES=n) at 1/30 s with the kick120 feed, at macro min, macro max and
  * LFO 1 on Zoom/Rotate, snapping stab_<id>_<min|max|lfo>. On a software GPU (D3D11 on the Microsoft Basic Render
  * Driver / WARP, or RECUR_SOFTWARE_GPU=1) the frame-rate-dependent checks print SKIP: hue_phase, and
  * dark_input's datamosh smear and slitscan history (its seeding is still checked).
@@ -3701,7 +3701,14 @@ static int declares_state(const char *code)
 	return 0;
 }
 
-#define STAB_FRAMES 600
+/* 600 by default; RECUR_STAB_FRAMES=n runs n (at least 20): CI's software GPU renders at 60-500 ms a frame */
+static int stab_frames(void)
+{
+	const char *e = getenv("RECUR_STAB_FRAMES");
+	int n = e ? atoi(e) : 600;
+	return n < 20 ? (e ? 20 : 600) : n;
+}
+#define STAB_FRAMES stab_frames()
 #define STAB_DT "0.0333333333"
 static const char *const stab_settings[] = {"min", "max", "lfo"};
 

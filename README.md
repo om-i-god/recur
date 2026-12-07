@@ -3,9 +3,10 @@
 A GPU video-feedback instrument for OBS, in the spirit of Hydra and live GLSL. Recur is a native OBS
 source that generates its own imagery, folds it back through itself once per frame, and lets you play
 the result with sliders, eight macros and editable patch code. It can also pull any other OBS source
-into the loop.
+into the loop, listen to an OBS audio source so the picture moves with the music, and run living
+simulations (fluids, slime moulds, flocks, crystals, eroding mountains) that keep their own state.
 
-![Recur's 50 patches at their defaults, plus the thirteen input-processing patches fed a test picture](docs/contact.png)
+![Recur's 60 patches at their defaults, plus the fifteen input-processing patches fed a test picture](docs/contact.png)
 
 *Every patch at its default preset; the bottom rows run the input-processing patches on a test picture.*
 
@@ -44,7 +45,8 @@ Every frame runs three stages on the GPU:
 2. **feedback** combines the previous frame, the generated imagery and the optional input source.
 3. **output** grades the result for display.
 
-There is exactly one feedback step per frame. Time-based amounts use the frame delta, so the look is
+A simulation patch also runs its own steps before generate, updating the state buffers it declares
+(see [Simulation patches](#simulation-patches)). There is exactly one feedback step per frame. Time-based amounts use the frame delta, so the look is
 the same at any frame rate. Feedback buffers are 16-bit float for smooth, band-free trails. If a code
 edit fails to compile, the last good shader keeps rendering and the error is shown in the code editor
 and the source's properties. Edits compile once the code has rested for a moment, so typing stays smooth. Saved code
@@ -296,15 +298,22 @@ wherever the glide has got to.
 | `ascii` | The picture as bright text-mode characters, coloured by the picture. Processes the input. |
 | `rain` | The picture through a rainy window: fogged glass, beads and running drops. Processes the input. |
 | `prism` | The picture split through a turning prism into chromatic ghosts. Processes the input. |
+| `turing` | Multi-scale Turing patterns (McCabe): five activator/inhibitor scales at once grow cells within cells within cells, each scale painting where it wins in its own bold colour. |
+| `lenia` | A continuous cellular automaton (Lenia): soft glowing creatures that glide, wheel, split and die, from five of Chan's species; empty regions hatch newcomers. |
 | `erosion` | A mountain range rained on and carved by water in real time: rivers cut valleys, fill lakes and build deltas, uplift keeps the land from wearing flat; kicks burst storms. |
 | `snowflake` | Snow crystals grown on a hexagonal lattice (Reiter's model): plates, stars or ferns, one big or several, rendered as refracting prismatic glass; they melt and regrow; kicks puff vapour. |
 | `ripple` | A wave tank: dippers, pebbles (on the drum hits) and rain send waves through lenses and slits, lighting caustics on a coloured pool floor. |
+| `physarum` | A slime mould of tens of thousands of agents in three species, sniffing and following their own trails into glowing veined networks that braid, compete and rewire between drifting food. |
+| `murmuration` | A starling flock at dusk: tens of thousands of birds steering by the flock around them, wheeling over dark hills against a burning sky; a falcon strikes on snares and the cloud bursts open. |
+| `smoke` | A real fluid smoke tank: wandering emitters breathe hot coloured smoke that rises, rolls into vortices and folds its colours together; kicks puff each emitter. The left stick stirs it. |
+| `liquefy` | The input poured into a fluid as its dye: the picture slumps into drips, curls and pools under its own weight while the live input keeps flowing back in. Processes the input. |
+| `wake` | Motion in the input pushes a fluid: wave a hand and coloured smoke curls off behind it, coloured by the direction it was pushed. Processes the input. |
 
 Every patch looks complete without an input. **Input Mix** brings an input into any patch in that
 patch's own way, as its header comment describes (shown through the fringes in `plasma`, sowing growth
 in `reaction`, and so on); in `mirror` it mixes the kaleidoscoped input into the trails. `datamosh`,
-`slitscan`, `pixelsort`, `crt`, `edgeglow`, `echo`, `thermal`, `shatter`, `halftone`, `ascii`, `rain`
-and `prism` process the input itself: their **Input Feed** control (1 by default) puts the picked
+`slitscan`, `pixelsort`, `crt`, `edgeglow`, `echo`, `thermal`, `shatter`, `halftone`, `ascii`, `rain`,
+`prism`, `liquefy` and `wake` process the input itself: their **Input Feed** control (1 by default) puts the picked
 input into the effect at once, and **Input Mix** lays the clean, unprocessed input back over the
 result (in the newer ones on a square-law curve, so halfway brings back a quarter of the clean
 picture; in `edgeglow`, `echo` and `rain` it comes up underneath the lines, copies and drops).
@@ -552,7 +561,7 @@ minimum, every macro at its maximum, and the defaults with LFO 1 routed fully to
 that call `input()` get the test picture as their input. Each run passes when its last frames hold no NaN or
 infinity (read back in full float) and are neither all black nor all white, the picture is not uniform (luma
 standard deviation above 0.02) and frames 10 apart still differ; the last frame is snapped to
-`stab_<id>_<min|max|lfo>.ppm`.
+`stab_<id>_<min|max|lfo>.ppm`. `RECUR_STAB_FRAMES=n` runs n frames instead of 600 (CI's software GPU runs 40).
 `RECUR_PRESET_ONLY=-live build/recur_host_test build/recur.plugin out/host presets_apply` applies just the
 Live presets; the `live_presets` case plays each one a synthetic 120 BPM drum pattern and checks it
 moves with it and matches the default look in silence (snaps in `out/host/live_*.ppm`).
