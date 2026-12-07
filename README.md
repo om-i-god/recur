@@ -304,7 +304,7 @@ wherever the glide has got to.
 | `snowflake` | Snow crystals grown on a hexagonal lattice (Reiter's model): plates, stars or ferns, one big or several, rendered as refracting prismatic glass; they melt and regrow; kicks puff vapour. |
 | `ripple` | A wave tank: dippers, pebbles (on the drum hits) and rain send waves through lenses and slits, lighting caustics on a coloured pool floor. |
 | `physarum` | A slime mould of tens of thousands of agents in three species, sniffing and following their own trails into glowing veined networks that braid, compete and rewire between drifting food. |
-| `murmuration` | A starling flock at dusk: tens of thousands of birds steering by the flock around them, wheeling over dark hills against a burning sky; a falcon strikes on snares and the cloud bursts open. |
+| `murmuration` | A starling flock at dusk, seen as a thin sheet of birds turning in the air: ribbons, teardrops and funnels that pinch into near-black bands where the sheet turns edge-on and thin to a grey haze where it faces you, with turn waves rippling through, over dark hills against a burning sky; a falcon stoops on snares and tears the flock open. |
 | `smoke` | A real fluid smoke tank: wandering emitters breathe hot coloured smoke that rises, rolls into vortices and folds its colours together; kicks puff each emitter. The left stick stirs it. |
 | `liquefy` | The input poured into a fluid as its dye: the picture slumps into drips, curls and pools under its own weight while the live input keeps flowing back in. Processes the input. |
 | `wake` | Motion in the input pushes a fluid: wave a hand and coloured smoke curls off behind it, coloured by the direction it was pushed. Processes the input. |

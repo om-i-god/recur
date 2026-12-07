@@ -9,6 +9,7 @@
     "macro5": 0.5,
     "macro6": 0.5,
     "macro7": 0.5,
+    "macro8": 0.5,
     "lfo1.shape": 0,
     "lfo1.rate": 0.01,
     "lfo1.sync": 0,
@@ -20,7 +21,8 @@
     "lfo3.sync": 0,
     "mod.1.macro4": 0.5,
     "mod.2.macro1": 0.4,
-    "mod.3.macro3": 0.4
+    "mod.3.macro3": 0.4,
+    "mod.2.macro8": 0.4
   },
   "tags": [
     "organic",
