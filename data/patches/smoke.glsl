@@ -39,12 +39,12 @@ uniform float glow = 1.0; // @range 0.3 2 @step 0.05 @label "Smoke Glow"
 // pres.r = pressure, pres.g = the divergence being solved; dye.rgb = coloured smoke, dye.a = heat
 // @state vel 0.25
 // @state pres 0.25
-// @state dye 1
+// @state dye 0.75
 // @state emit 8x1 full
 // @step placeEmitters -> emit
 // @step forces -> vel
 // @step divergence -> pres
-// @step jacobi -> pres x20
+// @step jacobi -> pres x12
 // @step project -> vel
 // @step advectDye -> dye
 
@@ -313,7 +313,7 @@ vec4 feedback(vec2 uv)
 	float dens = s.r + s.g + s.b;
 	// light from above: smoke facing the light is lit, its underside falls into shadow (the slope
 	// is taken over a few texels so the light rolls over the billows, not the finest curls)
-	vec2 o = vec2(0.0, 4.0) * dyeTexel;
+	vec2 o = vec2(0.0, 3.0) * dyeTexel; // four output pixels at the 0.75 dye scale
 	vec3 a1 = dye(uv - o).rgb + dye(uv - 2.0 * o).rgb;
 	vec3 b1 = s + dye(uv + o).rgb;
 	float du = (a1.r + a1.g + a1.b - b1.r - b1.g - b1.b) * 0.5;
