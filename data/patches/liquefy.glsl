@@ -39,10 +39,10 @@ uniform float posterSpeed = 0.5; // @range 0 1 @step 0.05 @label "Poster Speed (
 // pres.r = pressure, pres.g = divergence; dye.rgb = the liquid's colour
 // @state vel 0.25
 // @state pres 0.25
-// @state dye 1
+// @state dye 0.75
 // @step forces -> vel
 // @step divergence -> pres
-// @step jacobi -> pres x20
+// @step jacobi -> pres x12
 // @step project -> vel
 // @step advectDye -> dye
 
@@ -227,7 +227,7 @@ vec4 feedback(vec2 uv)
 	float l = luma(c);
 	c = max(mix(vec3(l), c, 1.0 + vividness), vec3(0.0));
 	// a glossy sheen on the liquid: light glancing off the slopes of the colour
-	vec2 o = dyeTexel * 2.0;
+	vec2 o = dyeTexel * 1.5; // two output pixels at the 0.75 dye scale
 	float lx = luma(dye(uv + vec2(o.x, 0.0)).rgb) - luma(dye(uv - vec2(o.x, 0.0)).rgb);
 	float ly = luma(dye(uv + vec2(0.0, o.y)).rgb) - luma(dye(uv - vec2(0.0, o.y)).rgb);
 	vec3 n = normalize(vec3(-lx * 10.0, -ly * 10.0, 1.0));
