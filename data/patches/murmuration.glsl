@@ -268,21 +268,24 @@ vec3 mm_sky(vec2 uv)
 	float h = iHuePhase + (skyTime - 0.5) * 0.12;
 	float y = uv.y; // 0 at the top
 	float late = 1.0 - clamp(skyTime, 0.0, 1.0);
-	vec3 top = hsv2rgb(vec3(fract(h + 0.68), 0.85, mix(0.22, 0.12, late)));
-	vec3 mid = hsv2rgb(vec3(fract(h + 0.82), 0.75, mix(0.5, 0.3, late)));
-	vec3 low = hsv2rgb(vec3(fract(h + 0.96), 0.85, mix(0.85, 0.6, late)));
-	vec3 hor = hsv2rgb(vec3(fract(h + 0.07), 0.9, 1.0));
-	vec3 c = mix(top, mid, smoothstep(0.0, 0.55, y));
-	c = mix(c, low, smoothstep(0.45, 0.8, y));
-	c = mix(c, hor, smoothstep(0.7, 0.92, y) * mix(1.0, 0.75, late));
+	// each band's colour is only worked out where it shows (the ramps meet in narrow overlaps)
+	vec3 c = hsv2rgb(vec3(fract(h + 0.82), 0.75, mix(0.5, 0.3, late))); // mid
+	if (y < 0.55)
+		c = mix(hsv2rgb(vec3(fract(h + 0.68), 0.85, mix(0.22, 0.12, late))), c, smoothstep(0.0, 0.55, y)); // top
+	if (y > 0.45)
+		c = mix(c, hsv2rgb(vec3(fract(h + 0.96), 0.85, mix(0.85, 0.6, late))), smoothstep(0.45, 0.8, y)); // low
+	if (y > 0.7)
+		c = mix(c, hsv2rgb(vec3(fract(h + 0.07), 0.9, 1.0)), smoothstep(0.7, 0.92, y) * mix(1.0, 0.75, late)); // horizon
 	// the sun, low and soft, slowly moving along the horizon
 	vec2 sp = vec2(0.68 + 0.05 * sin(iTime * 0.01), 0.9);
 	vec2 d = (uv - sp) * vec2(iResolution.x / iResolution.y, 1.0);
 	float glow = exp(-dot(d, d) * 18.0) * 0.6 + exp(-dot(d, d) * 260.0) * 0.6;
 	c += hsv2rgb(vec3(fract(h + 0.1), 0.6, 1.0)) * glow * sun * mix(1.0, 0.5, late);
 	// a faint band of cloud
-	float cl = noise(vec2(uv.x * 3.0 + iTime * 0.004, uv.y * 14.0)) * smoothstep(0.55, 0.75, y) * smoothstep(0.9, 0.75, y);
-	c = mix(c, c * 0.75 + hsv2rgb(vec3(fract(h + 0.9), 0.7, 0.35)) * 0.25, cl * 0.6);
+	if (y > 0.55 && y < 0.9) {
+		float cl = noise(vec2(uv.x * 3.0 + iTime * 0.004, uv.y * 14.0)) * smoothstep(0.55, 0.75, y) * smoothstep(0.9, 0.75, y);
+		c = mix(c, c * 0.75 + hsv2rgb(vec3(fract(h + 0.9), 0.7, 0.35)) * 0.25, cl * 0.6);
+	}
 	return c;
 }
 
@@ -291,19 +294,23 @@ vec3 mm_compose(vec2 uv)
 	vec3 c = mm_sky(uv);
 	// the birds: soft streaks (the fading field), dark against the glow or lit like embers
 	vec4 f = field(uv);
-	float ink = 1.0 - exp(-f.b * 1.6);
 	float h = iHuePhase + (skyTime - 0.5) * 0.12;
-	vec3 ember = hsv2rgb(vec3(fract(h + 0.06 + 0.05 * f.r), 0.75, 1.0)) * 1.2;
-	vec3 sil = c * (1.0 - ink * 0.93);
-	vec3 lit = c * (1.0 - ink * 0.45) + ember * ink;
-	float tone = clamp(birdTone, 0.0, 1.0);
-	c = mix(sil, lit, tone * tone * tone);
-	// dark hills along the bottom, in front of the flock
-	float x = uv.x;
-	float ridge = 0.93 - 0.035 * noise(vec2(x * 3.0, 1.0)) - 0.02 * noise(vec2(x * 11.0, 5.0)) - 0.006 * noise(vec2(x * 60.0, 9.0));
-	float land = smoothstep(ridge - 0.002, ridge + 0.002, uv.y) * hills;
-	vec3 landCol = hsv2rgb(vec3(fract(h + 0.72), 0.6, 0.05));
-	c = mix(c, landCol, land);
+	if (f.b > 0.0) {
+		float ink = 1.0 - exp(-f.b * 1.6);
+		vec3 ember = hsv2rgb(vec3(fract(h + 0.06 + 0.05 * f.r), 0.75, 1.0)) * 1.2;
+		vec3 sil = c * (1.0 - ink * 0.93);
+		vec3 lit = c * (1.0 - ink * 0.45) + ember * ink;
+		float tone = clamp(birdTone, 0.0, 1.0);
+		c = mix(sil, lit, tone * tone * tone);
+	}
+	// dark hills along the bottom, in front of the flock (the ridge never rises above 0.87)
+	if (uv.y > 0.86 && hills > 0.0) {
+		float x = uv.x;
+		float ridge = 0.93 - 0.035 * noise(vec2(x * 3.0, 1.0)) - 0.02 * noise(vec2(x * 11.0, 5.0)) - 0.006 * noise(vec2(x * 60.0, 9.0));
+		float land = smoothstep(ridge - 0.002, ridge + 0.002, uv.y) * hills;
+		vec3 landCol = hsv2rgb(vec3(fract(h + 0.72), 0.6, 0.05));
+		c = mix(c, landCol, land);
+	}
 	return c;
 }
 
