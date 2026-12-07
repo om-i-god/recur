@@ -382,7 +382,8 @@ values):
 - **HIGH**: the hi-hat envelope, or the highs,
 - **FLOW**: the overall energy (`iFlow`).
 
-Audio sources run 0 to 1, so a positive amount pushes the knob up on each hit and lets it fall back;
+LOW, MID and HIGH rise over about 25 ms on a hit rather than jumping, so a routed knob glides up and
+falls back with the drum. Audio sources run 0 to 1, so a positive amount pushes the knob up on each hit and lets it fall back;
 a negative amount dips it. Amounts add with any LFOs on the same knob and the result stays in the
 knob's range. Audio motion never changes the knob's own setting, and audio routes save with presets
 and scenes like LFO routes (up to 24 routes act at once). With no sound every audio source is 0, so a

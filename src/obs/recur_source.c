@@ -3090,7 +3090,8 @@ static void rc_set_uniforms(recur_source *f, gs_effect_t *e, int w, int h, gs_te
 	} else {
 		rc_modulated(f, mb, mu, NULL);
 	}
-	rc_frame_controls fc = rc_controls_for_frame(mb, dt);
+	/* a sim step is one 1/60 s tick, whatever the frame took: per-tick zoom/rotate/decay/hue amounts */
+	rc_frame_controls fc = rc_controls_for_frame(mb, f->sim_mod_cached ? (float)(1.0 / 60.0) : dt); /* RC_SIM_TICK */
 	set_tex(e, "prevTex", prev);
 	set_tex(e, "genTex", gen);
 	set_tex(e, "inputTex", in);

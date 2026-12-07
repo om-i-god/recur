@@ -58,7 +58,13 @@ static int reserved(const char *s)
 		"uint", "bool", "half", "vec2", "vec3", "vec4", "mat2", "mat3", "mat4", "texture", "texture2d",
 		"sampler", "sampler_state", "uniform", "in", "out", "inout", "return", "if", "else", "for", "while",
 		"do", "break", "continue", "struct", "const", "static", "technique", "pass", "true", "false",
-		"Splat", "main", "generate", "feedback", "iStep", "iSeed", NULL};
+		"Splat", "main", "generate", "feedback", "iStep", "iSeed",
+		/* HLSL (D3D11) keywords and GLSL built-ins that compile on one backend only */
+		"point", "line", "lineadj", "triangle", "triangleadj", "sample", "linear", "centroid",
+		"nointerpolation", "noperspective", "precise", "shared", "groupshared", "register", "packoffset",
+		"discard", "switch", "case", "default", "matrix", "vector", "string", "double", "dword",
+		"input", "output", "texture2D", "mix", "fract", "mod", "frac", "lerp", "lowp", "mediump",
+		"highp", "precision", "attribute", "varying", "layout", "flat", "smooth", NULL};
 	if (rc_is_builtin_name(s) || !strncmp(s, "rc", 2) || !strncmp(s, "PS", 2) || !strncmp(s, "VS", 2))
 		return 1;
 	for (int i = 0; kw[i]; i++)

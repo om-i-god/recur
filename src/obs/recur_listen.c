@@ -26,6 +26,7 @@ struct rc_listen {
 
 	rc_analyzer *an;           /* push: any thread; update/reset: video thread */
 	rc_flow flow;              /* video thread */
+	float glide[3];            /* LOW/MID/HIGH after their attack glide (video thread) */
 	/* the synthetic 120 BPM pattern (video thread) */
 	double syn_t, syn_acc;
 	float syn_ph, syn_lp;
@@ -65,6 +66,10 @@ static void rc_listen_unhook(rc_listen *l)
 static void rc_listen_hook(rc_listen *l)
 {
 	obs_source_t *s = l->name && *l->name ? obs_get_source_by_name(l->name) : NULL;
+	/* the default names OBS's desktop audio, which is called something else in other languages:
+	 * fall back to the desktop audio channel itself */
+	if (!s && l->name && !strcmp(l->name, "Desktop Audio"))
+		s = obs_get_output_source(1);
 	if (s && (obs_source_removed(s) || !(obs_source_get_output_flags(s) & OBS_SOURCE_AUDIO))) {
 		obs_source_release(s);
 		s = NULL;
@@ -254,7 +259,17 @@ static void rc_listen_synth(rc_listen *l, float dt)
 
 static float rc_listen_unit(float v)
 {
-	return isfinite(v) ? (v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v) : 0.0f;
+	/* below 1e-4 is rest: decays reach exactly 0 soon after the sound stops, so the dock can go idle */
+	return isfinite(v) ? (v < 1e-4f ? 0.0f : v > 1.0f ? 1.0f : v) : 0.0f;
+}
+
+/* A mod source rises over a short attack (about 25 ms) instead of jumping in one frame on a hit, and
+ * falls with its envelope */
+static float rc_listen_glide(float cur, float target, float dt)
+{
+	if (target <= cur)
+		return target;
+	return cur + (target - cur) * (1.0f - expf(-dt / 0.025f));
 }
 
 void rc_listen_tick(rc_listen *l, float dt, rc_listen_out *out)
@@ -294,9 +309,11 @@ void rc_listen_tick(rc_listen *l, float dt, rc_listen_out *out)
 	o.hat = rc_listen_unit(a.hat);
 	/* flow idles above 0 in silence; scaled by `active` it rests at 0 with no sound at all */
 	o.flow = rc_listen_unit(a.flow * o.active);
-	o.src[0] = fmaxf(o.kick, o.bass * 0.25f);
-	o.src[1] = fmaxf(o.snare, o.mid * 0.25f);
-	o.src[2] = fmaxf(o.hat, o.high * 0.25f);
+	float raw[3] = {fmaxf(o.kick, o.bass * 0.25f), fmaxf(o.snare, o.mid * 0.25f), fmaxf(o.hat, o.high * 0.25f)};
+	for (int i = 0; i < 3; i++) {
+		l->glide[i] = rc_listen_glide(l->glide[i], raw[i], dt > 0.0f ? dt : 1.0f / 60.0f);
+		o.src[i] = rc_listen_unit(l->glide[i]);
+	}
 	o.src[3] = o.flow;
 	*out = o;
 	pthread_mutex_lock(&l->mu);
