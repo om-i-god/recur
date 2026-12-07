@@ -5,8 +5,8 @@
 // the colony grows into glowing veined networks in three bold colours that braid, compete for
 // territory and constantly rewire. Drifting food spots pull every species, so highways form between
 // them like a mould spanning oat flakes.
-// Simulation: an agent table (640x360, one agent per texel: position, heading, species) moves twice
-// per tick; the trail (half the render size, wrapping: one channel per species plus the shared food
+// Simulation: an agent table (480x270, one agent per texel: position, heading, species) moves twice
+// per tick; the trail (0.375 of the render size, wrapping: one channel per species plus the shared food
 // scent in alpha) takes the agents' deposits, then blurs and decays; a quarter-size glow buffer blooms
 // it. A move into a taken texel is refused (Jones), arrivals that collide are settled at random, and
 // empty texels beside agents hatch copies of them, holding the colony near its Population share.
@@ -19,8 +19,8 @@
 // Macros: 1 network (fine lace > thick highways), 2 speed, 3 rivalry between species, 4 palette,
 // 5 food, 6 trail persistence, 7 glow.
 
-// @state agents 640x360 full wrap
-// @state trail 0.5 wrap
+// @state agents 480x270 full wrap
+// @state trail 0.375 wrap
 // @state glow 0.25 wrap
 // @state clock 1x1 full
 // @step tick -> clock
@@ -80,7 +80,7 @@ vec3 ph_geometry()
 {
 	float n = clamp(network, 0.0, 1.0);
 	float sa = mix(0.45, 0.65, n);
-	float so = mix(10.0, 31.0, n);
+	float so = mix(7.5, 23.25, n); // table texels (10..31 on the 640-wide table it was tuned on)
 	float ra = mix(0.65, 0.83, n);
 	return vec3(sa * sensorSpread, so, ra);
 }
@@ -157,8 +157,8 @@ vec4 move(vec2 uv)
 	if (rnd.x < kick * 0.35)
 		hd += (rnd.y - 0.5) * 3.2;
 	hd = rc_mod(hd, 6.2832);
-	float v = speed * (1.0 + flowSpeed * clamp(iFlow, 0.0, 1.0));
-	v = min(v, 0.95); // never more than a table texel per move
+	float v = speed * 0.75 * (1.0 + flowSpeed * clamp(iFlow, 0.0, 1.0)); // tuned on a 640-wide table
+	v = min(v, 0.7125); // the old 0.95-texel cap in uv (never more than a table texel per move)
 	vec2 np = fract(a.xy + vec2(cos(hd), sin(hd)) * v * agentsTexel);
 	// Jones's rule: a move into a texel that already holds an agent is refused, and the agent turns to
 	// a random heading instead (so crowds jostle rather than merge)
@@ -212,7 +212,7 @@ Splat deposit(vec2 uv)
 // trails spread (a [1 2 1] blur) and fade; the food scent is refreshed from the spots and the input
 vec4 diffuse(vec2 uv)
 {
-	vec2 h = trailTexel * 0.5;
+	vec2 h = trailTexel * 0.28; // the [1 2 1] spread of a 640-wide trail
 	vec4 c = trail(uv);
 	vec4 b = 0.25 * (trail(uv + vec2(h.x, h.y)) + trail(uv + vec2(-h.x, h.y)) + trail(uv + vec2(h.x, -h.y)) +
 			 trail(uv - h));
@@ -229,7 +229,7 @@ vec4 diffuse(vec2 uv)
 // the glow: a 4x4 box of the trail, smoothed over time
 vec4 bloom(vec2 uv)
 {
-	vec2 h = trailTexel;
+	vec2 h = trailTexel * 0.75;
 	vec4 b = 0.25 * (trail(uv + vec2(h.x, h.y)) + trail(uv + vec2(-h.x, h.y)) + trail(uv + vec2(h.x, -h.y)) +
 			 trail(uv - h));
 	return mix(glow(uv), b, 0.5);
