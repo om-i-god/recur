@@ -6,6 +6,15 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      cases:
+        description: "Host test cases to run, comma-separated (empty = all)"
+        required: false
+        default: ""
+      patches:
+        description: "RECUR_PATCH_ONLY for the host test (empty = all)"
+        required: false
+        default: ""
 
 env:
   OBS_VERSION: "33.0.1"
@@ -150,6 +159,8 @@ jobs:
           RECUR_PRESET_FRAMES: "6"  # 266 presets at 15 frames each would overrun an hour on WARP
           RECUR_STAB_FRAMES: "40"   # sim_stability: 10 sims x 3 runs x 600 frames is hours on WARP; 40 still compiles and NaN-checks each
           RECUR_SOFTWARE_GPU: "1"   # frame-rate-dependent motion checks print SKIP (also detected from the adapter)
+          RECUR_PATCH_ONLY: ${{ github.event.inputs.patches }}
+          HOST_CASES: ${{ github.event.inputs.cases }}
         run: |
           $ws = $env:GITHUB_WORKSPACE
           Add-Type -Namespace W -Name E -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint m);'
@@ -158,7 +169,12 @@ jobs:
           Copy-Item build\Release\recur_host_test.exe $env:OBS_BIN\
           New-Item -ItemType Directory -Force "$ws\out\host" | Out-Null
           Push-Location $env:OBS_BIN
-          .\recur_host_test.exe "$ws\build\stage\recur\recur.dll" "$ws\out\host"
+          if (-not $env:RECUR_PATCH_ONLY) { Remove-Item Env:RECUR_PATCH_ONLY -ErrorAction SilentlyContinue }
+          if ($env:HOST_CASES) {
+            .\recur_host_test.exe "$ws\build\stage\recur\recur.dll" "$ws\out\host" $env:HOST_CASES
+          } else {
+            .\recur_host_test.exe "$ws\build\stage\recur\recur.dll" "$ws\out\host"
+          }
           $code = $LASTEXITCODE
           Pop-Location
           exit $code
