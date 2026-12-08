@@ -5,6 +5,7 @@
 #pragma once
 
 #include "dock/rc_knob.h"
+#include "dock/rc_pad_view.h"
 
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QHash>
@@ -24,7 +25,7 @@ class QJsonArray;
 
 class RcPanel : public QWidget {
 public:
-	enum Tab { TabFeedback, TabMacros, TabPatch, TabMod, TabSetup, TabCount };
+	enum Tab { TabFeedback, TabMacros, TabPatch, TabMod, TabPad, TabSetup, TabCount };
 	enum Button { BtnUp, BtnDown, BtnLeft, BtnRight, BtnA, BtnB, BtnStart, BtnSelect };
 	enum Menu { MenuNone, MenuPresets, MenuSources, MenuInputs, MenuConfirmDelete, MenuRoute, MenuAudio };
 	/* the route sources, in RC_MOD_SOURCES order: LFO 1-4, then the audio sources */
@@ -61,6 +62,21 @@ public:
 	bool padBending() const { return !m_padBend.isEmpty(); }
 	bool frozen() const { return m_frozen; }
 	int padPair() const { return m_padPair; }
+	/* PAD page: what the controller is doing (rc_gamepad's view) and its name. Repaints only the page,
+	 * only while it is shown and only when something drawn moved. */
+	void setPadView(const rcpad::View &v);
+	void setPadName(const QString &name);
+	rcpad::View padView() const { return m_padView; }
+	/* the PAD page's footer: what the last control touched does */
+	QString padFooter() const;
+	/* how many times the PAD page's picture was rebuilt (a test hook for repaint economy) */
+	int padBuilds() const { return m_padBuilds; }
+	/* PAD page, where a control is drawn (widget coordinates) */
+	QRect padControlRect(int ctl) const;
+	/* PAD page's mouse: a button clicked (rcpad::Ctl; a stick clicked without a drag is its click), and a
+	 * stick dragged / trigger held (all at rest when the mouse lets go) */
+	std::function<void(int ctl)> onPadPress;
+	std::function<void(const rcpad::View &v, bool lStick, bool rStick)> onPadVirtual;
 
 	/* a control turned: key -> double (core, macros, float/int uniforms), bool (toggles) or
 	 * qlonglong (colours, the settings' 0xAABBGGRR int) */
@@ -93,7 +109,8 @@ public:
 	void stepPreset(int dir);
 
 	/* screen pages: FDBK (core knobs), MACRO, PATCH (8 controls a page), MOD (the four LFOs, BPM, TAP, the
-	 * audio meters), SETUP (source, input, audio source, glide, audio sensitivity and band gains) */
+	 * audio meters), PAD (the game controller, live, playable with the mouse), SETUP (source, input, audio
+	 * source, glide, audio sensitivity and band gains) */
 	int tab() const { return m_tab; }
 	void setTab(int tab);
 	int patchPage() const { return m_page; }
@@ -229,6 +246,8 @@ private:
 	int meterLevel(int i) const;
 	bool refreshMeters(); /* MOD shown: repaint the meters whose level moved; true if any did */
 	void updatePadMarks();
+	void refreshPad();
+	void padMouse(QPoint lp, bool release);
 	double nowS() const;
 	double cyclesPerSec(int i) const;
 	double lfoCycleAt(int i, double t) const;
@@ -318,6 +337,16 @@ private:
 	bool m_padConnected = false, m_padActive = false, m_frozen = false;
 	int m_padPair = 0;
 	QHash<QString, double> m_padBend; /* non-zero bends from the state, by settings key */
+	rcpad::View m_padView;
+	QString m_padName;
+	int m_padLast = -1;   /* the control the footer explains */
+	QImage m_padImg;
+	QString m_padKey;
+	int m_padBuilds = 0;
+	int m_padDrag = -1;   /* the control under the mouse (rcpad::Ctl) */
+	QPoint m_padFrom;     /* where a stick drag started (logical) */
+	bool m_padMoved = false;
+	rcpad::View m_padVirt; /* what the mouse holds */
 	QStringList m_coreKeys;
 	QString m_sourceName, m_sourceUuid;
 	QVector<QPair<QString, QString>> m_sources;

@@ -60,13 +60,13 @@ selected in the current scene. The first time a Recur source exists the dock ope
 that, open it from **Docks > Recur**, or press **Open the Recur panel** at the top of the source's
 Properties.
 
-![The Recur dock: the FDBK, MACRO, PATCH, MOD and SETUP pages, and the preset menu](docs/dock.png)
+![The Recur dock: the FDBK, MACRO, PATCH, MOD, PAD and SETUP pages](docs/dock.png)
 
-**Pages.** The screen has five pages, named in the tab strip: **FDBK** (the core knobs: Zoom,
+**Pages.** The screen has six pages, named in the tab strip: **FDBK** (the core knobs: Zoom,
 Rotate, Decay, Hue Shift, Saturation, Input Mix, Brightness), **MACRO** (the eight macro knobs,
 labelled with what each drives in the current patch), **PATCH** (the current patch's own controls,
-grouped by its `@group`s), **MOD** (the four LFOs, the tempo and TAP, and the audio meters) and
-**SETUP** (source, input, audio source, glide and the audio knobs). A knob the current patch never reads is dimmed.
+grouped by its `@group`s), **MOD** (the four LFOs, the tempo and TAP, and the audio meters), **PAD**
+(the game controller, live; see below) and **SETUP** (source, input, audio source, glide and the audio knobs). A knob the current patch never reads is dimmed.
 
 **Buttons.**
 
@@ -193,6 +193,15 @@ else the first): what the audience sees. The dock keeps following the preview. O
 the dock follows, so picking another one on SETUP moves the controller too. It works with the dock
 closed. With several controllers connected, the first one plays; the next takes over when it
 disconnects.
+
+**The PAD page.** The dock's PAD page draws the whole controller and moves with it: the stick dots
+follow the sticks, the triggers fill as they are pulled, and every button lights while it is held. Each
+control is labelled with what it does (the face buttons read TAP, REV, FRZ and HUE; the right stick
+names the two macros it bends right now), and the bottom line spells out the last control touched.
+FRZ stays lit while the picture is frozen. The page also plays without a controller: click a button
+to press it, drag a stick to bend (it springs back when you let go, and a click without dragging is
+the stick's click, keep), and hold the mouse on L2 or R2 for SMEAR or FLASH. Hover any control for a
+longer description. It redraws only while it is shown and something on it moved.
 
 **In the dock.** A small pad shows in the bezel strip while a controller is connected, lit while it
 bends something. The readout shows **FRZ** while the picture is frozen (DROP and an over-budget time

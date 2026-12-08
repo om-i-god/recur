@@ -43,6 +43,8 @@ constexpr int kMenuRowWArrows = 127;                 /* a row's highlight with t
 const QRect kStrip(12, 11, 137, 10);                 /* the bezel's text strip: LED, wordmark, source, readout */
 constexpr int kPadGlyphW = 11, kPadGlyphH = 6;       /* the game controller glyph in the strip */
 
+const char *const kTabNames[] = {"FDBK", "MACRO", "PATCH", "MOD", "PAD", "SETUP"};
+
 const QPoint kDpadC(34, 196); /* the cross: arms 10 wide, 30 across */
 const QPoint kBCentre(103, 196), kACentre(122, 189);
 constexpr int kABRadius = 7;
@@ -205,13 +207,12 @@ void drawNameBar(QImage &im, const Chrome &c)
 
 void drawTabs(QImage &im, int active)
 {
-	static const char *names[] = {"FDBK", "MACRO", "PATCH", "MOD", "SETUP"};
 	for (int i = 0; i < PageCount; i++) {
 		const QRect r = tabRect(i);
 		const bool on = i == active;
 		fill(im, r, g(on ? rcpx::Darkest : rcpx::Lightest));
 		frame(im, r, g(rcpx::Darkest));
-		textCentred(im, r, r.top() + 2, Font::Small, QLatin1String(names[i]), g(on ? rcpx::Lightest : rcpx::Darkest));
+		textCentred(im, r, r.top() + 2, Font::Small, QLatin1String(kTabNames[i]), g(on ? rcpx::Lightest : rcpx::Darkest));
 	}
 }
 
@@ -584,8 +585,29 @@ QRect padGlyphRect(const QString &readout)
 }
 QRect screen() { return kScreen; }
 QRect nameBar() { return kNameBar; }
-/* five tabs 26 wide, 1 px apart: x 13..146, the screen's content width */
-QRect tabRect(int tab) { return QRect(kGridX + 27 * tab, kTabsY, 26, kTabH); }
+/* six tabs 1 px apart across x 13..146, the screen's content width: each its name's width plus the
+ * leftover shared out (the first ones take the odd pixels) */
+QRect tabRect(int tab)
+{
+	static int x0[PageCount], w[PageCount];
+	static bool made = false;
+	if (!made) {
+		int text = 0;
+		for (int i = 0; i < PageCount; i++)
+			text += rcpx::textWidth(Font::Small, QLatin1String(kTabNames[i]));
+		const int spare = 134 - (PageCount - 1) - text;
+		int x = kGridX;
+		for (int i = 0; i < PageCount; i++) {
+			w[i] = rcpx::textWidth(Font::Small, QLatin1String(kTabNames[i])) + spare / PageCount + (i < spare % PageCount);
+			x0[i] = x;
+			x += w[i] + 1;
+		}
+		made = true;
+	}
+	if (tab < 0 || tab >= PageCount)
+		return QRect();
+	return QRect(x0[tab], kTabsY, w[tab], kTabH);
+}
 QPoint cellPos(int index) { return QPoint(kGridX + kCellStepX * (index % 4), kGridY + kCellStepY * (index / 4)); }
 QPoint glidePos() { return kGlide; }
 QRect sourceFieldRect(bool empty) { return empty ? kEmptySourceField : kSourceField; }
@@ -629,6 +651,206 @@ QRect buttonRect(int btn)
 	case Start: return QRect(kStartC.x() - 9, kStartC.y() - 5, 18, 10);
 	default: return QRect();
 	}
+}
+
+/* ------------------------------------------------------------------------------------------------ PAD */
+
+namespace {
+
+const QRect kPadArea(13, 46, 134, 95); /* under the tabs to the screen's bottom row */
+const QRect kPadL2(14, 47, 30, 9), kPadR2(116, 47, 30, 9);
+const QRect kPadL(14, 57, 30, 9), kPadR(116, 57, 30, 9);
+const QRect kPadBody(15, 68, 130, 63); /* the controller's outline, behind the rest */
+const QPoint kPadDpad(30, 83); /* arms 7 wide, 21 across */
+const QPoint kPadFace[4] = {QPoint(136, 86), QPoint(124, 98), QPoint(124, 74), QPoint(112, 86)}; /* A B X Y */
+constexpr int kPadFaceR = 8;
+const char *const kPadFaceText[4] = {"TAP", "REV", "FRZ", "HUE"};
+const QPoint kPadSelect(64, 82), kPadStart(88, 82);
+const QPoint kPadStick[2] = {QPoint(58, 110), QPoint(103, 110)};
+constexpr int kPadWell = 9;
+
+QRect dpadArm(int c)
+{
+	switch (c) {
+	case rcpad::Up: return QRect(kPadDpad.x() - 3, kPadDpad.y() - 10, 7, 7);
+	case rcpad::Down: return QRect(kPadDpad.x() - 3, kPadDpad.y() + 4, 7, 7);
+	case rcpad::Left: return QRect(kPadDpad.x() - 10, kPadDpad.y() - 3, 7, 7);
+	default: return QRect(kPadDpad.x() + 4, kPadDpad.y() - 3, 7, 7);
+	}
+}
+
+QRect pill(QPoint c)
+{
+	return QRect(c.x() - 5, c.y() - 2, 11, 5);
+}
+
+/* a box with its corners off: the face buttons, bumpers and pills */
+void roundBox(QImage &im, const QRect &r, QRgb body, QRgb edge)
+{
+	fill(im, r, body);
+	frame(im, r, edge);
+	for (QPoint c : {r.topLeft(), r.topRight(), r.bottomLeft(), r.bottomRight()})
+		put(im, c.x(), c.y(), g(rcpx::Lightest));
+}
+
+/* a trigger: its frame, filled from the outer edge as far as it is pulled, the name over it */
+void trigger(QImage &im, const QRect &r, float v, bool held, bool fromRight, const char *name)
+{
+	frame(im, r, g(rcpx::Darkest));
+	const QRect in = r.adjusted(1, 1, -1, -1);
+	const int w = (int)std::lround(std::clamp(v, 0.0f, 1.0f) * in.width());
+	fill(im, in, g(rcpx::Lightest));
+	if (w > 0)
+		fill(im, fromRight ? QRect(in.right() - w + 1, in.top(), w, in.height()) : QRect(in.left(), in.top(), w, in.height()),
+		     g(held ? rcpx::Dark : rcpx::Light));
+	textCentred(im, r, r.top() + 2, Font::Small, QLatin1String(name), g(held ? rcpx::Lightest : rcpx::Darkest));
+}
+
+} // namespace
+
+QString PadPage::key() const
+{
+	return QStringLiteral("%1|%2|%3|%4|%5|%6|%7|%8|%9")
+		.arg(view.held)
+		.arg(QString::number(view.lx) + QLatin1Char(',') + QString::number(view.ly) + QLatin1Char(',') + QString::number(view.rx) +
+		     QLatin1Char(',') + QString::number(view.ry))
+		.arg(QString::number(view.l2) + QLatin1Char(',') + QString::number(view.r2))
+		.arg(connected * 2 + frozen)
+		.arg(padName)
+		.arg(pair)
+		.arg(pairUp, pairSide, footer);
+}
+
+QRect padArea() { return kPadArea; }
+QPoint padStickCentre(int stick) { return kPadStick[stick == rcpad::RStick ? 1 : 0]; }
+
+QImage buildPad(const PadPage &p)
+{
+	QImage im(rcpx::kHandheldW, rcpx::kHandheldH, QImage::Format_ARGB32);
+	im.fill(kClear);
+	fill(im, kPadArea, g(rcpx::Lightest));
+	const unsigned h = p.view.held;
+	auto on = [h](int c) { return (h & rcpad::bit(c)) != 0; };
+	const QRgb ink = g(rcpx::Darkest), paper = g(rcpx::Lightest);
+
+	/* the controller's outline: a rounded body, its grips a little lower at each end */
+	for (int y = kPadBody.top(); y <= kPadBody.bottom(); y++)
+		for (int x = kPadBody.left(); x <= kPadBody.right(); x++) {
+			auto in = [&](int px, int py) {
+				const QRect top(kPadBody.left(), kPadBody.top(), kPadBody.width(), kPadBody.height() - 12);
+				const QRect gl(kPadBody.left(), kPadBody.top() + 20, 44, kPadBody.height() - 20);
+				const QRect gr(kPadBody.right() - 43, kPadBody.top() + 20, 44, kPadBody.height() - 20);
+				return inRound(top, 12, 12, 8, 8, px, py) || inRound(gl, 8, 8, 16, 16, px, py) || inRound(gr, 8, 8, 16, 16, px, py);
+			};
+			if (in(x, y) && (!in(x - 1, y) || !in(x + 1, y) || !in(x, y - 1) || !in(x, y + 1)))
+				put(im, x, y, g(rcpx::Light));
+		}
+
+	/* shoulders: triggers above bumpers, each side */
+	trigger(im, kPadL2, p.view.l2, on(rcpad::L2), false, "SMEAR");
+	trigger(im, kPadR2, p.view.r2, on(rcpad::R2), true, "FLASH");
+	for (int c : {(int)rcpad::L, (int)rcpad::R}) {
+		const QRect r = c == rcpad::L ? kPadL : kPadR;
+		roundBox(im, r, on(c) ? ink : paper, ink);
+		textCentred(im, r, r.top() + 2, Font::Small, c == rcpad::L ? QStringLiteral("◀PATCH") : QStringLiteral("PATCH▶"),
+			    on(c) ? paper : ink);
+	}
+	/* between them: the controller and the freeze */
+	const QRect mid(kPadL.right() + 3, kPadL2.top(), kPadR.left() - kPadL.right() - 5, 18);
+	textCentred(im, mid, mid.top() + 2, Font::Small, p.connected ? p.padName : QStringLiteral("NO PAD"), g(rcpx::Dark));
+	if (p.frozen)
+		textCentred(im, mid, mid.top() + 12, Font::Small, QStringLiteral("FROZEN"), ink);
+
+	/* the D-pad: a cross, the held arm darkest; what it does underneath */
+	fill(im, QRect(kPadDpad.x() - 10, kPadDpad.y() - 3, 21, 7), g(rcpx::Dark));
+	fill(im, QRect(kPadDpad.x() - 3, kPadDpad.y() - 10, 7, 21), g(rcpx::Dark));
+	for (int c = rcpad::Up; c <= rcpad::Right; c++) {
+		const QRect r = dpadArm(c);
+		if (on(c))
+			fill(im, r, ink);
+		static const char *const arrow[4] = {"▲", "▼", "◀", "▶"};
+		const QString a = QString::fromUtf8(arrow[c - rcpad::Up]);
+		rcpx::drawText(im, r.left() + 2, r.top() + (c == rcpad::Up ? 0 : c == rcpad::Down ? 0 : 1), Font::Small, a,
+			       on(c) ? paper : g(rcpx::Lightest));
+	}
+	rcpx::drawText(im, 17, 97, Font::Small, QStringLiteral("◀▶PRESET"), g(rcpx::Dark));
+	rcpx::drawText(im, 17, 103, Font::Small, QStringLiteral("▲▼PAIR %1").arg(p.pair + 1), g(rcpx::Dark));
+
+	/* SELECT and START, what they do underneath */
+	for (int c : {(int)rcpad::Select, (int)rcpad::Start}) {
+		const QPoint at = c == rcpad::Select ? kPadSelect : kPadStart;
+		roundBox(im, pill(at), on(c) ? ink : g(rcpx::Dark), on(c) ? ink : g(rcpx::Dark));
+		const QString t = c == rcpad::Select ? QStringLiteral("SHUF") : QStringLiteral("KEEP");
+		rcpx::drawText(im, at.x() - rcpx::textWidth(Font::Small, t) / 2, at.y() + 5, Font::Small, t, g(rcpx::Dark));
+	}
+
+	/* the face buttons, named by what they do; X stays half-lit while the picture is frozen */
+	for (int i = 0; i < 4; i++) {
+		const QPoint c = kPadFace[i];
+		const bool down = on(rcpad::A + i);
+		const bool lit = i == 2 && p.frozen && !down;
+		disc(im, c, kPadFaceR, ink);
+		disc(im, c, kPadFaceR - 1, down ? ink : lit ? g(rcpx::Light) : paper);
+		const QString t = QLatin1String(kPadFaceText[i]);
+		rcpx::drawText(im, c.x() - rcpx::textWidth(Font::Small, t) / 2, c.y() - 2, Font::Small, t, down ? paper : ink);
+	}
+
+	/* the sticks: a well, its centre cross, the dot where the stick is (the well fills while clicked) */
+	for (int s = 0; s < 2; s++) {
+		const QPoint c = kPadStick[s];
+		const bool click = on(s ? rcpad::RStick : rcpad::LStick);
+		disc(im, c, kPadWell, ink);
+		disc(im, c, kPadWell - 1, click ? g(rcpx::Light) : paper);
+		put(im, c.x(), c.y() - 4, g(rcpx::Light));
+		put(im, c.x(), c.y() + 3, g(rcpx::Light));
+		put(im, c.x() - 4, c.y(), g(rcpx::Light));
+		put(im, c.x() + 3, c.y(), g(rcpx::Light));
+		const float x = s ? p.view.rx : p.view.lx, y = s ? p.view.ry : p.view.ly;
+		const float len = std::hypot(x, y), k = len > 1.0f ? 1.0f / len : 1.0f;
+		const QPoint dot(c.x() + (int)std::lround(x * k * kPadTravel), c.y() - (int)std::lround(y * k * kPadTravel));
+		disc(im, dot, 3, ink);
+		const QString label = s ? rcpx::fitWidth(Font::Small, p.pairUp, 16, false) + QLatin1Char('/') +
+						 rcpx::fitWidth(Font::Small, p.pairSide, 16, false)
+					: QStringLiteral("ZOOM/TURN");
+		const QRect lr(c.x() - 19, c.y() + kPadWell + 3, 39, 6);
+		textCentred(im, lr, lr.top(), Font::Small, label, g(rcpx::Dark));
+	}
+
+	/* the footer: what the last control touched does */
+	rcpx::drawText(im, kScreen.left() + 2, kFooterY, Font::Small, fit(Font::Small, p.footer, kScreen.width() - 4), ink);
+	return im.copy(kPadArea);
+}
+
+int padHit(QPoint lp)
+{
+	if (!kPadArea.contains(lp))
+		return -1;
+	if (kPadL2.contains(lp))
+		return rcpad::L2;
+	if (kPadR2.contains(lp))
+		return rcpad::R2;
+	if (kPadL.contains(lp))
+		return rcpad::L;
+	if (kPadR.contains(lp))
+		return rcpad::R;
+	for (int c = rcpad::Up; c <= rcpad::Right; c++)
+		if (dpadArm(c).adjusted(-1, -1, 1, 1).contains(lp))
+			return c;
+	for (int i = 0; i < 4; i++) {
+		const QPoint d = lp - kPadFace[i];
+		if (d.x() * d.x() + d.y() * d.y() <= (kPadFaceR + 1) * (kPadFaceR + 1))
+			return rcpad::A + i;
+	}
+	if (pill(kPadSelect).adjusted(-2, -3, 2, 3).contains(lp))
+		return rcpad::Select;
+	if (pill(kPadStart).adjusted(-2, -3, 2, 3).contains(lp))
+		return rcpad::Start;
+	for (int s = 0; s < 2; s++) {
+		const QPoint d = lp - kPadStick[s];
+		if (d.x() * d.x() + d.y() * d.y() <= (kPadWell + 1) * (kPadWell + 1))
+			return s ? rcpad::RStick : rcpad::LStick;
+	}
+	return -1;
 }
 
 } // namespace rchh

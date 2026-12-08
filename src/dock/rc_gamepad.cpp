@@ -42,6 +42,34 @@ void addNum(QByteArray &j, const char *key, float v)
 	j += QByteArray::number(q / 1000.0, 'f', 3);
 }
 
+/* an SDL button as the PAD page names it (by position; -1 for the rest) */
+int ctlFor(int b)
+{
+	switch (b) {
+	case SDL_GAMEPAD_BUTTON_EAST: return rcpad::A;
+	case SDL_GAMEPAD_BUTTON_SOUTH: return rcpad::B;
+	case SDL_GAMEPAD_BUTTON_NORTH: return rcpad::X;
+	case SDL_GAMEPAD_BUTTON_WEST: return rcpad::Y;
+	case SDL_GAMEPAD_BUTTON_BACK: return rcpad::Select;
+	case SDL_GAMEPAD_BUTTON_START: return rcpad::Start;
+	case SDL_GAMEPAD_BUTTON_LEFT_STICK: return rcpad::LStick;
+	case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return rcpad::RStick;
+	case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return rcpad::L;
+	case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return rcpad::R;
+	case SDL_GAMEPAD_BUTTON_DPAD_UP: return rcpad::Up;
+	case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return rcpad::Down;
+	case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return rcpad::Left;
+	case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return rcpad::Right;
+	default: return -1;
+	}
+}
+
+/* the view as the page needs it: 1/64 steps, so a resting stick's jitter is not news */
+float quant(float v)
+{
+	return std::round(std::clamp(v, -1.0f, 1.0f) * 64.0f) / 64.0f;
+}
+
 } // namespace
 
 RcGamepad::RcGamepad(std::function<QString()> targetUuid, QObject *parent) : QObject(parent), m_target(std::move(targetUuid))
@@ -106,8 +134,19 @@ void RcGamepad::tick()
 			}
 			break;
 		case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-			if (m_pad && e.gbutton.which == m_id)
+			if (m_pad && e.gbutton.which == m_id) {
+				const int c = ctlFor(e.gbutton.button);
+				if (c >= 0)
+					m_padHeld |= rcpad::bit(c);
 				button(e.gbutton.button);
+			}
+			break;
+		case SDL_EVENT_GAMEPAD_BUTTON_UP:
+			if (m_pad && e.gbutton.which == m_id) {
+				const int c = ctlFor(e.gbutton.button);
+				if (c >= 0)
+					m_padHeld &= ~rcpad::bit(c);
+			}
 			break;
 		default:
 			break;
@@ -115,16 +154,40 @@ void RcGamepad::tick()
 		if (m_down)
 			return;
 	}
-	if (!m_pad)
+	const bool virt = virtualActive();
+	if (!m_pad && !virt && m_lastSent == "{}" && !m_pair) {
+		publish(rcpad::View());
 		return;
+	}
 
-	auto *g = static_cast<SDL_Gamepad *>(m_pad);
+	/* the pad's sticks and triggers (rest without one); a stick the mouse drags overrides the pad's */
+	rcpad::View v;
+	if (m_pad) {
+		auto *g = static_cast<SDL_Gamepad *>(m_pad);
+		v.lx = axis(g, SDL_GAMEPAD_AXIS_LEFTX);
+		v.ly = -axis(g, SDL_GAMEPAD_AXIS_LEFTY);
+		v.rx = axis(g, SDL_GAMEPAD_AXIS_RIGHTX);
+		v.ry = -axis(g, SDL_GAMEPAD_AXIS_RIGHTY);
+		v.l2 = std::max(0.0f, axis(g, SDL_GAMEPAD_AXIS_LEFT_TRIGGER));
+		v.r2 = std::max(0.0f, axis(g, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
+	}
+	if (m_virtL) {
+		v.lx = m_virt.lx;
+		v.ly = m_virt.ly;
+	}
+	if (m_virtR) {
+		v.rx = m_virt.rx;
+		v.ry = m_virt.ry;
+	}
+	v.l2 = std::max(v.l2, m_virt.l2);
+	v.r2 = std::max(v.r2, m_virt.r2);
 	float lx, ly, rx, ry;
-	rc_pad_shape(axis(g, SDL_GAMEPAD_AXIS_LEFTX), -axis(g, SDL_GAMEPAD_AXIS_LEFTY), &lx, &ly);
-	rc_pad_shape(axis(g, SDL_GAMEPAD_AXIS_RIGHTX), -axis(g, SDL_GAMEPAD_AXIS_RIGHTY), &rx, &ry);
-	const float l2 = axis(g, SDL_GAMEPAD_AXIS_LEFT_TRIGGER), r2 = axis(g, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
-	m_smear = m_smear ? l2 > kTrigOff : l2 > kTrigOn;
-	m_flash = m_flash ? r2 > kTrigOff : r2 > kTrigOn;
+	rc_pad_shape(v.lx, v.ly, &lx, &ly);
+	rc_pad_shape(v.rx, v.ry, &rx, &ry);
+	m_smear = m_smear ? v.l2 > kTrigOff : v.l2 > kTrigOn;
+	m_flash = m_flash ? v.r2 > kTrigOff : v.r2 > kTrigOn;
+	v.held = m_padHeld | m_virt.held | (m_smear ? rcpad::bit(rcpad::L2) : 0u) | (m_flash ? rcpad::bit(rcpad::R2) : 0u);
+	publish(v);
 
 	QByteArray j("{");
 	addNum(j, "lx", lx);
@@ -178,6 +241,7 @@ void RcGamepad::open(unsigned id)
 	const char *n = SDL_GetGamepadName(g);
 	m_name = QString::fromUtf8(n ? n : "?");
 	m_pair = 0;
+	m_padHeld = 0;
 	m_smear = m_flash = false;
 	m_sentTo.clear();
 	m_lastSent = QByteArray("{}");
@@ -201,8 +265,10 @@ void RcGamepad::close()
 	blog(LOG_INFO, "[recur] controller disconnected: %s", m_name.toUtf8().constData());
 	m_sentTo.clear();
 	m_lastSent = QByteArray("{}");
-	m_timer.setInterval(kIdleMs);
+	m_padHeld = 0;
+	m_timer.setInterval(virtualActive() ? kPadMs : kIdleMs);
 	setActive(false);
+	publish(rcpad::View());
 	if (onConnected)
 		onConnected(false);
 }
@@ -273,6 +339,13 @@ bool RcGamepad::targetFrozen()
 
 void RcGamepad::button(int b)
 {
+	const int c = ctlFor(b);
+	if (c >= 0)
+		act(c);
+}
+
+void RcGamepad::act(int ctl)
+{
 	auto step = [this](int dpatch, int dpreset) {
 		call("recur_step", [dpatch, dpreset](void *cd) {
 			calldata_set_int(static_cast<calldata_t *>(cd), "dpatch", dpatch);
@@ -282,27 +355,68 @@ void RcGamepad::button(int b)
 	auto keep = [this](const char *which) {
 		call("recur_keep", [which](void *cd) { calldata_set_string(static_cast<calldata_t *>(cd), "which", which); });
 	};
-	switch (b) {
-	case SDL_GAMEPAD_BUTTON_DPAD_UP: m_pair = rc_pad_pair_step(m_pair, -1); break; /* sent with the next payload */
-	case SDL_GAMEPAD_BUTTON_DPAD_DOWN: m_pair = rc_pad_pair_step(m_pair, 1); break;
-	case SDL_GAMEPAD_BUTTON_DPAD_LEFT: step(0, -1); break;
-	case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: step(0, 1); break;
-	case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: step(-1, 0); break;
-	case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: step(1, 0); break;
-	case SDL_GAMEPAD_BUTTON_EAST: call("recur_tap"); break;     /* A on an SN30 Pro */
-	case SDL_GAMEPAD_BUTTON_SOUTH: call("recur_revert"); break; /* B */
-	case SDL_GAMEPAD_BUTTON_NORTH: {                            /* X */
+	switch (ctl) {
+	case rcpad::Up: m_pair = rc_pad_pair_step(m_pair, -1); break; /* sent with the next payload */
+	case rcpad::Down: m_pair = rc_pad_pair_step(m_pair, 1); break;
+	case rcpad::Left: step(0, -1); break;
+	case rcpad::Right: step(0, 1); break;
+	case rcpad::L: step(-1, 0); break;
+	case rcpad::R: step(1, 0); break;
+	case rcpad::A: call("recur_tap"); break;
+	case rcpad::B: call("recur_revert"); break;
+	case rcpad::X: {
 		const bool on = !targetFrozen();
 		call("recur_freeze", [on](void *cd) { calldata_set_bool(static_cast<calldata_t *>(cd), "on", on); });
 		break;
 	}
-	case SDL_GAMEPAD_BUTTON_WEST: call("recur_hue_kick"); break; /* Y */
-	case SDL_GAMEPAD_BUTTON_BACK: call("recur_shuffle"); break;  /* SELECT */
-	case SDL_GAMEPAD_BUTTON_START: keep("all"); break;
-	case SDL_GAMEPAD_BUTTON_LEFT_STICK: keep("left"); break;
-	case SDL_GAMEPAD_BUTTON_RIGHT_STICK: keep("right"); break;
+	case rcpad::Y: call("recur_hue_kick"); break;
+	case rcpad::Select: call("recur_shuffle"); break;
+	case rcpad::Start: keep("all"); break;
+	case rcpad::LStick: keep("left"); break;
+	case rcpad::RStick: keep("right"); break;
 	default: break;
 	}
+}
+
+void RcGamepad::press(int ctl)
+{
+	if (m_down || !m_sdl || ctl == rcpad::L2 || ctl == rcpad::R2)
+		return;
+	act(ctl);
+	if (ctl == rcpad::Up || ctl == rcpad::Down)
+		tick(); /* the pair goes out now, not with the next stick move */
+}
+
+bool RcGamepad::virtualActive() const
+{
+	return m_virtL || m_virtR || m_virt.l2 > 0.0f || m_virt.r2 > 0.0f || m_virt.held;
+}
+
+void RcGamepad::setVirtual(const rcpad::View &v, bool lStick, bool rStick)
+{
+	if (m_down || !m_sdl)
+		return;
+	m_virt = v;
+	m_virtL = lStick;
+	m_virtR = rStick;
+	m_timer.setInterval(m_pad || virtualActive() ? kPadMs : kIdleMs);
+	tick();
+}
+
+void RcGamepad::publish(const rcpad::View &v)
+{
+	rcpad::View q = v;
+	q.lx = quant(v.lx);
+	q.ly = quant(v.ly);
+	q.rx = quant(v.rx);
+	q.ry = quant(v.ry);
+	q.l2 = quant(v.l2);
+	q.r2 = quant(v.r2);
+	if (q == m_view)
+		return;
+	m_view = q;
+	if (onView)
+		onView();
 }
 
 #else /* no SDL: no controller */
@@ -316,6 +430,11 @@ void RcGamepad::openFirst() {}
 void RcGamepad::open(unsigned) {}
 void RcGamepad::close() {}
 void RcGamepad::button(int) {}
+void RcGamepad::act(int) {}
+void RcGamepad::press(int) {}
+bool RcGamepad::virtualActive() const { return false; }
+void RcGamepad::setVirtual(const rcpad::View &, bool, bool) {}
+void RcGamepad::publish(const rcpad::View &) {}
 void RcGamepad::sendPayload(const QString &, const QByteArray &) {}
 void RcGamepad::call(const char *, const std::function<void(void *)> &) {}
 bool RcGamepad::targetFrozen() { return false; }

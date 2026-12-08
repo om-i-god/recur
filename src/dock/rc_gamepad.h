@@ -11,12 +11,17 @@
  *   keep that stick, D-pad up/down the right stick's macro pair (local, sent in each payload), left/right
  *   presets of the patch, shoulders patches. L2/R2 (digital on many pads, read as axes) hold SMEAR / FLASH.
  * - `targetUuid` names the source to play (the dock decides: Studio Mode's program, else what it follows).
+ * - The dock's PAD page shows view() (sticks, triggers, held buttons; onView when it moved) and plays the
+ *   same source with the mouse: press() is a button as the pad's, setVirtual() holds a stick or trigger
+ *   (it overrides the pad's for that stick / adds to its trigger) until it is set back to rest.
  * Built without SDL (RECUR_HAVE_SDL undefined) it does nothing. */
 #pragma once
 
 #include <QtCore/QObject>
 #include <QtCore/QString>
 #include <QtCore/QTimer>
+
+#include "dock/rc_pad_view.h"
 
 #include <functional>
 
@@ -35,7 +40,16 @@ public:
 	/* a stick off centre or SMEAR/FLASH held: something is being bent right now */
 	bool active() const { return m_active; }
 
+	/* what the pad and the mouse are doing now (raw sticks, triggers, held buttons) */
+	rcpad::View view() const { return m_view; }
+	/* the PAD page: a button pressed with the mouse (L2/R2, stick drags: setVirtual) */
+	void press(int ctl);
+	/* the PAD page's mouse: a stick dragged (`lStick` / `rStick` true while it is) and the triggers held; the
+	 * held bits show the button under the mouse. All at rest ends it. */
+	void setVirtual(const rcpad::View &v, bool lStick, bool rStick);
+
 	std::function<void(bool connected)> onConnected;
+	std::function<void()> onView;
 	std::function<void(bool active)> onActivity;
 	/* a proc went to the target: `button` for a one-shot (tap, step, keep...), false for a stick payload */
 	std::function<void(bool button)> onSent;
@@ -46,6 +60,9 @@ private:
 	void open(unsigned id);
 	void close();
 	void button(int b);
+	void act(int ctl);
+	bool virtualActive() const;
+	void publish(const rcpad::View &v);
 	void sendPayload(const QString &uuid, const QByteArray &json);
 	void call(const char *proc, const std::function<void(void *cd)> &fill = nullptr);
 	bool targetFrozen();
@@ -54,6 +71,9 @@ private:
 	std::function<QString()> m_target;
 	QTimer m_timer;
 	bool m_down = false, m_connected = false, m_active = false;
+	rcpad::View m_view, m_virt;
+	bool m_virtL = false, m_virtR = false;
+	unsigned m_padHeld = 0; /* buttons held on the pad (from SDL's events) */
 	QString m_name;
 #ifdef RECUR_HAVE_SDL
 	void *m_pad = nullptr; /* SDL_Gamepad * */

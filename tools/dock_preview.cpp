@@ -4,7 +4,7 @@
  *   QT_QPA_PLATFORM=offscreen QT_QPA_PLATFORM_PLUGIN_PATH=/Applications/OBS.app/Contents/PlugIns/platforms \
  *     dock_preview <fixtures dir> <out dir>
  * Writes <out>/<fixture>_<tab>_<width>.png (the handheld as the dock's scroll area shows it, one per screen
- * page fdbk/macro/patch/mod/setup) at 320 and 480 px, plus empty_320.png, empty_setup_320.png and
+ * page fdbk/macro/patch/mod/pad/setup) at 320 and 480 px, plus empty_320.png, empty_setup_320.png and
  * paging_patch_320.png, menu_presets_320.png, menu_confirm_320.png, menu_sources_320.png and
  * route_popup_<320|480>.png (the LFO route popup on mod.json's Zoom), route_audio_<320|480>.png (the popup on
  * audio.json's LOW-routed Zoom) and menu_audio_320.png (SETUP's audio source list); prints "PASS <check>" / "FAIL <check>: why" and
@@ -86,7 +86,7 @@ void savePng(const QPixmap &pm, const QString &path)
 		check(false, "png_written", path);
 }
 
-const char *kTabNames[] = {"fdbk", "macro", "patch", "mod", "setup"};
+const char *kTabNames[] = {"fdbk", "macro", "patch", "mod", "pad", "setup"};
 
 /* the handheld as the dock shows it (the scroll area), one PNG per tab, at 320 and 480 px wide */
 void render(const QString &name, const QByteArray &json, const QString &outDir)
@@ -459,15 +459,15 @@ void handheld(const QByteArray &kali, const QByteArray &user)
 		p.applyState(kali);
 		QApplication::processEvents();
 
-		const QList<int> wantDown({P::TabMacros, P::TabPatch, P::TabMod, P::TabSetup, P::TabFeedback});
-		const QList<int> wantUp({P::TabSetup, P::TabMod, P::TabPatch, P::TabMacros, P::TabFeedback});
+		const QList<int> wantDown({P::TabMacros, P::TabPatch, P::TabMod, P::TabPad, P::TabSetup, P::TabFeedback});
+		const QList<int> wantUp({P::TabSetup, P::TabPad, P::TabMod, P::TabPatch, P::TabMacros, P::TabFeedback});
 		QList<int> seq;
-		for (int i = 0; i < 5; i++) {
+		for (int i = 0; i < 6; i++) {
 			p.press(P::BtnDown);
 			seq << p.tab();
 		}
 		QList<int> up;
-		for (int i = 0; i < 5; i++) {
+		for (int i = 0; i < 6; i++) {
 			p.press(P::BtnUp);
 			up << p.tab();
 		}
@@ -475,11 +475,11 @@ void handheld(const QByteArray &kali, const QByteArray &user)
 
 		seq.clear();
 		up.clear();
-		for (int i = 0; i < 5; i++) {
+		for (int i = 0; i < 6; i++) {
 			key(&p, Qt::Key_Down);
 			seq << p.tab();
 		}
-		for (int i = 0; i < 5; i++) {
+		for (int i = 0; i < 6; i++) {
 			key(&p, Qt::Key_Up);
 			up << p.tab();
 		}
@@ -1617,6 +1617,103 @@ void look(const QList<QByteArray> &all, const QByteArray &kali, const QByteArray
 
 /* docs/dock.png: the five pages and the preset menu at the 480 px dock width, 3 + 3 on the dark neutral
  * (MOD from the routed fixture) */
+/* PAD: the controller drawn live, repainting only itself, and played with the mouse */
+void padPage(const QByteArray &kali)
+{
+	using P = RcPanel;
+	RcPanel p;
+	p.resize(320, 520);
+	p.show();
+	p.applyState(kali);
+	QList<int> presses;
+	rcpad::View virt;
+	bool virtL = false, virtR = false;
+	int virts = 0;
+	p.onPadPress = [&](int c) { presses << c; };
+	p.onPadVirtual = [&](const rcpad::View &v, bool l, bool r) {
+		virt = v;
+		virtL = l;
+		virtR = r;
+		virts++;
+	};
+	p.setTab(P::TabPad);
+	QApplication::processEvents();
+	check(visibleControls(p).isEmpty(), "pad_page_has_no_knobs", QString::number(visibleControls(p).size()));
+	check(p.padFooter().startsWith(QLatin1String("NO PAD")), "pad_footer_without_pad", p.padFooter());
+
+	/* a stick moving repaints the page only, once per change */
+	const int b0 = p.padBuilds();
+	p.resetPainted();
+	rcpad::View v;
+	v.lx = 1.0f;
+	p.setPadView(v);
+	QApplication::processEvents();
+	const QRect area = p.padControlRect(rcpad::LStick).united(p.padControlRect(rcpad::A)).united(p.padControlRect(rcpad::L2));
+	const QRect painted = p.painted().boundingRect();
+	check(p.padBuilds() == b0 + 1 && !painted.isEmpty() && p.screenRect().contains(painted), "pad_stick_repaints_page_only",
+	      QString("builds %1 painted %2,%3 %4x%5").arg(p.padBuilds() - b0).arg(painted.x()).arg(painted.y()).arg(painted.width()).arg(painted.height()));
+	p.setPadView(v);
+	check(p.padBuilds() == b0 + 1, "pad_same_view_no_rebuild", QString::number(p.padBuilds() - b0));
+	(void)area;
+
+	/* a button held on the pad: the footer says what it does */
+	v.held = rcpad::bit(rcpad::X);
+	p.setPadView(v);
+	check(p.padFooter().startsWith(QLatin1String("X:")), "pad_footer_follows_press", p.padFooter());
+
+	/* hidden page: no rebuilds */
+	p.setTab(P::TabFeedback);
+	const int b1 = p.padBuilds();
+	v.ry = 0.5f;
+	p.setPadView(v);
+	check(p.padBuilds() == b1, "pad_hidden_no_rebuild", QString::number(p.padBuilds() - b1));
+	p.setTab(P::TabPad);
+	p.setPadView(rcpad::View());
+	QApplication::processEvents();
+
+	/* the mouse: a face button presses it */
+	const QPoint a = p.padControlRect(rcpad::A).center();
+	mouse(&p, QEvent::MouseButtonPress, a);
+	const bool aDown = presses == QList<int>{rcpad::A} && (virt.held & rcpad::bit(rcpad::A));
+	mouse(&p, QEvent::MouseButtonRelease, a);
+	check(aDown && virt.held == 0, "pad_click_face_button", QString("presses %1 held %2").arg(presses.size()).arg(virt.held));
+
+	/* a stick dragged bends (y up), springs back on release, and is not a click */
+	presses.clear();
+	const QRect ls = p.padControlRect(rcpad::LStick);
+	const QPoint c = ls.center();
+	const int s = p.scale();
+	mouse(&p, QEvent::MouseButtonPress, c);
+	mouse(&p, QEvent::MouseMove, c + QPoint(12 * s, 0));
+	const bool right = virtL && !virtR && virt.lx > 0.95f && std::fabs(virt.ly) < 0.05f;
+	mouse(&p, QEvent::MouseMove, c + QPoint(0, -12 * s));
+	const bool up = virtL && virt.ly > 0.95f;
+	mouse(&p, QEvent::MouseButtonRelease, c + QPoint(0, -12 * s));
+	check(right && up && !virtL && virt.ly == 0.0f && presses.isEmpty(), "pad_drag_stick",
+	      QString("right %1 up %2 presses %3").arg(right).arg(up).arg(presses.size()));
+
+	/* a stick clicked in place keeps its bend */
+	mouse(&p, QEvent::MouseButtonPress, c);
+	mouse(&p, QEvent::MouseButtonRelease, c);
+	check(presses == QList<int>{rcpad::LStick}, "pad_click_stick_keeps", QString::number(presses.size()));
+
+	/* a trigger holds while the mouse does */
+	presses.clear();
+	const QPoint r2 = p.padControlRect(rcpad::R2).center();
+	mouse(&p, QEvent::MouseButtonPress, r2);
+	const bool held = virt.r2 == 1.0f;
+	mouse(&p, QEvent::MouseButtonRelease, r2);
+	check(held && virt.r2 == 0.0f && presses.isEmpty(), "pad_hold_trigger");
+
+	/* every control can be reached */
+	QString missing;
+	for (int k = 0; k < rcpad::CtlCount; k++)
+		if (p.padControlRect(k).isEmpty())
+			missing += QString::number(k) + QLatin1Char(' ');
+	check(missing.isEmpty(), "pad_every_control_drawn", missing);
+	(void)virts;
+}
+
 void writeDocPng(const QByteArray &kali, const QByteArray &user, QByteArray mod, const QByteArray &audio, const QString &path)
 {
 	using P = RcPanel;
@@ -1627,7 +1724,7 @@ void writeDocPng(const QByteArray &kali, const QByteArray &user, QByteArray mod,
 		mod = QJsonDocument(o).toJson();
 	}
 	QList<QImage> tiles;
-	for (int t = P::TabFeedback; t <= P::TabCount; t++) {
+	for (int t = P::TabFeedback; t < P::TabCount; t++) {
 		RcPanel p;
 		p.setSources({{QStringLiteral("a"), QStringLiteral("Recur 1")}}, QStringLiteral("a"));
 		p.setInputs({QStringLiteral("Webcam")}, QStringLiteral("Webcam"));
@@ -1635,11 +1732,16 @@ void writeDocPng(const QByteArray &kali, const QByteArray &user, QByteArray mod,
 		p.resize(480, 780);
 		p.show();
 		p.applyState(t == P::TabMod ? mod : t == P::TabPatch || t == P::TabCount ? user : kali);
-		if (t < P::TabCount) {
-			p.setTab(t);
-		} else {
-			mouse(&p, QEvent::MouseButtonPress, p.nameBarRect().center());
-			mouse(&p, QEvent::MouseButtonRelease, p.nameBarRect().center());
+		p.setTab(t);
+		if (t == P::TabPad) { /* mid-play: the left stick up and over, R2 held, X just pressed */
+			p.setPad(true, true);
+			p.setPadName(QStringLiteral("8BitDo SN30 Pro"));
+			rcpad::View v;
+			v.lx = 0.6f;
+			v.ly = 0.7f;
+			v.r2 = 1.0f;
+			v.held = rcpad::bit(rcpad::R2) | rcpad::bit(rcpad::X);
+			p.setPadView(v);
 		}
 		QApplication::processEvents();
 		tiles << p.grab().toImage();
@@ -1683,6 +1785,7 @@ int main(int argc, char **argv)
 	if (!kali.isEmpty() && !plasma.isEmpty() && !user.isEmpty()) {
 		interact(kali, plasma, user);
 		handheld(kali, user);
+		padPage(kali);
 		menus(kali, user);
 		const QByteArray mod = readFile(fixtures + QStringLiteral("/mod.json"));
 		check(!mod.isEmpty(), "mod_fixture_found");

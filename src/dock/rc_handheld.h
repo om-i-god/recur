@@ -9,12 +9,14 @@
 #include <QtCore/QVector>
 #include <QtGui/QImage>
 
+#include "dock/rc_pad_view.h"
+
 namespace rchh {
 
 /* the buttons, in RcPanel::Button order */
 enum Btn { Up, Down, Left, Right, A, B, Start, Select, BtnCount };
 /* the screen pages, in RcPanel::Tab order */
-enum Page { Feedback, Macros, Patch, Mod, Setup, PageCount };
+enum Page { Feedback, Macros, Patch, Mod, Pad, Setup, PageCount };
 
 /* what the chrome shows; key() changes exactly when the image would */
 struct Chrome {
@@ -67,6 +69,27 @@ struct Chrome {
 };
 
 QImage build(const Chrome &c);
+
+/* PAD: the game controller drawn on the screen under the tabs (the panel draws it over the chrome, which
+ * leaves that area blank): triggers filling as they are pulled, bumpers, D-pad, the four face buttons
+ * named by what they do, SELECT / START, both sticks with their dot where the stick is, and a footer */
+struct PadPage {
+	rcpad::View view;
+	bool connected = false, frozen = false;
+	QString padName;        /* the controller's name, shown above the D-pad row ("" = none connected) */
+	int pair = 0;           /* the right stick's macro pair, 0..3 */
+	QString pairUp, pairSide; /* that pair's macro names (up/down, left/right) */
+	QString footer;
+	QString key() const;
+};
+QRect padArea();
+/* the page, padArea().size() */
+QImage buildPad(const PadPage &p);
+/* the control at a logical point on the page (rcpad::Ctl), or -1 */
+int padHit(QPoint logical);
+/* a stick's well: centre and the radius its dot travels */
+QPoint padStickCentre(int stick); /* rcpad::LStick / RStick */
+constexpr int kPadTravel = 6;
 /* repaints the bezel strip (stripRect()) of a built image */
 void drawStrip(QImage &im, const Chrome &c);
 QRect stripRect();

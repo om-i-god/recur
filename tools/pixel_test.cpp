@@ -304,24 +304,24 @@ void rightClick(QWidget *w)
 void panelAnimation(const QByteArray &mod)
 {
 	using P = RcPanel;
-	/* five pages: ▲ ▼ visit FDBK MACRO PATCH MOD SETUP and wrap */
+	/* six pages: ▲ ▼ visit FDBK MACRO PATCH MOD PAD SETUP and wrap */
 	{
 		RcPanel p;
 		p.resize(320, 520);
 		p.show();
 		p.applyState(withRoutes(mod, {}));
 		QList<int> down, up;
-		for (int i = 0; i < 5; i++) {
+		for (int i = 0; i < 6; i++) {
 			p.press(P::BtnDown);
 			down << p.tab();
 		}
-		for (int i = 0; i < 5; i++) {
+		for (int i = 0; i < 6; i++) {
 			p.press(P::BtnUp);
 			up << p.tab();
 		}
-		check(down == QList<int>({P::TabMacros, P::TabPatch, P::TabMod, P::TabSetup, P::TabFeedback}) &&
-			      up == QList<int>({P::TabSetup, P::TabMod, P::TabPatch, P::TabMacros, P::TabFeedback}),
-		      "five_tabs_cycle");
+		check(down == QList<int>({P::TabMacros, P::TabPatch, P::TabMod, P::TabPad, P::TabSetup, P::TabFeedback}) &&
+			      up == QList<int>({P::TabSetup, P::TabPad, P::TabMod, P::TabPatch, P::TabMacros, P::TabFeedback}),
+		      "six_tabs_cycle");
 	}
 	/* no routes, FDBK: no timer, nothing painted for a second */
 	{

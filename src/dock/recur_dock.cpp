@@ -262,6 +262,27 @@ public:
 		if (active && m_poll.isActive())
 			glide();
 	}
+	/* the PAD page: the controller's view and name in, the page's mouse out to the glue */
+	void attachPad(RcGamepad *pad)
+	{
+		if (m_down)
+			return;
+		if (!pad) { /* the glue is going away (EXIT) */
+			m_panel->onPadPress = nullptr;
+			m_panel->onPadVirtual = nullptr;
+			return;
+		}
+		m_panel->onPadPress = [pad](int ctl) { pad->press(ctl); };
+		m_panel->onPadVirtual = [pad](const rcpad::View &v, bool l, bool r) { pad->setVirtual(v, l, r); };
+		padView(pad);
+	}
+	void padView(RcGamepad *pad)
+	{
+		if (m_down)
+			return;
+		m_panel->setPadName(pad->connected() ? pad->name() : QString());
+		m_panel->setPadView(pad->view());
+	}
 	void padSent(bool button)
 	{
 		if (m_down || !m_poll.isActive())
@@ -1062,8 +1083,11 @@ void make_pad()
 		return;
 	g_pad = new RcGamepad(pad_target);
 	g_pad->onConnected = [](bool on) {
-		if (g_widget)
+		if (g_widget) {
 			g_widget->setPad(on, g_pad && g_pad->active());
+			if (g_pad)
+				g_widget->padView(g_pad);
+		}
 	};
 	g_pad->onActivity = [](bool active) {
 		if (g_widget && g_pad)
@@ -1073,8 +1097,14 @@ void make_pad()
 		if (g_widget)
 			g_widget->padSent(button);
 	};
-	if (g_widget)
+	g_pad->onView = [] {
+		if (g_widget && g_pad)
+			g_widget->padView(g_pad);
+	};
+	if (g_widget) {
 		g_widget->setPad(g_pad->connected(), g_pad->active());
+		g_widget->attachPad(g_pad);
+	}
 }
 
 void on_frontend_event(enum obs_frontend_event ev, void *)
@@ -1114,6 +1144,8 @@ void on_frontend_event(enum obs_frontend_event ev, void *)
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
 		if (g_pad) {
+			if (g_widget)
+				g_widget->attachPad(nullptr);
 			g_pad->shutdown(); /* closes the pad, SDL_Quit */
 			delete g_pad;
 			g_pad = nullptr;

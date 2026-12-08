@@ -36,6 +36,7 @@ constexpr int kPresetHoldMs = 500;
 constexpr int kPressMs = 120;    /* a pressed button shows pressed this long */
 constexpr int kBlinkMs = 250;    /* LED toggles: 2 Hz */
 constexpr double kSlowMs = 8.0;  /* over this the LED blinks */
+QString padTip(int c); /* PAD: what a control does (defined with the page) */
 constexpr int kPerPage = 8;      /* PATCH controls per page */
 constexpr double kGlideDef = 2.0;
 constexpr int kAnimMs = 67;      /* the LFO animation: 15 fps */
@@ -288,6 +289,7 @@ void RcPanel::setTab(int tab)
 	m_page = 0;
 	layoutControls();
 	refreshChrome();
+	refreshPad();
 }
 
 void RcPanel::press(Button b)
@@ -316,6 +318,7 @@ void RcPanel::press(Button b)
 		layoutControls();
 	}
 	refreshChrome();
+	refreshPad();
 	switch (b) {
 	case BtnLeft:
 	case BtnRight:
@@ -513,6 +516,10 @@ void RcPanel::mousePressEvent(QMouseEvent *e)
 				setTab(t);
 				return;
 			}
+	if (!m_empty && m_tab == TabPad) {
+		padMouse(lp, false);
+		return;
+	}
 	if (!m_empty && m_tab == TabMod) {
 		int lfo = 0, line = 0;
 		const int part = modPartAt(lp, &lfo, &line);
@@ -555,6 +562,11 @@ void RcPanel::mousePressEvent(QMouseEvent *e)
 
 void RcPanel::mouseMoveEvent(QMouseEvent *e)
 {
+	if (m_padDrag >= 0) {
+		padMouse(toLogical(e->position().toPoint()), false);
+		e->accept();
+		return;
+	}
 	if (m_drag.part < 0 || m_tab != TabMod || m_menu != MenuNone || m_empty) {
 		QWidget::mouseMoveEvent(e);
 		return;
@@ -595,6 +607,8 @@ void RcPanel::mouseMoveEvent(QMouseEvent *e)
 
 void RcPanel::mouseReleaseEvent(QMouseEvent *e)
 {
+	if (m_padDrag >= 0)
+		padMouse(toLogical(e->position().toPoint()), true);
 	m_drag = Drag();
 	QWidget::mouseReleaseEvent(e);
 }
@@ -638,6 +652,15 @@ bool RcPanel::event(QEvent *e)
 			QToolTip::showText(he->globalPos(), tip, this);
 			return true;
 		}
+	}
+	if (e->type() == QEvent::ToolTip && !m_empty && m_menu == MenuNone && m_tab == TabPad) {
+		auto *he = static_cast<QHelpEvent *>(e);
+		const QString tip = padTip(rchh::padHit(toLogical(he->pos())));
+		if (tip.isEmpty())
+			QToolTip::hideText();
+		else
+			QToolTip::showText(he->globalPos(), tip, this);
+		return true;
 	}
 	if (e->type() == QEvent::ToolTip && !m_empty && m_menu == MenuNone && m_tab == TabMod) {
 		auto *he = static_cast<QHelpEvent *>(e);
@@ -738,6 +761,7 @@ void RcPanel::layoutControls()
 					at.insert(c, rchh::cellPos(i % kPerPage));
 			break;
 		case TabMod:
+		case TabPad:
 			break;
 		default:
 			at.insert(m_glide, rchh::glidePos());
@@ -901,6 +925,16 @@ void RcPanel::paintEvent(QPaintEvent *e)
 	const QRect r = e->rect() & QRect(o, m_chromeScaled.size());
 	if (!r.isEmpty())
 		p.drawImage(r.topLeft(), m_chromeScaled, r.translated(-o));
+	/* PAD: the controller, over the chrome's blank screen */
+	if (!m_empty && m_menu == MenuNone && m_tab == TabPad) {
+		const QRect pr = toWidget(rchh::padArea());
+		if (e->rect().intersects(pr)) {
+			if (m_padImg.isNull())
+				refreshPad();
+			if (!m_padImg.isNull())
+				rcpx::blit(p, m_padImg, pr.topLeft(), m_scale);
+		}
+	}
 	/* MOD: the scopes and the beat lamp, over the chrome */
 	if (!m_empty && m_menu == MenuNone && m_tab == TabMod) {
 		const double t = nowS();
@@ -950,6 +984,7 @@ void RcPanel::showEvent(QShowEvent *e)
 	QWidget::showEvent(e);
 	updateWarning();
 	updateAnim();
+	refreshPad();
 }
 
 void RcPanel::hideEvent(QHideEvent *e)
@@ -1064,6 +1099,7 @@ void RcPanel::setPad(bool connected, bool active)
 	m_padActive = connected && active;
 	updatePadMarks();
 	refreshChrome();
+	refreshPad();
 }
 
 /* the state's "pad": bends per core key, freeze, the right stick's macro pair */
@@ -1081,6 +1117,7 @@ void RcPanel::applyPad(const QJsonObject &st)
 	m_frozen = pad.value(QLatin1String("frozen")).toBool();
 	m_padPair = std::clamp(pad.value(QLatin1String("pair")).toInt(), 0, 3);
 	updatePadMarks();
+	refreshPad();
 }
 
 /* MACRO: the right stick's pair (↕ the first, ↔ the second), while a pad is connected */
@@ -1092,6 +1129,195 @@ void RcPanel::updatePadMarks()
 			mark = i == 2 * m_padPair ? 1 : i == 2 * m_padPair + 1 ? 2 : 0;
 		m_macros[i]->setPadMark(mark);
 	}
+}
+
+/* ------------------------------------------------------------------------------------------------ PAD */
+
+namespace {
+
+/* what each control does, as the PAD page's footer says it (pixel font: plain words, 33 columns) */
+const char *padWhat(int c)
+{
+	switch (c) {
+	case rcpad::A: return "A: TAP THE TEMPO";
+	case rcpad::B: return "B: BACK TO THE PRESET";
+	case rcpad::X: return "X: FREEZE ON / OFF";
+	case rcpad::Y: return "Y: HUE KICK";
+	case rcpad::Select: return "SELECT: SHUFFLE";
+	case rcpad::Start: return "START: KEEP EVERY BEND";
+	case rcpad::LStick: return "L STICK: ZOOM + TURN. CLICK KEEPS";
+	case rcpad::RStick: return "R STICK: MACRO PAIR. CLICK KEEPS";
+	case rcpad::L: return "L: PREVIOUS PATCH";
+	case rcpad::R: return "R: NEXT PATCH";
+	case rcpad::Up:
+	case rcpad::Down: return "▲▼: WHICH MACROS THE R STICK BENDS";
+	case rcpad::Left:
+	case rcpad::Right: return "◀▶: PRESETS OF THIS PATCH";
+	case rcpad::L2: return "L2 HOLD: SMEAR (LONG TRAILS)";
+	case rcpad::R2: return "R2 HOLD: FLASH";
+	default: return nullptr;
+	}
+}
+
+/* the same for the tooltip, in sentences */
+QString padTip(int c)
+{
+	switch (c) {
+	case rcpad::A: return T_("Dock.PadA", "A: tap the tempo (sets the BPM; the last tap is beat 1)");
+	case rcpad::B: return T_("Dock.PadB", "B: back to the preset as saved");
+	case rcpad::X: return T_("Dock.PadX", "X: freeze the picture, again to let go");
+	case rcpad::Y: return T_("Dock.PadY", "Y: hue kick (a quarter turn of colour that eases back)");
+	case rcpad::Select: return T_("Dock.PadSelect", "SELECT: shuffle the patch's controls");
+	case rcpad::Start: return T_("Dock.PadStart", "START: keep every bend as the new values");
+	case rcpad::LStick:
+		return T_("Dock.PadLStick", "Left stick: up/down zoom, left/right turn; springs back. Drag it here; click it to keep the bend");
+	case rcpad::RStick:
+		return T_("Dock.PadRStick", "Right stick: bends the macro pair (up/down the first, left/right the second). Drag it here; "
+					    "click it to keep the bend");
+	case rcpad::L: return T_("Dock.PadL", "L: the previous patch");
+	case rcpad::R: return T_("Dock.PadR", "R: the next patch");
+	case rcpad::Up:
+	case rcpad::Down: return T_("Dock.PadUpDown", "D-pad up/down: which macro pair the right stick bends");
+	case rcpad::Left:
+	case rcpad::Right: return T_("Dock.PadLeftRight", "D-pad left/right: the presets of this patch");
+	case rcpad::L2: return T_("Dock.PadL2", "L2: hold for SMEAR (long trails)");
+	case rcpad::R2: return T_("Dock.PadR2", "R2: hold for FLASH");
+	default: return QString();
+	}
+}
+
+} // namespace
+
+QString RcPanel::padFooter() const
+{
+	if (const char *w = padWhat(m_padLast))
+		return QLatin1String(w);
+	return m_padConnected ? QStringLiteral("PRESS A BUTTON TO SEE ITS JOB") : QStringLiteral("NO PAD: CLICK AND DRAG TO PLAY");
+}
+
+void RcPanel::setPadName(const QString &name)
+{
+	if (name == m_padName)
+		return;
+	m_padName = name;
+	refreshPad();
+}
+
+void RcPanel::setPadView(const rcpad::View &v)
+{
+	const unsigned fresh = v.held & ~m_padView.held;
+	if (fresh) {
+		for (int c = 0; c < rcpad::CtlCount; c++)
+			if (fresh & rcpad::bit(c)) {
+				m_padLast = c;
+				break;
+			}
+	} else if (std::hypot(v.rx, v.ry) > 0.5f && std::hypot(m_padView.rx, m_padView.ry) <= 0.5f) {
+		m_padLast = rcpad::RStick;
+	} else if (std::hypot(v.lx, v.ly) > 0.5f && std::hypot(m_padView.lx, m_padView.ly) <= 0.5f) {
+		m_padLast = rcpad::LStick;
+	}
+	m_padView = v;
+	refreshPad();
+}
+
+/* rebuild the page's picture if what it shows changed, and repaint only it */
+void RcPanel::refreshPad()
+{
+	if (m_empty || m_menu != MenuNone || m_tab != TabPad)
+		return;
+	if (!isVisible()) {
+		m_padKey.clear(); /* rebuilt when shown */
+		return;
+	}
+	rchh::PadPage pg;
+	pg.view = m_padView;
+	pg.connected = m_padConnected;
+	pg.frozen = m_frozen;
+	pg.padName = m_padName;
+	pg.pair = m_padPair;
+	if (2 * m_padPair + 1 < m_macros.size()) {
+		pg.pairUp = m_macros[2 * m_padPair]->label();
+		pg.pairSide = m_macros[2 * m_padPair + 1]->label();
+	}
+	pg.footer = padFooter();
+	const QString key = pg.key();
+	if (key == m_padKey && !m_padImg.isNull())
+		return;
+	m_padKey = key;
+	m_padImg = rchh::buildPad(pg);
+	m_padBuilds++;
+	update(toWidget(rchh::padArea()));
+}
+
+QRect RcPanel::padControlRect(int ctl) const
+{
+	QRect r;
+	const QRect a = rchh::padArea();
+	for (int y = a.top(); y <= a.bottom(); y++)
+		for (int x = a.left(); x <= a.right(); x++)
+			if (rchh::padHit(QPoint(x, y)) == ctl)
+				r |= QRect(x, y, 1, 1);
+	return r.isEmpty() ? QRect() : toWidget(r);
+}
+
+/* the page's mouse at logical `lp`: a press (m_padDrag < 0), a drag, or the release */
+void RcPanel::padMouse(QPoint lp, bool release)
+{
+	const bool stick = m_padDrag == rcpad::LStick || m_padDrag == rcpad::RStick;
+	if (m_padDrag < 0 && !release) {
+		const int c = rchh::padHit(lp);
+		if (c < 0)
+			return;
+		m_padDrag = c;
+		m_padLast = c;
+		m_padFrom = lp;
+		m_padMoved = false;
+		m_padVirt = rcpad::View();
+		if (c == rcpad::L2)
+			m_padVirt.l2 = 1.0f;
+		else if (c == rcpad::R2)
+			m_padVirt.r2 = 1.0f;
+		else if (c != rcpad::LStick && c != rcpad::RStick)
+			m_padVirt.held = rcpad::bit(c);
+		if (onPadVirtual && (m_padVirt.l2 > 0 || m_padVirt.r2 > 0 || m_padVirt.held))
+			onPadVirtual(m_padVirt, false, false);
+		if (c != rcpad::LStick && c != rcpad::RStick && c != rcpad::L2 && c != rcpad::R2 && onPadPress)
+			onPadPress(c);
+		refreshPad();
+		return;
+	}
+	if (m_padDrag < 0)
+		return;
+	if (release) {
+		const int c = m_padDrag;
+		m_padDrag = -1;
+		if (stick && !m_padMoved && onPadPress)
+			onPadPress(c); /* a click on the stick is its click: keep */
+		m_padVirt = rcpad::View();
+		if (onPadVirtual)
+			onPadVirtual(m_padVirt, false, false);
+		return;
+	}
+	if (!stick)
+		return;
+	/* full tilt 2 travels from where the drag started; y up */
+	const QPoint d = lp - m_padFrom;
+	if (std::abs(d.x()) + std::abs(d.y()) >= 2)
+		m_padMoved = true;
+	if (!m_padMoved)
+		return;
+	float x = d.x() / (2.0f * rchh::kPadTravel), y = -d.y() / (2.0f * rchh::kPadTravel);
+	const float len = std::hypot(x, y);
+	if (len > 1.0f) {
+		x /= len;
+		y /= len;
+	}
+	const bool left = m_padDrag == rcpad::LStick;
+	(left ? m_padVirt.lx : m_padVirt.rx) = x;
+	(left ? m_padVirt.ly : m_padVirt.ry) = y;
+	if (onPadVirtual)
+		onPadVirtual(m_padVirt, left, !left);
 }
 
 void RcPanel::setLagging(bool lagging)
@@ -1562,6 +1788,7 @@ void RcPanel::closeMenu()
 	m_menuPickId.clear();
 	layoutControls();
 	refreshChrome();
+	refreshPad();
 }
 
 void RcPanel::scrollMenuToCursor()
