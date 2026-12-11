@@ -214,292 +214,350 @@
         {
             "id": "factory/cells",
             "name": "Cells",
-            "user": false
+            "user": false,
+            "patch": "cells.glsl"
         },
         {
             "id": "factory/cells-lava",
-            "name": "Cells — Lava Glass",
-            "user": false
+            "name": "Cells \u2014 Lava Glass",
+            "user": false,
+            "patch": "cells.glsl"
         },
         {
             "id": "factory/cells-mosaic",
-            "name": "Cells — Mosaic",
-            "user": false
+            "name": "Cells \u2014 Mosaic",
+            "user": false,
+            "patch": "cells.glsl"
         },
         {
             "id": "factory/chrome",
             "name": "Chrome",
-            "user": false
+            "user": false,
+            "patch": "chrome.glsl"
         },
         {
             "id": "factory/chrome-beads",
-            "name": "Chrome — Mercury Beads",
-            "user": false
+            "name": "Chrome \u2014 Mercury Beads",
+            "user": false,
+            "patch": "chrome.glsl"
         },
         {
             "id": "factory/chrome-gold",
-            "name": "Chrome — Molten Gold",
-            "user": false
+            "name": "Chrome \u2014 Molten Gold",
+            "user": false,
+            "patch": "chrome.glsl"
         },
         {
             "id": "factory/crt",
             "name": "CRT",
-            "user": false
+            "user": false,
+            "patch": "crt.glsl"
         },
         {
             "id": "factory/crt-arcade",
-            "name": "CRT — Arcade Monitor",
-            "user": false
+            "name": "CRT \u2014 Arcade Monitor",
+            "user": false,
+            "patch": "crt.glsl"
         },
         {
             "id": "factory/crt-reception",
-            "name": "CRT — Bad Reception",
-            "user": false
+            "name": "CRT \u2014 Bad Reception",
+            "user": false,
+            "patch": "crt.glsl"
         },
         {
             "id": "factory/datamosh",
             "name": "Datamosh",
-            "user": false
+            "user": false,
+            "patch": "datamosh.glsl"
         },
         {
             "id": "factory/datamosh-meltdown",
-            "name": "Datamosh — Meltdown",
-            "user": false
+            "name": "Datamosh \u2014 Meltdown",
+            "user": false,
+            "patch": "datamosh.glsl"
         },
         {
             "id": "factory/datamosh-shatter",
-            "name": "Datamosh — Shatter",
-            "user": false
+            "name": "Datamosh \u2014 Shatter",
+            "user": false,
+            "patch": "datamosh.glsl"
         },
         {
             "id": "factory/default",
             "name": "Default",
-            "user": false
+            "user": false,
+            "patch": "default.glsl"
         },
         {
             "id": "factory/default-spiral-bloom",
-            "name": "Default — Spiral Bloom",
-            "user": false
+            "name": "Default \u2014 Spiral Bloom",
+            "user": false,
+            "patch": "default.glsl"
         },
         {
             "id": "factory/flame",
             "name": "Flame",
-            "user": false
+            "user": false,
+            "patch": "flame.glsl"
         },
         {
             "id": "factory/flame-nebula",
-            "name": "Flame — Nebula",
-            "user": false
+            "name": "Flame \u2014 Nebula",
+            "user": false,
+            "patch": "flame.glsl"
         },
         {
             "id": "factory/flame-pinwheel",
-            "name": "Flame — Pinwheel",
-            "user": false
+            "name": "Flame \u2014 Pinwheel",
+            "user": false,
+            "patch": "flame.glsl"
         },
         {
             "id": "factory/hyperspace",
             "name": "Hyperspace",
-            "user": false
+            "user": false,
+            "patch": "hyperspace.glsl"
         },
         {
             "id": "factory/hyperspace-cruise",
-            "name": "Hyperspace — Cruise",
-            "user": false
+            "name": "Hyperspace \u2014 Cruise",
+            "user": false,
+            "patch": "hyperspace.glsl"
         },
         {
             "id": "factory/hyperspace-ionstorm",
-            "name": "Hyperspace — Ion Storm",
-            "user": false
+            "name": "Hyperspace \u2014 Ion Storm",
+            "user": false,
+            "patch": "hyperspace.glsl"
         },
         {
             "id": "factory/ink",
             "name": "Ink",
-            "user": false
+            "user": false,
+            "patch": "ink.glsl"
         },
         {
             "id": "factory/ink-storm",
-            "name": "Ink — Storm",
-            "user": false
+            "name": "Ink \u2014 Storm",
+            "user": false,
+            "patch": "ink.glsl"
         },
         {
             "id": "factory/ink-tidepool",
-            "name": "Ink — Tidepool",
-            "user": false
+            "name": "Ink \u2014 Tidepool",
+            "user": false,
+            "patch": "ink.glsl"
         },
         {
             "id": "factory/julia",
             "name": "Julia",
-            "user": false
+            "user": false,
+            "patch": "julia.glsl"
         },
         {
             "id": "factory/julia-dragon",
-            "name": "Julia — Dragon",
-            "user": false
+            "name": "Julia \u2014 Dragon",
+            "user": false,
+            "patch": "julia.glsl"
         },
         {
             "id": "factory/julia-rings",
-            "name": "Julia — Ring Trap",
-            "user": false
+            "name": "Julia \u2014 Ring Trap",
+            "user": false,
+            "patch": "julia.glsl"
         },
         {
             "id": "factory/kali",
             "name": "Kali",
-            "user": false
+            "user": false,
+            "patch": "kali.glsl"
         },
         {
             "id": "factory/kali-deep-tunnel",
-            "name": "Kali — Deep Tunnel",
-            "user": false
+            "name": "Kali \u2014 Deep Tunnel",
+            "user": false,
+            "patch": "kali.glsl"
         },
         {
             "id": "factory/mandala",
             "name": "Mandala",
-            "user": false
+            "user": false,
+            "patch": "mandala.glsl"
         },
         {
             "id": "factory/mandala-lotus",
-            "name": "Mandala — Lotus",
-            "user": false
+            "name": "Mandala \u2014 Lotus",
+            "user": false,
+            "patch": "mandala.glsl"
         },
         {
             "id": "factory/mandala-starwheel",
-            "name": "Mandala — Star Wheel",
-            "user": false
+            "name": "Mandala \u2014 Star Wheel",
+            "user": false,
+            "patch": "mandala.glsl"
         },
         {
             "id": "factory/marble",
             "name": "Marble",
-            "user": false
+            "user": false,
+            "patch": "marble.glsl"
         },
         {
             "id": "factory/marble-ebru",
-            "name": "Marble — Ebru Bath",
-            "user": false
+            "name": "Marble \u2014 Ebru Bath",
+            "user": false,
+            "patch": "marble.glsl"
         },
         {
             "id": "factory/marble-malachite",
-            "name": "Marble — Malachite",
-            "user": false
+            "name": "Marble \u2014 Malachite",
+            "user": false,
+            "patch": "marble.glsl"
         },
         {
             "id": "factory/mirror",
             "name": "Mirror",
-            "user": false
+            "user": false,
+            "patch": "mirror.glsl"
         },
         {
             "id": "factory/mirror-rose-window",
-            "name": "Mirror — Rose Window",
-            "user": false
+            "name": "Mirror \u2014 Rose Window",
+            "user": false,
+            "patch": "mirror.glsl"
         },
         {
             "id": "factory/pixelsort",
             "name": "Pixelsort",
-            "user": false
+            "user": false,
+            "patch": "pixelsort.glsl"
         },
         {
             "id": "factory/pixelsort-sparks",
-            "name": "Pixelsort — Rising Sparks",
-            "user": false
+            "name": "Pixelsort \u2014 Rising Sparks",
+            "user": false,
+            "patch": "pixelsort.glsl"
         },
         {
             "id": "factory/pixelsort-melt",
-            "name": "Pixelsort — Sideways Melt",
-            "user": false
+            "name": "Pixelsort \u2014 Sideways Melt",
+            "user": false,
+            "patch": "pixelsort.glsl"
         },
         {
             "id": "factory/plasma",
             "name": "Plasma",
-            "user": false
+            "user": false,
+            "patch": "plasma.glsl"
         },
         {
             "id": "factory/plasma-acid",
-            "name": "Plasma — Acid Bands",
-            "user": false
+            "name": "Plasma \u2014 Acid Bands",
+            "user": false,
+            "patch": "plasma.glsl"
         },
         {
             "id": "factory/plasma-opart",
-            "name": "Plasma — Op Art",
-            "user": false
+            "name": "Plasma \u2014 Op Art",
+            "user": false,
+            "patch": "plasma.glsl"
         },
         {
             "id": "factory/reaction",
             "name": "Reaction",
-            "user": false
+            "user": false,
+            "patch": "reaction.glsl"
         },
         {
             "id": "factory/reaction-mitosis",
-            "name": "Reaction — Mitosis",
-            "user": false
+            "name": "Reaction \u2014 Mitosis",
+            "user": false,
+            "patch": "reaction.glsl"
         },
         {
             "id": "factory/reaction-maze",
-            "name": "Reaction — Neon Maze",
-            "user": false
+            "name": "Reaction \u2014 Neon Maze",
+            "user": false,
+            "patch": "reaction.glsl"
         },
         {
             "id": "factory/slitscan",
             "name": "Slitscan",
-            "user": false
+            "user": false,
+            "patch": "slitscan.glsl"
         },
         {
             "id": "factory/slitscan-photofinish",
-            "name": "Slitscan — Photo Finish",
-            "user": false
+            "name": "Slitscan \u2014 Photo Finish",
+            "user": false,
+            "patch": "slitscan.glsl"
         },
         {
             "id": "factory/slitscan-waterfall",
-            "name": "Slitscan — Waterfall",
-            "user": false
+            "name": "Slitscan \u2014 Waterfall",
+            "user": false,
+            "patch": "slitscan.glsl"
         },
         {
             "id": "factory/truchet",
             "name": "Truchet",
-            "user": false
+            "user": false,
+            "patch": "truchet.glsl"
         },
         {
             "id": "factory/truchet-candy",
-            "name": "Truchet — Candy Tubes",
-            "user": false
+            "name": "Truchet \u2014 Candy Tubes",
+            "user": false,
+            "patch": "truchet.glsl"
         },
         {
             "id": "factory/truchet-neon",
-            "name": "Truchet — Neon Loops",
-            "user": false
+            "name": "Truchet \u2014 Neon Loops",
+            "user": false,
+            "patch": "truchet.glsl"
         },
         {
             "id": "factory/tunnel",
             "name": "Tunnel",
-            "user": false
+            "user": false,
+            "patch": "tunnel.glsl"
         },
         {
             "id": "factory/tunnel-corridor",
-            "name": "Tunnel — Neon Corridor",
-            "user": false
+            "name": "Tunnel \u2014 Neon Corridor",
+            "user": false,
+            "patch": "tunnel.glsl"
         },
         {
             "id": "factory/tunnel-wormhole",
-            "name": "Tunnel — Wormhole",
-            "user": false
+            "name": "Tunnel \u2014 Wormhole",
+            "user": false,
+            "patch": "tunnel.glsl"
         },
         {
             "id": "factory/warp",
             "name": "Warp",
-            "user": false
+            "user": false,
+            "patch": "warp.glsl"
         },
         {
             "id": "factory/warp-lava-lamp",
-            "name": "Warp — Lava Lamp",
-            "user": false
+            "name": "Warp \u2014 Lava Lamp",
+            "user": false,
+            "patch": "warp.glsl"
         },
         {
             "id": "user/my-kali",
             "name": "My Kali",
-            "user": true
+            "user": true,
+            "patch": "kali.glsl"
         },
         {
             "id": "user/stage-wash",
             "name": "Stage Wash",
-            "user": true
+            "user": true,
+            "patch": "plasma.glsl"
         }
     ]
 }

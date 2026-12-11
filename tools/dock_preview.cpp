@@ -362,24 +362,47 @@ void interact(const QByteArray &kali, const QByteArray &plasma, const QByteArray
 	check(p.applyState(QJsonDocument(o).toJson()), "glide_reports_move");
 	check(!p.applyState(QJsonDocument(o).toJson()), "still_reports_no_move");
 
-	const QStringList order = p.presetOrder();
-	const int at = (int)order.indexOf(p.presetId());
-	p.stepPreset(1);
-	check(at >= 0 && picked == order.value((at + 1) % order.size()), "next_preset", picked);
-	p.stepPreset(-1);
-	check(picked == order.value(at), "prev_preset", picked);
+	/* ◀ ▶ step styles: every step is a new patch; coming back lands on the look last picked there */
+	{
+		const QStringList all = p.styles();
+		const QString from = p.presetId(), fromStyle = p.presetPatch(from);
+		const int at = (int)all.indexOf(fromStyle);
+		p.stepStyle(1);
+		const QString next = all.value((at + 1) % all.size());
+		QString firstOfNext;
+		for (const QString &id : p.presetOrder())
+			if (p.presetPatch(id) == next) {
+				firstOfNext = id;
+				break;
+			}
+		check(at >= 0 && all.size() > 10 && picked == firstOfNext && p.presetPatch(picked) == next, "next_style", picked);
+		p.stepStyle(-1);
+		check(picked == from, "prev_style_lands_on_last_look", picked + " vs " + from);
+		QStringList seen;
+		bool allNew = true;
+		QString was = p.presetPatch(picked);
+		for (int i = 0; i < all.size(); i++) {
+			p.stepStyle(1);
+			const QString st = p.presetPatch(picked);
+			allNew = allNew && st != was && !seen.contains(st);
+			seen << st;
+			was = st;
+		}
+		check(allNew && seen.size() == all.size() && picked == from, "every_step_a_new_style",
+		      QString("%1 styles, %2 seen, back on %3").arg(all.size()).arg(seen.size()).arg(picked));
+	}
 
 	/* a pick is held while state still reports the old preset (the source applies it next tick):
-	 * pick -> stale poll -> second ▶ lands on the preset after next, not the same one again */
+	 * pick -> stale poll -> second ▶ lands on the style after next, not the same one again */
 	p.applyState(kali);
 	{
-		const QStringList ord = p.presetOrder();
-		const int k = (int)ord.indexOf(p.presetId());
-		p.stepPreset(1);
+		const QStringList all = p.styles();
+		const int k = (int)all.indexOf(p.presetPatch(p.presetId())); /* the last pick is still on hold */
+		p.stepStyle(1);
 		p.applyState(kali); /* stale: still the old id */
-		check(p.presetId() == ord.value((k + 1) % ord.size()), "pick_survives_stale_state", p.presetId());
-		p.stepPreset(1);
-		check(k >= 0 && picked == ord.value((k + 2) % ord.size()), "second_step_after_stale_state", picked);
+		check(p.presetPatch(p.presetId()) == all.value((k + 1) % all.size()), "pick_survives_stale_state", p.presetId());
+		p.stepStyle(1);
+		check(k >= 0 && p.presetPatch(picked) == all.value((k + 2) % all.size()), "second_step_after_stale_state", picked);
 		/* the source never takes it: after the hold, state wins */
 		QElapsedTimer t;
 		t.start();
@@ -387,6 +410,13 @@ void interact(const QByteArray &kali, const QByteArray &plasma, const QByteArray
 			QApplication::processEvents(QEventLoop::AllEvents, 20);
 		p.applyState(kali);
 		check(p.presetId() == QLatin1String("factory/kali-deep-tunnel"), "hold_expires", p.presetId());
+		/* back to KALI from the next style: the Deep Tunnel look, not plain Kali */
+		p.stepStyle(1);
+		p.stepStyle(-1);
+		check(picked == QLatin1String("factory/kali-deep-tunnel"), "style_remembers_its_look", picked);
+		t.restart();
+		while (t.elapsed() < 550)
+			QApplication::processEvents(QEventLoop::AllEvents, 20);
 	}
 
 	p.applyState(user);
@@ -1131,10 +1161,12 @@ void menus(const QByteArray &kali, const QByteArray &user)
 		const int last = p.menuCursor();
 		const bool atEnd = last == p.menuItems().size() - 1 && p.menuFirstRow() > 0;
 		p.press(P::BtnLeft);
-		const bool paged = p.menuCursor() == last - rows && p.menuCursor() >= p.menuFirstRow();
+		/* a screen up; a style header there sends it one row further */
+		const int pagedTo = p.menuRowIsHeader(last - rows) ? last - rows - 1 : last - rows;
+		const bool paged = p.menuCursor() == pagedTo && p.menuCursor() >= p.menuFirstRow();
 		for (int i = 0; i < 20; i++)
 			p.press(P::BtnLeft);
-		const bool top = p.menuFirstRow() == 0 && p.menuCursor() == 1; /* row 0 is the SHIPPED header */
+		const bool top = p.menuFirstRow() == 0 && p.menuCursor() == 1; /* row 0 is the first style's header */
 		check(inView && atEnd && paged && top && rows >= 6, "menu_scrolls",
 		      why + QString(" end %1 paged %2 top %3 rows %4").arg(atEnd).arg(paged).arg(top).arg(rows));
 
@@ -1156,8 +1188,7 @@ void menus(const QByteArray &kali, const QByteArray &user)
 			const int f2 = p.menuFirstRow();
 			const bool downOk = f2 == f1 + 1;
 			const QString cur = p.menuItems().value(p.menuCursor());
-			const bool real = p.menuCursor() >= f2 && p.menuCursor() < f2 + rows && cur != QLatin1String("SHIPPED") &&
-					  cur != QLatin1String("YOURS");
+			const bool real = p.menuCursor() >= f2 && p.menuCursor() < f2 + rows && !p.menuRowIsHeader(p.menuCursor());
 			check(upOk && downOk && real && picked.isEmpty() && p.menu() == P::MenuPresets, "menu_arrow_column_scrolls",
 			      QString("f0 %1 f1 %2 f2 %3 cursor '%4' picked '%5' menu %6 bot %7").arg(f0).arg(f1).arg(f2).arg(cur, picked).arg(p.menu()).arg(botR.top()));
 		}
@@ -1238,23 +1269,34 @@ void menus(const QByteArray &kali, const QByteArray &user)
 		p.onDelete = [&] { deletes++; };
 		click(p, p.nameBarRect().center());
 		const QStringList items = p.menuItems();
+		const int openAt = p.menuCursor();
 		bool neverHeader = true;
-		const QStringList heads = {QStringLiteral("YOURS"), QStringLiteral("SHIPPED")};
 		for (int i = 0; i < 80; i++) {
 			p.press(i < 40 ? P::BtnDown : P::BtnUp);
-			if (heads.contains(p.menuItems().value(p.menuCursor())))
+			if (p.menuRowIsHeader(p.menuCursor()))
 				neverHeader = false;
 		}
 		for (int i = 0; i < 4; i++) {
 			p.press(i < 2 ? P::BtnRight : P::BtnLeft);
-			if (heads.contains(p.menuItems().value(p.menuCursor())))
+			if (p.menuRowIsHeader(p.menuCursor()))
 				neverHeader = false;
 		}
-		check(items.value(0) == QLatin1String("YOURS") && items.contains(QStringLiteral("SHIPPED")) && neverHeader &&
-			      p.menuCursor() == 1 && items.value(1) == p.presetName(),
-		      "menu_sections", items.mid(0, 4).join(QLatin1Char('|')) + QString(" cursor %1").arg(p.menuCursor()));
+		/* one section per style: KALI holds the shipped Kali looks, then My Kali; Stage Wash sits under PLASMA */
+		const int kali = (int)items.indexOf(QStringLiteral("KALI"));
+		const int plasma = (int)items.indexOf(QStringLiteral("PLASMA"));
+		const int mine = (int)items.indexOf(QStringLiteral("My Kali"));
+		const int wash = (int)items.indexOf(QStringLiteral("Stage Wash"));
+		const bool sections = p.menuRowIsHeader(0) && kali > 0 && p.menuRowIsHeader(kali) &&
+				      items.value(kali + 1) == QLatin1String("Kali") && mine > kali + 1 && !p.menuRowIsHeader(mine) &&
+				      plasma > mine && wash > plasma && !items.contains(QStringLiteral("SHIPPED")) &&
+				      !items.contains(QStringLiteral("YOURS"));
+		check(sections && neverHeader && items.value(openAt) == p.presetName() && openAt == mine,
+		      "menu_sections", items.mid(0, 4).join(QLatin1Char('|')) + QString(" kali %1 mine %2 plasma %3 wash %4 cursor %5")
+							.arg(kali).arg(mine).arg(plasma).arg(wash).arg(openAt));
 
 		/* the current user preset: SELECT asks; B backs out; SELECT, A deletes once */
+		p.press(P::BtnB);
+		click(p, p.nameBarRect().center()); /* the cursor back on the current preset */
 		QApplication::processEvents();
 		savePng(p.grab(), g_out + QStringLiteral("/menu_presets_320.png"));
 		p.press(P::BtnSelect);
@@ -1274,7 +1316,8 @@ void menus(const QByteArray &kali, const QByteArray &user)
 
 		/* SELECT on a user preset that is not the current one picks it and stays in the menu */
 		click(p, p.nameBarRect().center());
-		p.press(P::BtnDown);
+		for (int i = 0; i < 200 && p.menuItems().value(p.menuCursor()) != QLatin1String("Stage Wash"); i++)
+			p.press(P::BtnDown);
 		const QString other = p.menuItems().value(p.menuCursor());
 		p.press(P::BtnSelect);
 		check(p.menu() == P::MenuPresets && picked == QLatin1String("user/stage-wash") && deletes == 1 &&
@@ -1463,13 +1506,14 @@ void look(const QList<QByteArray> &all, const QByteArray &kali, const QByteArray
 		mouse(&p, QEvent::MouseButtonRelease, p.nameBarRect().center());
 		QApplication::processEvents();
 		const bool onCurrent = p.menuItems().value(p.menuCursor()) == p.presetName() && footerInk();
-		p.press(P::BtnDown); /* the other user preset */
-		QApplication::processEvents();
-		const bool otherUser = !footerInk();
-		for (int i = 0; i < 3; i++)
-			p.press(P::BtnDown); /* into SHIPPED */
+		p.press(P::BtnDown); /* the next style's shipped look */
 		QApplication::processEvents();
 		const bool shipped = !footerInk();
+		const int wash = (int)p.menuItems().indexOf(QStringLiteral("Stage Wash"));
+		for (int i = 0; i < 200 && p.menuCursor() < wash; i++)
+			p.press(P::BtnDown); /* the other user preset */
+		QApplication::processEvents();
+		const bool otherUser = p.menuCursor() == wash && !footerInk();
 		check(onCurrent && otherUser && shipped, "sel_del_only_on_current_user",
 		      QString("current %1 other %2 shipped %3").arg(onCurrent).arg(otherUser).arg(shipped));
 	}

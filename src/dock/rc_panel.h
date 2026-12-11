@@ -104,9 +104,14 @@ public:
 	bool presetIsUser() const;
 	RcControl *control(const QString &key) const { return m_controls.value(key, nullptr); }
 	int patchRebuilds() const { return m_patchRebuilds; }
-	/* presets in list order (id), as ◀ ▶ step them */
+	/* presets in list order (id) */
 	QStringList presetOrder() const { return m_presetOrder; }
-	void stepPreset(int dir);
+	/* the styles (patch files with >= 1 preset), alphabetically, as ◀ ▶ step them */
+	QStringList styles() const;
+	/* the patch a preset belongs to ("" when unknown) */
+	QString presetPatch(const QString &id) const { return m_presetPatch.value(id); }
+	/* ◀ ▶: the next / previous style, landing on the preset last picked there, else its first */
+	void stepStyle(int dir);
 
 	/* screen pages: FDBK (core knobs), MACRO, PATCH (8 controls a page), MOD (the four LFOs, BPM, TAP, the
 	 * audio meters), PAD (the game controller, live, playable with the mouse), SETUP (source, input, audio
@@ -115,7 +120,7 @@ public:
 	void setTab(int tab);
 	int patchPage() const { return m_page; }
 	int patchPages() const;
-	/* a hardware button: the one path clicks and keys take. ◀ ▶ presets, ▲ ▼ tabs (PATCH pages first),
+	/* a hardware button: the one path clicks and keys take. ◀ ▶ styles, ▲ ▼ tabs (PATCH pages first),
 	 * A save (on SETUP: the source list), B revert (when edited), START save as, SELECT code; an open menu
 	 * takes them all (see menu()) */
 	void press(Button b);
@@ -126,6 +131,7 @@ public:
 	 * them), menuFirstRow() the top one shown. */
 	int menu() const { return m_menu; }
 	QStringList menuItems() const;
+	bool menuRowIsHeader(int row) const;
 	int menuCursor() const { return m_menuCursor; }
 	int menuFirstRow() const { return m_menuFirst; }
 	int menuRowsVisible() const;
@@ -325,6 +331,10 @@ private:
 	QString m_presetId, m_presetName, m_patch;
 	QStringList m_presetOrder;
 	QHash<QString, bool> m_presetUser;
+	QHash<QString, QString> m_presetPatch; /* id -> patch file */
+	QHash<QString, QString> m_lastInStyle;  /* patch file -> the preset last current there */
+	QString styleOf(const QString &id) const; /* its patch, or the id itself when unknown */
+	void rememberStyle(const QString &id);
 	bool m_edited = false;
 	/* a preset picked here is shown until state reports it (the source applies it on its next tick) */
 	void holdPreset(const QString &id);

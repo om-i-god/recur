@@ -28,10 +28,10 @@ int rc_pad_pair_step(int pair, int dir);
 typedef struct {
 	const char *id, *patch;
 } rc_pad_preset; /* list order = preset list order */
-/* ◀▶: the preset dir steps away from cur_id among cur_patch's presets (list order, wrapping); a
+/* L/R: the preset dir steps away from cur_id among cur_patch's presets (list order, wrapping); a
  * NULL/unknown cur_id gives that patch's first; NULL when the patch has none. */
 const char *rc_pad_step_preset(const rc_pad_preset *l, int n, const char *cur_patch, const char *cur_id,
 			       int dir);
-/* L/R: the patch after/before cur_patch in alphabetical order among patches with >= 1 preset
+/* ◀▶: the patch (style) after/before cur_patch in alphabetical order among patches with >= 1 preset
  * (wrapping); an unknown/NULL cur_patch gives the first; NULL for an empty list. */
 const char *rc_pad_step_patch(const rc_pad_preset *l, int n, const char *cur_patch, int dir);

@@ -72,7 +72,7 @@ grouped by its `@group`s), **MOD** (the four LFOs, the tempo and TAP, and the au
 
 | Button | Key | Does |
 | --- | --- | --- |
-| D-pad ◀ ▶ | Left / Right | previous / next preset |
+| D-pad ◀ ▶ | Left / Right | previous / next style: a whole new look each press |
 | D-pad ▲ ▼ | Up / Down | previous / next page |
 | A | X | save into the selected user preset (on a shipped preset: save as); on SETUP, open the source list |
 | B | Z | revert every knob to the preset |
@@ -84,9 +84,14 @@ one step per notch, and **double-click** puts a knob back to the selected preset
 takes the label's place while you turn. Toggles are switches, colours are swatches that open a colour
 picker, and integer controls snap.
 
-**Presets.** The name bar shows the current preset, with a dot after it once a knob has moved it.
-Click the name bar for the preset menu, which lists your presets and the shipped ones in separate
-sections. In the menu, ▲ ▼ move, A (or **Return**) picks and B (or **Escape**) closes. With the current user preset highlighted,
+**Styles and presets.** Each patch is a style, and ◀ ▶ step from one style to the next, so every
+press is a completely different look. A style comes back the way you last left it: the preset you last
+picked there, else its default. The variations of a style (its shipped presets and yours) are its own
+knobs at other settings, so you can reach them by turning the knobs, or pick one from the preset menu.
+
+The name bar shows the current preset, with a dot after it once a knob has moved it.
+Click the name bar for the preset menu, which has a section per style, in ◀ ▶ order: the style's
+shipped presets, then yours. In the menu, ▲ ▼ move, A (or **Return**) picks and B (or **Escape**) closes. With the current user preset highlighted,
 **SELECT** or **Delete** removes it after a confirm (A deletes, B backs out); on another of your
 presets, **SELECT** picks it and leaves the menu open.
 
@@ -159,8 +164,8 @@ is drawn on the output; the dock shows what the controller does.
 | Left stick ↔ | bends **Rotate** (right turns clockwise) |
 | Right stick ↕ / ↔ | bends the current **macro pair**: ↕ the first of the pair, ↔ the second |
 | D-pad ▲ ▼ | picks the right stick's macro pair: 1-2, 3-4, 5-6, 7-8 (▼ next, ▲ previous, wrapping) |
-| D-pad ◀ ▶ | previous / next preset of the current patch (glides) |
-| L / R | previous / next patch, landing on the preset you last picked there, else its first (glides) |
+| D-pad ◀ ▶ | previous / next **style** (patch), landing on the preset you last picked there, else its default (glides) |
+| L / R | previous / next **variation** of the current style: its presets in turn (glides) |
 | L2 (hold) | **SMEAR**: Decay leans toward long trails while held |
 | R2 (hold) | **FLASH**: Brightness lifts while held |
 | X (top face button) | **FREEZE** on / off: the picture holds still |
@@ -234,7 +239,7 @@ them, at least four per patch, and every patch's defaults are its first preset. 
 on their own: their LFO routes are part of the preset (see the MOD page).
 
 Every patch also has a **Live** preset (`<patch>-live`, tagged `live`): the patch's default look with
-audio routes chosen for it, so it plays along with the music one ◀ ▶ away. The kick (LOW) pulses
+audio routes chosen for it, so it plays along with the music: pick it from the preset menu, or step to it with the controller's L / R. The kick (LOW) pulses
 something bold, such as Zoom, a glow or a size; the snare (MID) bends the structure, such as a twist,
 a fold or a refraction; the hats (HIGH) catch the detail, such as sparkle, glint or grain; and the
 overall energy (FLOW) leans a slow control, such as trail length or how fast the colours turn. In

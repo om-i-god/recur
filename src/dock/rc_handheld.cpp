@@ -752,7 +752,7 @@ QImage buildPad(const PadPage &p)
 	for (int c : {(int)rcpad::L, (int)rcpad::R}) {
 		const QRect r = c == rcpad::L ? kPadL : kPadR;
 		roundBox(im, r, on(c) ? ink : paper, ink);
-		textCentred(im, r, r.top() + 2, Font::Small, c == rcpad::L ? QStringLiteral("◀PATCH") : QStringLiteral("PATCH▶"),
+		textCentred(im, r, r.top() + 2, Font::Small, c == rcpad::L ? QStringLiteral("◀VARY") : QStringLiteral("VARY▶"),
 			    on(c) ? paper : ink);
 	}
 	/* between them: the controller and the freeze */
@@ -773,7 +773,7 @@ QImage buildPad(const PadPage &p)
 		rcpx::drawText(im, r.left() + 2, r.top() + (c == rcpad::Up ? 0 : c == rcpad::Down ? 0 : 1), Font::Small, a,
 			       on(c) ? paper : g(rcpx::Lightest));
 	}
-	rcpx::drawText(im, 17, 97, Font::Small, QStringLiteral("◀▶PRESET"), g(rcpx::Dark));
+	rcpx::drawText(im, 17, 97, Font::Small, QStringLiteral("◀▶STYLE"), g(rcpx::Dark));
 	rcpx::drawText(im, 17, 103, Font::Small, QStringLiteral("▲▼PAIR %1").arg(p.pair + 1), g(rcpx::Dark));
 
 	/* SELECT and START, what they do underneath */

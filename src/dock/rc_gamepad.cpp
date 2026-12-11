@@ -358,10 +358,10 @@ void RcGamepad::act(int ctl)
 	switch (ctl) {
 	case rcpad::Up: m_pair = rc_pad_pair_step(m_pair, -1); break; /* sent with the next payload */
 	case rcpad::Down: m_pair = rc_pad_pair_step(m_pair, 1); break;
-	case rcpad::Left: step(0, -1); break;
-	case rcpad::Right: step(0, 1); break;
-	case rcpad::L: step(-1, 0); break;
-	case rcpad::R: step(1, 0); break;
+	case rcpad::Left: step(-1, 0); break; /* ◀ ▶: a whole new style */
+	case rcpad::Right: step(1, 0); break;
+	case rcpad::L: step(0, -1); break; /* L / R: the variations within it */
+	case rcpad::R: step(0, 1); break;
 	case rcpad::A: call("recur_tap"); break;
 	case rcpad::B: call("recur_revert"); break;
 	case rcpad::X: {

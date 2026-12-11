@@ -323,7 +323,7 @@ void RcPanel::press(Button b)
 	case BtnLeft:
 	case BtnRight:
 		if (bound)
-			stepPreset(b == BtnRight ? 1 : -1);
+			stepStyle(b == BtnRight ? 1 : -1);
 		break;
 	case BtnA:
 		/* on SETUP, A opens the source list (the page says so); elsewhere it saves */
@@ -1147,12 +1147,12 @@ const char *padWhat(int c)
 	case rcpad::Start: return "START: KEEP EVERY BEND";
 	case rcpad::LStick: return "L STICK: ZOOM + TURN. CLICK KEEPS";
 	case rcpad::RStick: return "R STICK: MACRO PAIR. CLICK KEEPS";
-	case rcpad::L: return "L: PREVIOUS PATCH";
-	case rcpad::R: return "R: NEXT PATCH";
+	case rcpad::L: return "L: PREVIOUS VARIATION";
+	case rcpad::R: return "R: NEXT VARIATION";
 	case rcpad::Up:
 	case rcpad::Down: return "▲▼: WHICH MACROS THE R STICK BENDS";
 	case rcpad::Left:
-	case rcpad::Right: return "◀▶: PRESETS OF THIS PATCH";
+	case rcpad::Right: return "◀▶: A NEW STYLE";
 	case rcpad::L2: return "L2 HOLD: SMEAR (LONG TRAILS)";
 	case rcpad::R2: return "R2 HOLD: FLASH";
 	default: return nullptr;
@@ -1174,12 +1174,12 @@ QString padTip(int c)
 	case rcpad::RStick:
 		return T_("Dock.PadRStick", "Right stick: bends the macro pair (up/down the first, left/right the second). Drag it here; "
 					    "click it to keep the bend");
-	case rcpad::L: return T_("Dock.PadL", "L: the previous patch");
-	case rcpad::R: return T_("Dock.PadR", "R: the next patch");
+	case rcpad::L: return T_("Dock.PadL", "L: the previous variation of this style");
+	case rcpad::R: return T_("Dock.PadR", "R: the next variation of this style");
 	case rcpad::Up:
 	case rcpad::Down: return T_("Dock.PadUpDown", "D-pad up/down: which macro pair the right stick bends");
 	case rcpad::Left:
-	case rcpad::Right: return T_("Dock.PadLeftRight", "D-pad left/right: the presets of this patch");
+	case rcpad::Right: return T_("Dock.PadLeftRight", "D-pad left/right: the previous / next style");
 	case rcpad::L2: return T_("Dock.PadL2", "L2: hold for SMEAR (long trails)");
 	case rcpad::R2: return T_("Dock.PadR2", "R2: hold for FLASH");
 	default: return QString();
@@ -1370,6 +1370,7 @@ bool RcPanel::applyState(const QByteArray &json)
 		m_holdId.clear();
 		m_presetId = stateId;
 		m_presetName = st.value(QLatin1String("preset_name")).toString();
+		rememberStyle(stateId);
 		m_edited = st.value(QLatin1String("edited")).toBool();
 	}
 	m_gpuMs = st.value(QLatin1String("gpu_ms")).toDouble();
@@ -1571,10 +1572,12 @@ void RcPanel::rebuildPresets(const QJsonArray &presets)
 	m_presetOrder.clear();
 	m_presetUser.clear();
 	m_presetNames.clear();
+	m_presetPatch.clear();
 	for (const QJsonValue &pv : presets) {
 		const QJsonObject p = pv.toObject();
 		const QString id = p.value(QLatin1String("id")).toString();
 		m_presetOrder.append(id);
+		m_presetPatch.insert(id, p.value(QLatin1String("patch")).toString());
 		m_presetUser.insert(id, p.value(QLatin1String("user")).toBool());
 		m_presetNames.insert(id, p.value(QLatin1String("name")).toString());
 	}
@@ -1587,16 +1590,55 @@ void RcPanel::holdPreset(const QString &id)
 	m_edited = false;
 	m_holdId = id;
 	m_hold.start();
+	rememberStyle(id);
 }
 
-void RcPanel::stepPreset(int dir)
+QString RcPanel::styleOf(const QString &id) const
 {
-	const int n = (int)m_presetOrder.size();
+	const QString p = m_presetPatch.value(id);
+	return p.isEmpty() ? id : p;
+}
+
+void RcPanel::rememberStyle(const QString &id)
+{
+	if (!id.isEmpty() && m_presetOrder.contains(id))
+		m_lastInStyle.insert(styleOf(id), id);
+}
+
+QStringList RcPanel::styles() const
+{
+	QStringList out;
+	for (const QString &id : m_presetOrder) {
+		const QString s = styleOf(id);
+		if (!out.contains(s))
+			out.append(s);
+	}
+	std::sort(out.begin(), out.end()); /* byte order, as the controller's L / R stepping sorts them */
+	return out;
+}
+
+void RcPanel::stepStyle(int dir)
+{
+	const QStringList all = styles();
+	const int n = (int)all.size();
 	if (!n)
 		return;
-	int i = (int)m_presetOrder.indexOf(m_presetId);
+	/* from the preset shown (a pick still on hold counts), else the patch running */
+	QString cur = m_presetOrder.contains(m_presetId) ? styleOf(m_presetId) : m_patch;
+	int i = (int)all.indexOf(cur);
 	i = i < 0 ? (dir > 0 ? 0 : n - 1) : ((i + dir) % n + n) % n;
-	const QString id = m_presetOrder[i];
+	const QString style = all[i];
+	QString id = m_lastInStyle.value(style);
+	if (id.isEmpty() || !m_presetOrder.contains(id) || styleOf(id) != style) {
+		id.clear();
+		for (const QString &p : std::as_const(m_presetOrder))
+			if (styleOf(p) == style) {
+				id = p;
+				break;
+			}
+	}
+	if (id.isEmpty())
+		return;
 	holdPreset(id);
 	refreshChrome();
 	if (onPreset)
@@ -1671,6 +1713,11 @@ void RcPanel::rebuildPatch(const QJsonArray &uniforms)
 
 /* ------------------------------------------------------------------------------------------------- menu */
 
+bool RcPanel::menuRowIsHeader(int row) const
+{
+	return row >= 0 && row < m_menuRows.size() && m_menuRows[row].header;
+}
+
 QStringList RcPanel::menuItems() const
 {
 	QStringList out;
@@ -1703,16 +1750,24 @@ void RcPanel::rebuildMenuRows()
 	m_menuRows.clear();
 	switch (m_menu) {
 	case MenuPresets:
-		for (bool user : {true, false}) {
-			bool any = false;
+		/* one section per style, in ◀ ▶ order: its shipped looks, then yours. The style's name heads it
+		 * (its plain-named shipped preset, else the patch file's). */
+		for (const QString &style : styles()) {
+			QString head;
 			for (const QString &id : std::as_const(m_presetOrder)) {
-				if (m_presetUser.value(id) != user)
-					continue;
-				if (!any)
-					m_menuRows.append({user ? QStringLiteral("YOURS") : QStringLiteral("SHIPPED"), QString(), true, false});
-				any = true;
-				m_menuRows.append({m_presetNames.value(id), id, false, user});
+				const QString n = m_presetNames.value(id);
+				if (styleOf(id) == style && !m_presetUser.value(id) && !n.contains(QStringLiteral(" — "))) {
+					head = n;
+					break;
+				}
 			}
+			if (head.isEmpty())
+				head = m_presetPatch.values().contains(style) ? patchDisplayName(style) : m_presetNames.value(style);
+			m_menuRows.append({head.toUpper(), QString(), true, false});
+			for (bool user : {false, true})
+				for (const QString &id : std::as_const(m_presetOrder))
+					if (styleOf(id) == style && m_presetUser.value(id) == user)
+						m_menuRows.append({m_presetNames.value(id), id, false, user});
 		}
 		break;
 	case MenuSources:
