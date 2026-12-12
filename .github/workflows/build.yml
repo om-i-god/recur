@@ -191,6 +191,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         if: success() || failure()
+        continue-on-error: true   # a full artifact quota must not stop the release attach below
         with:
           name: recur-windows-x64
           path: recur-windows-x64.zip
@@ -198,6 +199,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         if: always()
+        continue-on-error: true
         with:
           name: frames-windows
           path: |
