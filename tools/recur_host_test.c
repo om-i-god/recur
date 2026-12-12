@@ -1205,7 +1205,9 @@ static int run_patch(const char *name, const char *input, const char *snap, doub
 		snprintf(why, wn, "frames unread or not 1280x720 (%d unread)", unread);
 	else if (f30.sum <= 0 || f120.sum <= 0)
 		snprintf(why, wn, "blank frame (sum30 %ld, sum120 %ld)", f30.sum, f120.sum);
-	else if (frame_diff_pct(&f30, &f120) <= 1.0)
+	/* a software GPU takes big uneven steps, and a thin-line patch (harmonograph) changes well under 1 % of
+	 * the frame there (0.78-0.87 % seen); 0.25 % still catches a frozen picture, which reads 0 */
+	else if (frame_diff_pct(&f30, &f120) <= (software_gpu() ? 0.25 : 1.0))
 		snprintf(why, wn, "frames 30 and 120 barely differ (%.3f%% of max)", frame_diff_pct(&f30, &f120));
 	else if (*mean_ms > PATCH_BUDGET_MS && !getenv("RECUR_NO_BUDGET")) {
 		snprintf(why, wn, "mean frame %.2f ms (median %.2f) over the %.1f ms budget", *mean_ms, *median_ms,
