@@ -109,20 +109,25 @@ vec3 ca_floor(vec2 uv, float asp)
 	float hue = poolPalette - 0.02 + (h - 0.5) * 0.08 * tileVariety;
 	float val = 0.82 + 0.18 * h * tileVariety;
 	float sat = 0.78 + 0.2 * ca_hash(cell + 3.7) * tileVariety;
-	// the lane stripe: a band of deep-blue tiles with a T at the end
+	// the lane stripe: a solid band of deep-blue tiles a few tiles wide (its grout dark too, so it
+	// reads as one continuous painted-in stripe), ending in a T toward the left wall
 	float lane = 0.0;
 	if (laneStripe > 0.5) {
-		float ly = floor(n * 0.5);
-		float lx0 = floor(n * asp * 0.15);
-		lane = step(abs(cell.y - ly), 0.5 + floor(n * 0.025)) * step(lx0, cell.x);
-		lane = max(lane, step(abs(cell.x - lx0), 0.5) * step(abs(cell.y - ly), floor(n * 0.12)));
+		float hw = max(1.0, floor(n * 0.045)); // half-width in tiles beyond the centre row
+		float ly = floor(n * 0.56);
+		float lx0 = floor(n * asp * 0.14);
+		float tw = hw + floor(n * 0.2); // the T bar's half length
+		lane = step(abs(cell.y - ly), hw) * step(lx0 - hw, cell.x);
+		lane = max(lane, step(abs(cell.x - lx0), hw) * step(abs(cell.y - ly), tw));
 	}
-	vec3 tile = hsv2rgb(vec3(fract(hue + 0.08 * lane), mix(sat, 0.95, lane), mix(val, 0.45, lane)));
+	vec3 tile = hsv2rgb(vec3(mix(fract(hue), 0.64, 0.6 * lane), mix(sat, 0.9, lane), mix(val, 0.42 + 0.06 * h, lane)));
 	// glossy bevel on every tile, grout between
 	float edge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
 	float bevel = smoothstep(0.0, 0.18, edge);
 	tile *= 0.85 + 0.15 * bevel + 0.12 * (1.0 - f.y) * bevel;
 	vec3 grout = hsv2rgb(vec3(fract(poolPalette + 0.02), 0.35, 0.95));
+	vec3 laneGrout = hsv2rgb(vec3(mix(fract(poolPalette), 0.64, 0.6), 0.6, 0.55));
+		grout = mix(grout, laneGrout, lane);
 	vec3 c = mix(grout, tile, smoothstep(0.03, 0.07, edge));
 	vec4 inp = input(uv);
 	c = mix(c, inp.rgb, inputMix * inp.a);
