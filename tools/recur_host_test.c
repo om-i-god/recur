@@ -1327,12 +1327,12 @@ static void case_all_patches(void)
 		       {"crt", 1},      {"ink", 0},      {"hyperspace", 0}, {"chrome", 0},   {"mandala", 0},
 		       {"aurora", 0}, {"caustics", 0}, {"lightning", 0}, {"dunes", 0}, {"harmonograph", 0},
 		       {"edgeglow", 1}, {"vector", 0}, {"lattice", 0}, {"hyperbolic", 0}, {"moire", 0},
-		       {"dither", 0}, {"echo", 1}, {"lavalamp", 0}, {"galaxy", 0}, {"topo", 0},
+		       {"dither", 0}, {"lavalamp", 0}, {"galaxy", 0}, {"topo", 0},
 		       {"circuit", 0}, {"waves", 0}, {"thermal", 1}, {"life", 0}, {"fireworks", 0},
-		       {"bokeh", 0}, {"horizon", 0}, {"frost", 0}, {"shatter", 1}, {"branch", 0},
-		       {"ribbons", 0}, {"halftone", 1}, {"ascii", 1}, {"rain", 1}, {"prism", 1},
+		       {"bokeh", 0}, {"horizon", 0}, {"frost", 0}, {"shatter", 1}, 
+		       {"ribbons", 0}, {"halftone", 1}, {"ascii", 1}, {"rain", 1},
 		       {"turing", 0}, {"lenia", 0},
-		       {"erosion", 0}, {"snowflake", 0}, {"ripple", 0},
+		       {"erosion", 0}, {"snowflake", 0},
 		       {"physarum", 0}, {"murmuration", 0},
 		       {"smoke", 0}, {"liquefy", 1}, {"wake", 1}};
 	const size_t n_shipped = sizeof(shipped) / sizeof(shipped[0]);

@@ -1662,7 +1662,7 @@ void look(const QList<QByteArray> &all, const QByteArray &kali, const QByteArray
 /* docs/dock.png: the five pages and the preset menu at the 480 px dock width, 3 + 3 on the dark neutral
  * (MOD from the routed fixture) */
 /* PAD: the controller drawn live, repainting only itself, and played with the mouse */
-void padPage(const QByteArray &kali)
+void padPage(const QByteArray &kali, const QString &outDir)
 {
 	using P = RcPanel;
 	RcPanel p;
@@ -1755,6 +1755,20 @@ void padPage(const QByteArray &kali)
 		if (p.padControlRect(k).isEmpty())
 			missing += QString::number(k) + QLatin1Char(' ');
 	check(missing.isEmpty(), "pad_every_control_drawn", missing);
+
+	/* Select + Start handed the pad to Text Animation: the footer says what works, the strip says TEXT */
+	p.setPad(true, false);
+	p.setPadView(rcpad::View());
+	QApplication::processEvents();
+	const QImage before = p.grab().toImage();
+	p.setPadText(true);
+	QApplication::processEvents();
+	const QImage after = p.grab().toImage();
+	check(p.padFooter().startsWith(QLatin1String("TEXT:")), "pad_text_footer", p.padFooter());
+	check(before != after, "pad_text_badge_drawn");
+	after.save(QStringLiteral("%1/pad_text_320.png").arg(outDir));
+	p.setPadText(false);
+	check(!p.padFooter().startsWith(QLatin1String("TEXT:")), "pad_text_footer_clears", p.padFooter());
 	(void)virts;
 }
 
@@ -1829,7 +1843,7 @@ int main(int argc, char **argv)
 	if (!kali.isEmpty() && !plasma.isEmpty() && !user.isEmpty()) {
 		interact(kali, plasma, user);
 		handheld(kali, user);
-		padPage(kali);
+		padPage(kali, out);
 		menus(kali, user);
 		const QByteArray mod = readFile(fixtures + QStringLiteral("/mod.json"));
 		check(!mod.isEmpty(), "mod_fixture_found");

@@ -14,6 +14,10 @@
  * - The dock's PAD page shows view() (sticks, triggers, held buttons; onView when it moved) and plays the
  *   same source with the mouse: press() is a button as the pad's, setVirtual() holds a stick or trigger
  *   (it overrides the pad's for that stick / adds to its trigger) until it is set back to rest.
+ * - Select + Start together hands the pad to Text Animation (textTarget names that source; nothing happens
+ *   without one) and back. In text mode the D-pad steps its styles (◀ ▶) and presets (▲ ▼) through its
+ *   st_cue proc, every other control is ignored and the Recur source is sent `{}` (its bends glide home).
+ *   On their own, Select and Start act on release (rc_pad_chord). A disconnect returns the pad to Recur.
  * Built without SDL (RECUR_HAVE_SDL undefined) it does nothing. */
 #pragma once
 
@@ -22,6 +26,10 @@
 #include <QtCore/QTimer>
 
 #include "dock/rc_pad_view.h"
+
+extern "C" {
+#include "core/rc_pad.h"
+}
 
 #include <functional>
 
@@ -48,6 +56,12 @@ public:
 	 * held bits show the button under the mouse. All at rest ends it. */
 	void setVirtual(const rcpad::View &v, bool lStick, bool rStick);
 
+	/* the pad plays Text Animation (Select + Start) */
+	bool textMode() const { return m_text; }
+	/* the Text Animation source text mode plays ("" = none: Select + Start stays with Recur) */
+	std::function<QString()> textTarget;
+	std::function<void(bool text)> onTextMode;
+
 	std::function<void(bool connected)> onConnected;
 	std::function<void()> onView;
 	std::function<void(bool active)> onActivity;
@@ -67,10 +81,12 @@ private:
 	void call(const char *proc, const std::function<void(void *cd)> &fill = nullptr);
 	bool targetFrozen();
 	void setActive(bool on);
+	void setText(bool on);
+	void cueText(const char *what);
 
 	std::function<QString()> m_target;
 	QTimer m_timer;
-	bool m_down = false, m_connected = false, m_active = false;
+	bool m_down = false, m_connected = false, m_active = false, m_text = false;
 	rcpad::View m_view, m_virt;
 	bool m_virtL = false, m_virtR = false;
 	unsigned m_padHeld = 0; /* buttons held on the pad (from SDL's events) */
@@ -81,6 +97,7 @@ private:
 	bool m_sdl = false;
 	bool m_smear = false, m_flash = false;
 	int m_pair = 0;
+	rc_pad_chord m_chord = {}; /* Select + Start */
 	QString m_sentTo;      /* the source the last payload went to */
 	QByteArray m_lastSent; /* that payload ("{}" = at rest) */
 #endif

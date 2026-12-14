@@ -35,3 +35,15 @@ const char *rc_pad_step_preset(const rc_pad_preset *l, int n, const char *cur_pa
 /* ◀▶: the patch (style) after/before cur_patch in alphabetical order among patches with >= 1 preset
  * (wrapping); an unknown/NULL cur_patch gives the first; NULL for an empty list. */
 const char *rc_pad_step_patch(const rc_pad_preset *l, int n, const char *cur_patch, int dir);
+
+/* Select + Start pressed together hands the controller between Recur and Text Animation. On their own,
+ * Select and Start act on release, and only when the other was not pressed while they were held. */
+typedef struct {
+	unsigned char held[2]; /* RC_CHORD_SELECT, RC_CHORD_START */
+	unsigned char chorded; /* a chord happened since both were last up */
+} rc_pad_chord;
+enum { RC_CHORD_SELECT = 0, RC_CHORD_START = 1 };
+/* a press: 1 when it completes the chord (hand the controller over now) */
+int rc_pad_chord_down(rc_pad_chord *c, int which);
+/* a release: 1 when that button's own job should run (a tap, not part of a chord) */
+int rc_pad_chord_up(rc_pad_chord *c, int which);

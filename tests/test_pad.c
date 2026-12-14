@@ -153,8 +153,39 @@ static void step_patch_unknown(void)
 	CHECK(same(rc_pad_step_patch(one, 2, "only", 1), "only"), "one patch stays");
 }
 
+static void chord_taps_fire_on_release(void)
+{
+	rc_pad_chord c = {0};
+	CHECK(rc_pad_chord_down(&c, RC_CHORD_SELECT) == 0, "select press is not a chord");
+	CHECK(rc_pad_chord_up(&c, RC_CHORD_SELECT) == 1, "select tap acts on release");
+	CHECK(rc_pad_chord_down(&c, RC_CHORD_START) == 0, "start press is not a chord");
+	CHECK(rc_pad_chord_up(&c, RC_CHORD_START) == 1, "start tap acts on release");
+	CHECK(rc_pad_chord_up(&c, RC_CHORD_START) == 0, "a release without a press does nothing");
+}
+
+static void chord_toggles_and_swallows(void)
+{
+	rc_pad_chord c = {0};
+	CHECK(rc_pad_chord_down(&c, RC_CHORD_SELECT) == 0, "first of the pair");
+	CHECK(rc_pad_chord_down(&c, RC_CHORD_START) == 1, "second completes the chord");
+	CHECK(rc_pad_chord_up(&c, RC_CHORD_SELECT) == 0, "select after a chord does not act");
+	CHECK(rc_pad_chord_up(&c, RC_CHORD_START) == 0, "start after a chord does not act");
+	/* the other order, and a second press while one is still held toggles again */
+	CHECK(rc_pad_chord_down(&c, RC_CHORD_START) == 0, "start first");
+	CHECK(rc_pad_chord_down(&c, RC_CHORD_SELECT) == 1, "select completes it");
+	CHECK(rc_pad_chord_up(&c, RC_CHORD_SELECT) == 0, "swallowed");
+	CHECK(rc_pad_chord_down(&c, RC_CHORD_SELECT) == 1, "again while start is held");
+	CHECK(rc_pad_chord_up(&c, RC_CHORD_SELECT) == 0, "swallowed");
+	CHECK(rc_pad_chord_up(&c, RC_CHORD_START) == 0, "start held through chords does not act");
+	/* all up: taps work again */
+	CHECK(rc_pad_chord_down(&c, RC_CHORD_SELECT) == 0 && rc_pad_chord_up(&c, RC_CHORD_SELECT) == 1,
+	      "a tap after the chord acts");
+}
+
 int main(void)
 {
+	chord_taps_fire_on_release();
+	chord_toggles_and_swallows();
 	shape_deadzone();
 	follow_spring_back();
 	env_attack_release();

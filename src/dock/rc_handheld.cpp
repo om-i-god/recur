@@ -572,6 +572,11 @@ void drawStrip(QImage &im, const Chrome &c)
 				if (glyph[y][x] != ' ')
 					put(im, r.left() + x, r.top() + y, glyph[y][x] == 'o' ? dot : body);
 		roX = r.left();
+		if (c.padText) { /* Select + Start handed it to Text Animation */
+			const QString t = QStringLiteral("TEXT");
+			roX = r.left() - 3 - rcpx::textWidth(Font::Small, t);
+			rcpx::drawText(im, roX, 14, Font::Small, t, rcpx::kBezelText);
+		}
 	}
 	if (roX - 5 > srcX)
 		rcpx::drawText(im, srcX, 14, Font::Small, fit(Font::Small, c.source, roX - 5 - srcX), rcpx::kBezelText);

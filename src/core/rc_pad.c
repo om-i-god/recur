@@ -156,3 +156,26 @@ const char *rc_pad_step_patch(const rc_pad_preset *l, int n, const char *cur_pat
 		return prev ? prev : hi;
 	return self;
 }
+
+int rc_pad_chord_down(rc_pad_chord *c, int which)
+{
+	if (which != RC_CHORD_SELECT && which != RC_CHORD_START)
+		return 0;
+	c->held[which] = 1;
+	if (c->held[1 - which]) {
+		c->chorded = 1;
+		return 1;
+	}
+	return 0;
+}
+
+int rc_pad_chord_up(rc_pad_chord *c, int which)
+{
+	if ((which != RC_CHORD_SELECT && which != RC_CHORD_START) || !c->held[which])
+		return 0;
+	c->held[which] = 0;
+	const int tap = !c->chorded;
+	if (!c->held[1 - which])
+		c->chorded = 0;
+	return tap;
+}

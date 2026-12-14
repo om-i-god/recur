@@ -28,6 +28,7 @@ struct Chrome {
 	QString readout;
 	bool ledOn = true;
 	int pad = 0; /* the game controller's glyph in the strip: 0 none, 1 connected, 2 lit (bending) */
+	bool padText = false; /* the controller plays Text Animation: TEXT beside the glyph */
 	int pressed = -1; /* Btn, or -1 */
 	int page = 0, pages = 1;
 	bool noControls = false; /* PATCH: the patch has none */

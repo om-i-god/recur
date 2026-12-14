@@ -293,7 +293,6 @@ wherever the glide has got to.
 | `hyperbolic` | A turning hyperbolic tiling in the Poincaré disk, each ring of tiles a new colour. |
 | `moire` | Ring and line gratings beating against each other into rainbow moiré fans. |
 | `dither` | A chunky pixel landscape in a limited palette, shaded with an ordered dither. |
-| `echo` | Stroboscopic echoes: frozen copies of the picture stamped one after another, each a new colour. Processes the input. |
 | `lavalamp` | Glossy wax blobs rising, merging and pinching apart in a glowing lamp. |
 | `galaxy` | A spiral galaxy turning in a coloured nebula, with dust lanes and star-birth knots. |
 | `topo` | A living topographic map: drifting terrain in bold contour bands. |
@@ -306,17 +305,14 @@ wherever the glide has got to.
 | `horizon` | A neon grid scrolling toward a huge banded sun behind a mountain ridge. |
 | `frost` | Six-armed ice crystals growing in dendrites across a sunset window. |
 | `shatter` | The picture breaking like a pane of glass, its shards slipping and refracting. Processes the input. |
-| `branch` | A recursive tree swaying in the wind, its leaves turning colour and falling. |
 | `ribbons` | Satin ribbons twisting and folding through space, flipping between their two colours. |
 | `halftone` | The picture printed on a risograph: misregistered spot-colour dot screens. Processes the input. |
 | `ascii` | The picture as bright text-mode characters, coloured by the picture. Processes the input. |
 | `rain` | The picture through a rainy window: fogged glass, beads and running drops. Processes the input. |
-| `prism` | The picture split through a turning prism into chromatic ghosts. Processes the input. |
 | `turing` | Multi-scale Turing patterns (McCabe): five activator/inhibitor scales at once grow cells within cells within cells, each scale painting where it wins in its own bold colour. |
 | `lenia` | A continuous cellular automaton (Lenia): soft glowing creatures that glide, wheel, split and die, from five of Chan's species; empty regions hatch newcomers. |
 | `erosion` | A mountain range rained on and carved by water in real time: rivers cut valleys, fill lakes and build deltas, uplift keeps the land from wearing flat; kicks burst storms. |
 | `snowflake` | Snow crystals grown on a hexagonal lattice (Reiter's model): plates, stars or ferns, one big or several, rendered as refracting prismatic glass; they melt and regrow; kicks puff vapour. |
-| `ripple` | A wave tank: dippers, pebbles (on the drum hits) and rain send waves through lenses and slits, lighting caustics on a coloured pool floor. |
 | `physarum` | A slime mould of tens of thousands of agents in three species, sniffing and following their own trails into glowing veined networks that braid, compete and rewire between drifting food. |
 | `murmuration` | A starling flock at dusk, seen as a thin sheet of birds turning in the air: ribbons, teardrops and funnels that pinch into near-black bands where the sheet turns edge-on and thin to a grey haze where it faces you, with turn waves rippling through, over dark hills against a burning sky; a falcon stoops on snares and tears the flock open. |
 | `smoke` | A real fluid smoke tank: wandering emitters breathe hot coloured smoke that rises, rolls into vortices and folds its colours together; kicks puff each emitter. The left stick stirs it. |
@@ -326,11 +322,11 @@ wherever the glide has got to.
 Every patch looks complete without an input. **Input Mix** brings an input into any patch in that
 patch's own way, as its header comment describes (shown through the fringes in `plasma`, sowing growth
 in `reaction`, and so on); in `mirror` it mixes the kaleidoscoped input into the trails. `datamosh`,
-`slitscan`, `pixelsort`, `crt`, `edgeglow`, `echo`, `thermal`, `shatter`, `halftone`, `ascii`, `rain`,
-`prism`, `liquefy` and `wake` process the input itself: their **Input Feed** control (1 by default) puts the picked
+`slitscan`, `pixelsort`, `crt`, `edgeglow`, `thermal`, `shatter`, `halftone`, `ascii`, `rain`,
+`liquefy` and `wake` process the input itself: their **Input Feed** control (1 by default) puts the picked
 input into the effect at once, and **Input Mix** lays the clean, unprocessed input back over the
 result (in the newer ones on a square-law curve, so halfway brings back a quarter of the clean
-picture; in `edgeglow`, `echo` and `rain` it comes up underneath the lines, copies and drops).
+picture; in `edgeglow` and `rain` it comes up underneath the lines and drops).
 
 A few patches temper the core Zoom and Rotate so their structure holds together, and give you a
 control for how much: **Zoom Pull** in `marble`, `cells`, `flame` and `datamosh`, **Core Drift

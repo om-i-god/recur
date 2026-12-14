@@ -56,6 +56,9 @@ public:
 	 * SMEAR/FLASH off rest) or while the state's "pad" reports a bend; on MACRO the right stick's pair is
 	 * marked while one is connected. The state's bends show as second ticks and `frozen` as FRZ either way. */
 	void setPad(bool connected, bool active);
+	/* the controller plays Text Animation (Select + Start): TEXT in the strip, the PAD footer says what works */
+	void setPadText(bool text);
+	bool padText() const { return m_padText; }
 	bool padConnected() const { return m_padConnected; }
 	bool padLit() const { return m_padConnected && (m_padActive || !m_padBend.isEmpty()); }
 	/* the state reports a non-zero bend (the dock polls faster while it does) */
@@ -344,7 +347,7 @@ private:
 	double m_gpuMs = 0;
 	bool m_lagging = false;
 	/* the game controller */
-	bool m_padConnected = false, m_padActive = false, m_frozen = false;
+	bool m_padConnected = false, m_padActive = false, m_frozen = false, m_padText = false;
 	int m_padPair = 0;
 	QHash<QString, double> m_padBend; /* non-zero bends from the state, by settings key */
 	rcpad::View m_padView;

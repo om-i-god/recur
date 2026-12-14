@@ -262,6 +262,12 @@ public:
 		if (active && m_poll.isActive())
 			glide();
 	}
+	/* the controller plays Text Animation (Select + Start): the strip and the PAD page say so */
+	void setPadText(bool text)
+	{
+		if (!m_down)
+			m_panel->setPadText(text);
+	}
 	/* the PAD page: the controller's view and name in, the page's mouse out to the glue */
 	void attachPad(RcGamepad *pad)
 	{
@@ -1077,11 +1083,49 @@ QString pad_target()
 	return pick;
 }
 
+/* the Text Animation source the controller's text mode plays: the first in the scene on air (its groups
+ * included), else the first one showing anywhere (a nested scene), else none */
+bool text_item_cb(obs_scene_t *, obs_sceneitem_t *item, void *param)
+{
+	auto *found = static_cast<QString *>(param);
+	if (obs_sceneitem_is_group(item))
+		obs_sceneitem_group_enum_items(item, text_item_cb, param);
+	obs_source_t *s = obs_sceneitem_get_source(item);
+	if (found->isEmpty() && s && !strcmp(obs_source_get_id(s), "text_animation_source") && obs_sceneitem_visible(item))
+		*found = QString::fromUtf8(obs_source_get_uuid(s));
+	return found->isEmpty();
+}
+
+QString text_target()
+{
+	QString found;
+	if (obs_source_t *scene = obs_frontend_get_current_scene()) { /* the program scene, Studio Mode or not */
+		if (obs_scene_t *sc = obs_scene_from_source(scene))
+			obs_scene_enum_items(sc, text_item_cb, &found);
+		obs_source_release(scene);
+	}
+	if (found.isEmpty())
+		obs_enum_sources(
+			[](void *param, obs_source_t *s) {
+				auto *f = static_cast<QString *>(param);
+				if (!strcmp(obs_source_get_id(s), "text_animation_source") && obs_source_showing(s))
+					*f = QString::fromUtf8(obs_source_get_uuid(s));
+				return f->isEmpty();
+			},
+			&found);
+	return found;
+}
+
 void make_pad()
 {
 	if (g_pad)
 		return;
 	g_pad = new RcGamepad(pad_target);
+	g_pad->textTarget = text_target;
+	g_pad->onTextMode = [](bool text) {
+		if (g_widget)
+			g_widget->setPadText(text);
+	};
 	g_pad->onConnected = [](bool on) {
 		if (g_widget) {
 			g_widget->setPad(on, g_pad && g_pad->active());
@@ -1103,6 +1147,7 @@ void make_pad()
 	};
 	if (g_widget) {
 		g_widget->setPad(g_pad->connected(), g_pad->active());
+		g_widget->setPadText(g_pad->textMode());
 		g_widget->attachPad(g_pad);
 	}
 }

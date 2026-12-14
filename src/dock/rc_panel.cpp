@@ -803,6 +803,7 @@ void RcPanel::refreshChrome()
 	c.readout = readoutText();
 	c.ledOn = m_ledOn;
 	c.pad = !m_padConnected ? 0 : padLit() ? 2 : 1;
+	c.padText = m_padConnected && m_padText;
 	c.pressed = m_pressed;
 	c.page = m_page;
 	c.pages = patchPages();
@@ -1102,6 +1103,15 @@ void RcPanel::setPad(bool connected, bool active)
 	refreshPad();
 }
 
+void RcPanel::setPadText(bool text)
+{
+	if (text == m_padText)
+		return;
+	m_padText = text;
+	refreshChrome();
+	refreshPad();
+}
+
 /* the state's "pad": bends per core key, freeze, the right stick's macro pair */
 void RcPanel::applyPad(const QJsonObject &st)
 {
@@ -1143,8 +1153,8 @@ const char *padWhat(int c)
 	case rcpad::B: return "B: BACK TO THE PRESET";
 	case rcpad::X: return "X: FREEZE ON / OFF";
 	case rcpad::Y: return "Y: HUE KICK";
-	case rcpad::Select: return "SELECT: SHUFFLE";
-	case rcpad::Start: return "START: KEEP EVERY BEND";
+	case rcpad::Select: return "SELECT: SHUFFLE. +START = TEXT";
+	case rcpad::Start: return "START: KEEP ALL. +SELECT = TEXT";
 	case rcpad::LStick: return "L STICK: ZOOM + TURN. CLICK KEEPS";
 	case rcpad::RStick: return "R STICK: MACRO PAIR. CLICK KEEPS";
 	case rcpad::L: return "L: PREVIOUS VARIATION";
@@ -1167,8 +1177,8 @@ QString padTip(int c)
 	case rcpad::B: return T_("Dock.PadB", "B: back to the preset as saved");
 	case rcpad::X: return T_("Dock.PadX", "X: freeze the picture, again to let go");
 	case rcpad::Y: return T_("Dock.PadY", "Y: hue kick (a quarter turn of colour that eases back)");
-	case rcpad::Select: return T_("Dock.PadSelect", "SELECT: shuffle the patch's controls");
-	case rcpad::Start: return T_("Dock.PadStart", "START: keep every bend as the new values");
+	case rcpad::Select: return T_("Dock.PadSelect", "SELECT: shuffle the patch's controls (on release). With START: the controller plays Text Animation");
+	case rcpad::Start: return T_("Dock.PadStart", "START: keep every bend as the new values (on release). With SELECT: the controller plays Text Animation");
 	case rcpad::LStick:
 		return T_("Dock.PadLStick", "Left stick: up/down zoom, left/right turn; springs back. Drag it here; click it to keep the bend");
 	case rcpad::RStick:
@@ -1190,6 +1200,8 @@ QString padTip(int c)
 
 QString RcPanel::padFooter() const
 {
+	if (m_padText && m_padConnected)
+		return QStringLiteral("TEXT: ◀▶ STYLE ▲▼ PRESET");
 	if (const char *w = padWhat(m_padLast))
 		return QLatin1String(w);
 	return m_padConnected ? QStringLiteral("PRESS A BUTTON TO SEE ITS JOB") : QStringLiteral("NO PAD: CLICK AND DRAG TO PLAY");
