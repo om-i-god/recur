@@ -9,12 +9,18 @@
 // glow and every bolt, broken by ripples.
 // The feedback buffer holds only the bolts' light: each frame keeps a softly widened copy of the
 // last, with the channels outside the afterglow colour fading faster, which is what tints the
-// ghosts. The storm sky and hills are drawn under it in the output.
+// ghosts. The storm sky and hills are drawn under it in the output; the deck's shape and
+// lighting come from a third-size state buffer (deck), upsampled, since the cloud is soft.
 // Core controls: Zoom / Rotate pull and turn the afterimages, Decay sets how long they last,
 // Hue Shift turns them as they fade, Input Mix shows the input as the storm sky, lit by the
 // flashes.
 // Macros: 1 strike rate (bolts and sheet flashes), 2 branching, 3 jaggedness, 4 bolt colour, 5 afterglow colour,
 // 6 afterglow length, 7 bolt width, 8 cloud glow.
+
+// The cloud deck is soft, so its shape and lighting are worked out on a third-size buffer each
+// tick (deck below) and smoothly upsampled; the flashes' colour is added at full size.
+// @state deck 0.33
+// @step deckStep -> deck
 
 // @group Storm
 uniform float strikeRate = 0.5; // @range 0 1 @macro 1 @label "Strike Rate"
@@ -86,6 +92,9 @@ float lt_bolt(vec2 p, float seed, float asp)
 	float y0 = -0.05;
 	float span = e.z - y0;
 	float s = clamp((p.y - y0) / span, 0.0, 1.0);
+	// nothing of this bolt (its jags, branches or glow) reaches this far: skip the work
+	if (p.y > e.z + 0.12 || abs(p.x - mix(e.x, e.y, s)) > 1.05)
+		return 0.0;
 	float ds = 0.004;
 	float x = mix(e.x, e.y, s) + lt_jag(s, seed);
 	float xn = mix(e.x, e.y, s + ds) + lt_jag(s + ds, seed);
@@ -102,12 +111,12 @@ float lt_bolt(vec2 p, float seed, float asp)
 			break;
 		float sb = 0.12 + 0.55 * hb;
 		float by0 = y0 + sb * span;
-		float bx0 = mix(e.x, e.y, sb) + lt_jag(sb, seed);
 		float blen = (0.15 + 0.3 * lt_hash(vec2(seed + fb, 8.0))) * (0.6 + 0.6 * branching);
-		float side = lt_hash(vec2(seed + fb, 9.0)) > 0.5 ? 1.0 : -1.0;
 		float u = (p.y - by0) / blen;
 		if (u < -0.02 || u > 1.02)
 			continue;
+		float bx0 = mix(e.x, e.y, sb) + lt_jag(sb, seed);
+		float side = lt_hash(vec2(seed + fb, 9.0)) > 0.5 ? 1.0 : -1.0;
 		float bseed = seed + fb * 17.0 + 4.0;
 		float bx = bx0 + side * u * blen * (0.6 + 0.8 * hb) + lt_jag(u * 0.7, bseed) * 0.6 * u;
 		float bxn = bx0 + side * (u + 0.01) * blen * (0.6 + 0.8 * hb) + lt_jag((u + 0.01) * 0.7, bseed) * 0.6 * (u + 0.01);
@@ -151,6 +160,26 @@ float lt_cloud(vec2 p, float t, float base, float fine)
 	vec2 q = p * vec2(3.0, 3.9) + vec2(t * 2.0, 0.0);
 	float n = noise(q) * 0.5 + noise(q * 2.03 + vec2(-t * 2.5, 1.7)) * 0.27 + noise(q * 4.1 + vec2(t * 3.5, 3.1)) * 0.15;
 	return n - 0.5 + (base - p.y) * 2.4;
+}
+
+// the deck's shape and how it takes the light, per texel of the deck buffer: r = coverage (soft,
+// wispy edges), g = underside (faces turned down to the glow), b = thinness, a = height in the
+// deck (0 at its crown, 1 at its base)
+vec4 deckStep(vec2 uv)
+{
+	float asp = deckSize.x / deckSize.y;
+	vec2 p = vec2(uv.x * asp, uv.y);
+	if (uv.y > 0.76)
+		return vec4(0.0, 0.0, 1.0, 1.0);
+	float t = iTime * (0.02 + 0.12 * cloudSpeed);
+	float base = lt_base(p.x, t);
+	float D = lt_cloud(p, t, base, 1.0);
+	float Dd = lt_cloud(p + vec2(0.0, 0.025), t, base, 0.0);
+	float under = clamp((D - Dd) * 5.0 + 0.05, 0.0, 1.0);
+	float alpha = smoothstep(0.0, 0.16, D);
+	float low = smoothstep(base - 0.45, base, p.y);
+	float thin = 1.0 - smoothstep(0.0, 0.7, D);
+	return vec4(alpha, under, thin, low);
 }
 
 vec4 generate(vec2 uv)
@@ -232,37 +261,40 @@ vec4 output(vec2 uv)
 	c = mix(c, inp.rgb, inputMix * inp.a);
 	c += lit * 0.25 * smoothstep(0.3, 0.9, uv.y);
 	// rain curtains slanting down from the deck, brightest where something lights them
-	float slant = p.x + p.y * 0.18;
-	float band = smoothstep(0.1, 0.9, 0.5 + 0.3 * sin(slant * 5.1 + t * 3.0) + 0.2 * sin(slant * 11.7 - t * 2.0));
-	float streak = noise(vec2(slant * 170.0, p.y * 2.5 - iTime * 9.0));
-	streak = smoothstep(0.45, 0.95, streak);
-	float rain = band * smoothstep(0.4, 0.6, uv.y) * smoothstep(0.95, 0.7, uv.y);
-	vec3 rainCol = skyLow * (0.3 + 0.3 * cloudGlow) + lit * 0.5;
-	c += rainCol * rain * (0.2 + 0.8 * streak) * 0.6;
+	if (uv.y > 0.4 && uv.y < 0.95) {
+		float slant = p.x + p.y * 0.18;
+		float band = smoothstep(0.1, 0.9, 0.5 + 0.3 * sin(slant * 5.1 + t * 3.0) + 0.2 * sin(slant * 11.7 - t * 2.0));
+		float streak = noise(vec2(slant * 170.0, p.y * 2.5 - iTime * 9.0));
+		streak = smoothstep(0.45, 0.95, streak);
+		float rain = band * smoothstep(0.4, 0.6, uv.y) * smoothstep(0.95, 0.7, uv.y);
+		vec3 rainCol = skyLow * (0.3 + 0.3 * cloudGlow) + lit * 0.5;
+		c += rainCol * rain * (0.2 + 0.8 * streak) * 0.6;
+	}
 	// the cloud deck: a billowing cumulonimbus volume, dark on top, its rounded undersides lit by
 	// the horizon glow, fraying into wisps at its base, lit through by every flash
-	float base = lt_base(p.x, t);
-	float D = lt_cloud(p, t, base, 1.0);
-	float Dd = lt_cloud(p + vec2(0.0, 0.025), t, base, 0.0);
-	// a face whose cloud thins out just below it is a rounded underside, turned to the glow
-	float under = clamp((D - Dd) * 5.0 + 0.05, 0.0, 1.0);
-	float alpha = smoothstep(0.0, 0.16, D); // wispy, soft edges
-	float dn = clamp(D, 0.0, 1.0);
-	float low = smoothstep(base - 0.45, base, p.y); // 0 high in the deck, 1 at its base
-	// thick cores and the deck's crown are dark; thinner cloud is lighter, so the billows read in depth
-	float thin = 1.0 - smoothstep(0.0, 0.7, D);
-	vec3 body = hsv2rgb(vec3(fract(skyHue - 0.03 + 0.05 * low), 0.75, 0.06 + 0.1 * low + 0.16 * thin));
-	vec3 glowCol = hsv2rgb(vec3(fract(skyHue + 0.13), 0.7, 1.0)) * (0.45 + 0.6 * cloudGlow);
-	vec3 cl = body + glowCol * (under * (0.12 + 0.88 * low) * 0.85 + thin * thin * low * 0.25);
-	// light scattered through the cloud: soft and wide, strongest through thinner cloud
-	cl += lit * (0.45 + 0.6 * thin) * (0.6 + 0.7 * under);
-	c = mix(c, cl, alpha);
+	float alpha = 0.0;
+	float dn = 0.0;
+	if (uv.y < 0.76) {
+		vec4 dk = deck(uv);
+		alpha = dk.r;
+		float under = dk.g; // a face whose cloud thins out just below it is a rounded underside
+		float thin = dk.b;
+		float low = dk.a;
+		dn = 1.0 - thin;
+		// thick cores and the deck's crown are dark; thinner cloud is lighter, so the billows read in depth
+		vec3 body = hsv2rgb(vec3(fract(skyHue - 0.03 + 0.05 * low), 0.75, 0.06 + 0.1 * low + 0.16 * thin));
+		vec3 glowCol = hsv2rgb(vec3(fract(skyHue + 0.13), 0.7, 1.0)) * (0.45 + 0.6 * cloudGlow);
+		vec3 cl = body + glowCol * (under * (0.12 + 0.88 * low) * 0.85 + thin * thin * low * 0.25);
+		// light scattered through the cloud: soft and wide, strongest through thinner cloud
+		cl += lit * (0.45 + 0.6 * thin) * (0.6 + 0.7 * under);
+		c = mix(c, cl, alpha);
+	}
 	// the bolts and their afterimages
 	vec3 l = prev(uv).rgb;
 	c += l * (1.0 - 0.5 * alpha * dn);
 	// the land: a far mountain ridge in the haze, a near ridge with a ragged line of pines, and a
 	// flooded field in front that mirrors the sky glow and every bolt
-	if (hills > 0.5) {
+	if (hills > 0.5 && uv.y > 0.67) {
 		float wl = 0.875; // the waterline
 		// far ridge: peaked, catching the glow along its crest
 		float fr = 1.0 - abs(noise(vec2(p.x * 3.0, 1.0)) * 2.0 - 1.0);
