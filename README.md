@@ -315,7 +315,7 @@ wherever the glide has got to.
 | `mandala` | A breathing radial ornament of petal rings on a sunburst ground. |
 | `aurora` | Rippling curtains of the northern lights over a starfield, a dark ridge and a lake. |
 | `caustics` | A sunny pool floor: turquoise tiles under a swimming web of bright caustic light. |
-| `lightning` | A night storm: branching bolts crack down and burn glowing afterimages into the sky. |
+| `lightning` | A night storm over mountains: billowing clouds lit from within, rain curtains, and branching bolts that flood the deck with light and flash in a flooded field below. |
 | `dunes` | Ranks of wind-carved dunes under a low sun, sand streaming off the crests. |
 | `harmonograph` | A neon pendulum pen drawing looping figures that spiral inward as the swing dies. |
 | `edgeglow` | Every edge of the picture traced in neon, streaming off into rainbow outlines. Processes the input. |
@@ -349,6 +349,16 @@ wherever the glide has got to.
 | `smoke` | A real fluid smoke tank: wandering emitters breathe hot coloured smoke that rises, rolls into vortices and folds its colours together; kicks puff each emitter. The left stick stirs it. |
 | `liquefy` | The input poured into a fluid as its dye: the picture slumps into drips, curls and pools under its own weight while the live input keeps flowing back in. Processes the input. |
 | `wake` | Motion in the input pushes a fluid: wave a hand and coloured smoke curls off behind it, coloured by the direction it was pushed. Processes the input. |
+| `stainedglass` | Three pointed cathedral windows of jewel glass in bevelled lead, with rosette medallions and pearl borders; a moving sun and drifting clouds make the panes blaze and dim while light shafts stream into the room. |
+| `oilslick` | An oil film spreading over dark wet asphalt at night in the true thin-film colour sequence (silver, gold, magenta, peacock blue, green), flowing and folding into marbled bands under street-light reflections. |
+| `ferrofluid` | A studio shot of glossy black magnetic liquid rising into a crown of sharp spikes that ripple, pulse and lean as the field swings, under crisp coloured rim lights on a vivid backdrop. |
+| `guilloche` | Engraved banknote line-work: a great rosette of interlaced line families with two medallions and borders over a wavy security ground, in luminous iris or two-tone foil inks; the bands turn, breathe and morph. |
+| `cymatics` | A vibrating plate from above: sand hops off the moving parts and heaps into thick bright ridges along the still lines of symmetric figures; every few seconds the mode changes and the sand streams into the new figure. |
+| `paperlayers` | A cut-paper diorama landscape: a paper sun or moon, peaks, ranges, pine ridges and a grass fringe, each sheet a bold colour with fibre texture, lit cut edges and soft shadows, sliding past in parallax. |
+| `soapfilm` | Big soap bubbles drifting over a glowing backdrop, their skins swirling with thin-film colour, drained to black film at the top, with crisp rims, window reflections and refraction. |
+| `neonsign` | A neon emblem on a night brick wall (a sunrise over waves, a palm and moon, or an eye), white-hot tubes with coloured glow spilling over the bricks; the gas buzzes and the accent stutters back on. |
+| `plankton` | A night sea from above whose bioluminescent plankton light up wherever the water is stirred: waves break in ragged glowing lace and manta rays glide through, seen only by the light they stir. |
+| `silk` | Huge slow folds of shot satin filling the frame, rippling in a gentle wind, a clean sheen along each fold and the two-tone colour turning as the folds tilt. |
 
 Every patch looks complete without an input. **Input Mix** brings an input into any patch in that
 patch's own way, as its header comment describes (shown through the fringes in `plasma`, sowing growth

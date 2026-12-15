@@ -1334,7 +1334,9 @@ static void case_all_patches(void)
 		       {"turing", 0}, {"lenia", 0},
 		       {"erosion", 0}, {"snowflake", 0},
 		       {"physarum", 0}, {"murmuration", 0},
-		       {"smoke", 0}, {"liquefy", 1}, {"wake", 1}};
+		       {"smoke", 0}, {"liquefy", 1}, {"wake", 1},
+		       {"stainedglass", 0}, {"oilslick", 0}, {"ferrofluid", 0}, {"guilloche", 0}, {"cymatics", 0},
+		       {"paperlayers", 0}, {"soapfilm", 0}, {"neonsign", 0}, {"plankton", 0}, {"silk", 0}};
 	const size_t n_shipped = sizeof(shipped) / sizeof(shipped[0]);
 	/* RECUR_PATCH_ONLY=<id>[,<id>...]: only those patches (shipped or not); no missing-patch check */
 	const char *only = getenv("RECUR_PATCH_ONLY");
