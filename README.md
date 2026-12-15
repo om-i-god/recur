@@ -6,7 +6,7 @@ the result with sliders, eight macros and editable patch code. It can also pull 
 into the loop, listen to an OBS audio source so the picture moves with the music, and run living
 simulations (fluids, slime moulds, flocks, crystals, eroding mountains) that keep their own state.
 
-![Recur's 60 patches at their defaults, plus the fifteen input-processing patches fed a test picture](docs/contact.png)
+![Recur's 66 patches at their defaults, plus the thirteen input-processing patches fed a test picture](docs/contact.png)
 
 *Every patch at its default preset; the bottom rows run the input-processing patches on a test picture.*
 
@@ -265,11 +265,12 @@ sleep reconnects when you wake it.
 
 ## Presets
 
-A preset is a whole look: a patch plus every knob, macro and patch-control value. Recur ships 216 of
+A preset is a whole look: a patch plus every knob, macro and patch-control value. Recur ships 289 of
 them, at least four per patch, and every patch's defaults are its first preset. Many of them move
 on their own: their LFO routes are part of the preset (see the MOD page).
 
-Every patch also has a **Live** preset (`<patch>-live`, tagged `live`): the patch's default look with
+Every patch except the nine free-running simulations (`smoke`, `physarum`, `lenia`, `turing`, `erosion`,
+`snowflake`, `murmuration`, `liquefy`, `wake`) also has a **Live** preset (`<patch>-live`, tagged `live`): the patch's default look with
 audio routes chosen for it, so it plays along with the music: pick it from the preset menu, or step to it with the controller's L / R. The kick (LOW) pulses
 something bold, such as Zoom, a glow or a size; the snare (MID) bends the structure, such as a twist,
 a fold or a refraction; the hats (HIGH) catch the detail, such as sparkle, glint or grain; and the
