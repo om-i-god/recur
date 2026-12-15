@@ -1088,7 +1088,7 @@ QString pad_target()
 bool text_item_cb(obs_scene_t *, obs_sceneitem_t *item, void *param)
 {
 	auto *found = static_cast<QString *>(param);
-	if (obs_sceneitem_is_group(item))
+	if (obs_sceneitem_is_group(item) && obs_sceneitem_visible(item)) /* a hidden group's are off air */
 		obs_sceneitem_group_enum_items(item, text_item_cb, param);
 	obs_source_t *s = obs_sceneitem_get_source(item);
 	if (found->isEmpty() && s && !strcmp(obs_source_get_id(s), "text_animation_source") && obs_sceneitem_visible(item))

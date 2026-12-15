@@ -174,10 +174,14 @@ is drawn on the output; the dock shows what the controller does.
 | Y (left face button) | **hue kick**: a quarter turn of hue that eases back over about a second |
 | SELECT | **shuffle**: the macros the patch uses glide to random values over a second |
 | START | **keep all**: both sticks' bends become the knobs' values |
+| SELECT + START together | hand the controller to **Text Animation** and back (see below) |
 | Stick click (L3 / R3) | **keep**: that stick's bend becomes the knobs' values |
 
 The face buttons go by position, named as on an SN30 Pro; on a pad with other labels, X is the top
 button, A the right, B the bottom and Y the left.
+
+SELECT and START do their own jobs when you let go of them, so pressing both together never
+shuffles or keeps.
 
 **Bend, spring back, click to keep.** Pushing a stick bends its knobs away from where they are set,
 by up to half their range either way, with fine control near the centre. Let go and the bend glides
@@ -207,6 +211,33 @@ FRZ stays lit while the picture is frozen. The page also plays without a control
 to press it, drag a stick to bend (it springs back when you let go, and a click without dragging is
 the stick's click, keep), and hold the mouse on L2 or R2 for SMEAR or FLASH. Hover any control for a
 longer description. It redraws only while it is shown and something on it moved.
+
+**Playing Text Animation.** With the [Text Animation](https://github.com/om-i-god/text-animation)
+plugin installed, press SELECT + START together and the same controller plays the Text Animation
+source on air: the one in the program scene, else the first one showing. Press them together again to
+come back to Recur. While it plays the text, Recur's bends glide home and its picture carries on by
+itself, and **TEXT** shows beside the pad in the dock's strip. The PAD page relabels every control and
+its bottom line says what each does.
+
+| Control | Does to Text Animation |
+| --- | --- |
+| D-pad ◀ ▶ | previous / next **style** (Auto is one of them) |
+| D-pad ▲ ▼ | previous / next **preset**, going on from the last one picked |
+| L / R | previous / next **phrase** of the lineup |
+| A | **drop now**: a flash and the phrase decoded big |
+| B | **hide** the text (it fades out whole), again to bring it back |
+| X | **hold**: the motion eases to a stop, again to let it go |
+| Y | the colours glide a **quarter turn** round the hue circle, and stay |
+| Left stick ↔ / ↕ | turns the figure by hand / tilts it (the tilt glides home) |
+| Right stick ↔ / ↕ | turns the colours / twists the figure (both glide home) |
+| L2 (hold) | **echo**: colour-cycling trails swell in, and fade when you let go |
+| R2 (hold) | **flash**: the letters glow brighter while held |
+| SELECT | another **style**, picked at random |
+| START | **Auto** on, again to go back to the style it left |
+| Stick click (L3 / R3) | **back to the look**: hold off, text shown, colours home |
+
+Hide and hold stay as you left them when you hand the controller back, so you can hide the text and
+go back to playing Recur. Disconnecting the controller always hands it back to Recur.
 
 **In the dock.** A small pad shows in the bezel strip while a controller is connected, lit while it
 bends something. The readout shows **FRZ** while the picture is frozen (DROP and an over-budget time

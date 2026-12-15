@@ -202,19 +202,38 @@ void RcGamepad::tick()
 	addNum(j, "ly", ly);
 	addNum(j, "rx", rx);
 	addNum(j, "ry", ry);
-	if (m_text) { /* the pad plays Text Animation: Recur's bends glide home and stay there */
-		j = QByteArray("{");
-		m_smear = m_flash = false;
-	}
 	const bool bent = j.size() > 1 || m_smear || m_flash;
 	if (m_smear)
 		j += j.size() > 1 ? ",\"smear\":1" : "\"smear\":1";
 	if (m_flash)
 		j += j.size() > 1 ? ",\"flash\":1" : "\"flash\":1";
-	if (m_pair && !m_text)
+	/* text mode: the sticks and holds go to Text Animation's st_pad (it has no macro pair); Recur's bends glide
+	 * home and stay there */
+	const QByteArray tj = m_text ? j + '}' : QByteArray("{}");
+	if (m_pair)
 		j += (j.size() > 1 ? QByteArray(",") : QByteArray()) + "\"pair\":" + QByteArray::number(m_pair);
 	j += '}';
+	if (m_text)
+		j = QByteArray("{}");
 	setActive(bent);
+	/* the source on air, looked up 4 times a second (a scene walk, not every 8 ms) */
+	if (m_text && textTarget && (!m_textLook.isValid() || m_textLook.elapsed() >= 250)) {
+		m_textCache = textTarget();
+		m_textLook.restart();
+	}
+	const QString tt = m_text ? m_textCache : QString();
+	if (tt != m_textSentTo) {
+		if (!m_textSentTo.isEmpty() && m_textLast != "{}")
+			sendPayload(m_textSentTo, QByteArray("{}"), "st_pad");
+		m_textSentTo = tt;
+		m_textLast = QByteArray("{}");
+	}
+	if (!tt.isEmpty() && tj != m_textLast) {
+		sendPayload(tt, tj, "st_pad");
+		m_textLast = tj;
+		if (onSent)
+			onSent(false);
+	}
 
 	/* the target moved (scene change, Studio Mode, the dock picked another): the old one lets go */
 	const QString t = m_target ? m_target() : QString();
@@ -309,6 +328,13 @@ void RcGamepad::setText(bool on)
 		}
 	}
 	m_text = on;
+	m_textLook.invalidate(); /* look the source up afresh */
+	if (!on) { /* Text Animation lets go of the sticks and holds now (its hold and hide stay as they are) */
+		if (!m_textSentTo.isEmpty() && m_textLast != "{}")
+			sendPayload(m_textSentTo, QByteArray("{}"), "st_pad");
+		m_textSentTo.clear();
+		m_textLast = QByteArray("{}");
+	}
 	blog(LOG_INFO, "[recur] controller plays %s", on ? "Text Animation" : "Recur");
 	if (onTextMode)
 		onTextMode(on);
@@ -334,7 +360,7 @@ void RcGamepad::cueText(const char *what)
 		onSent(true);
 }
 
-void RcGamepad::sendPayload(const QString &uuid, const QByteArray &json)
+void RcGamepad::sendPayload(const QString &uuid, const QByteArray &json, const char *proc)
 {
 	obs_source_t *s = obs_get_source_by_uuid(uuid.toUtf8().constData());
 	if (!s)
@@ -342,7 +368,7 @@ void RcGamepad::sendPayload(const QString &uuid, const QByteArray &json)
 	if (!obs_source_removed(s)) {
 		calldata_t cd = {};
 		calldata_set_string(&cd, "json", json.constData());
-		proc_handler_call(obs_source_get_proc_handler(s), "recur_pad", &cd);
+		proc_handler_call(obs_source_get_proc_handler(s), proc, &cd);
 		calldata_free(&cd);
 	}
 	obs_source_release(s);
@@ -407,12 +433,22 @@ void RcGamepad::act(int ctl)
 	auto keep = [this](const char *which) {
 		call("recur_keep", [which](void *cd) { calldata_set_string(static_cast<calldata_t *>(cd), "which", which); });
 	};
-	if (m_text) { /* the D-pad steps Text Animation; Select + Start (handled above) brings Recur back */
+	if (m_text) { /* the whole pad plays Text Animation; Select + Start (handled above) brings Recur back */
 		switch (ctl) {
 		case rcpad::Left: cueText("prev_style"); break;
 		case rcpad::Right: cueText("next_style"); break;
 		case rcpad::Up: cueText("prev_preset"); break;
 		case rcpad::Down: cueText("next_preset"); break;
+		case rcpad::A: cueText("drop"); break;
+		case rcpad::B: cueText("hide"); break;
+		case rcpad::X: cueText("hold"); break;
+		case rcpad::Y: cueText("hue_step"); break;
+		case rcpad::L: cueText("prev_phrase"); break;
+		case rcpad::R: cueText("next_phrase"); break;
+		case rcpad::Select: cueText("random_style"); break;
+		case rcpad::Start: cueText("auto"); break;
+		case rcpad::LStick:
+		case rcpad::RStick: cueText("revert"); break;
 		default: break;
 		}
 		return;
@@ -534,7 +570,7 @@ void RcGamepad::cueText(const char *what)
 		onSent(true);
 }
 
-void RcGamepad::sendPayload(const QString &, const QByteArray &) {}
+void RcGamepad::sendPayload(const QString &, const QByteArray &, const char *) {}
 void RcGamepad::call(const char *, const std::function<void(void *)> &) {}
 bool RcGamepad::targetFrozen() { return false; }
 void RcGamepad::setActive(bool) {}

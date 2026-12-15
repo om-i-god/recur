@@ -36,7 +36,7 @@ constexpr int kPresetHoldMs = 500;
 constexpr int kPressMs = 120;    /* a pressed button shows pressed this long */
 constexpr int kBlinkMs = 250;    /* LED toggles: 2 Hz */
 constexpr double kSlowMs = 8.0;  /* over this the LED blinks */
-QString padTip(int c); /* PAD: what a control does (defined with the page) */
+QString padTip(int c, bool text); /* PAD: what a control does (defined with the page); text: in text mode */
 constexpr int kPerPage = 8;      /* PATCH controls per page */
 constexpr double kGlideDef = 2.0;
 constexpr int kAnimMs = 67;      /* the LFO animation: 15 fps */
@@ -655,7 +655,7 @@ bool RcPanel::event(QEvent *e)
 	}
 	if (e->type() == QEvent::ToolTip && !m_empty && m_menu == MenuNone && m_tab == TabPad) {
 		auto *he = static_cast<QHelpEvent *>(e);
-		const QString tip = padTip(rchh::padHit(toLogical(he->pos())));
+		const QString tip = padTip(rchh::padHit(toLogical(he->pos())), m_padText && m_padConnected);
 		if (tip.isEmpty())
 			QToolTip::hideText();
 		else
@@ -1108,6 +1108,7 @@ void RcPanel::setPadText(bool text)
 	if (text == m_padText)
 		return;
 	m_padText = text;
+	m_padLast = -1; /* the footer starts on what the mode is */
 	refreshChrome();
 	refreshPad();
 }
@@ -1169,9 +1170,56 @@ const char *padWhat(int c)
 	}
 }
 
-/* the same for the tooltip, in sentences */
-QString padTip(int c)
+/* text mode (Select + Start): what each control does to Text Animation */
+const char *padWhatText(int c)
 {
+	switch (c) {
+	case rcpad::A: return "A: DROP NOW";
+	case rcpad::B: return "B: HIDE / SHOW THE TEXT";
+	case rcpad::X: return "X: HOLD THE MOTION / LET GO";
+	case rcpad::Y: return "Y: COLOURS A QUARTER TURN ON";
+	case rcpad::Select: return "SELECT: ANY STYLE. +START = RECUR";
+	case rcpad::Start: return "START: AUTO ON/OFF. +SELECT=RECUR";
+	case rcpad::LStick: return "L STICK: TURN, TILT. CLICK RESETS";
+	case rcpad::RStick: return "R STICK: HUE, TWIST. CLICK RESETS";
+	case rcpad::L: return "L: PREVIOUS PHRASE";
+	case rcpad::R: return "R: NEXT PHRASE";
+	case rcpad::Up:
+	case rcpad::Down: return "▲▼: PREVIOUS / NEXT PRESET";
+	case rcpad::Left:
+	case rcpad::Right: return "◀▶: PREVIOUS / NEXT STYLE";
+	case rcpad::L2: return "L2 HOLD: ECHO (COLOUR TRAILS)";
+	case rcpad::R2: return "R2 HOLD: FLASH";
+	default: return nullptr;
+	}
+}
+
+/* the same for the tooltip, in sentences */
+QString padTip(int c, bool text)
+{
+	if (text) {
+		switch (c) {
+		case rcpad::A: return T_("Dock.PadTextA", "A: a drop now (flash, the phrase decoded big)");
+		case rcpad::B: return T_("Dock.PadTextB", "B: fade the text out, again to bring it back");
+		case rcpad::X: return T_("Dock.PadTextX", "X: ease the motion to a stop, again to let it go");
+		case rcpad::Y: return T_("Dock.PadTextY", "Y: the colours glide a quarter turn on, and stay");
+		case rcpad::Select: return T_("Dock.PadTextSelect", "SELECT: any other style. With START: back to Recur");
+		case rcpad::Start: return T_("Dock.PadTextStart", "START: Auto, again for the style it left. With SELECT: back to Recur");
+		case rcpad::LStick:
+			return T_("Dock.PadTextLStick", "Left stick: left/right turns the figure, up/down tilts it. Click: back to the look");
+		case rcpad::RStick:
+			return T_("Dock.PadTextRStick", "Right stick: left/right turns the colours, up/down twists. Click: back to the look");
+		case rcpad::L: return T_("Dock.PadTextL", "L: the previous phrase");
+		case rcpad::R: return T_("Dock.PadTextR", "R: the next phrase");
+		case rcpad::Up:
+		case rcpad::Down: return T_("Dock.PadTextUpDown", "D-pad up/down: the previous / next preset");
+		case rcpad::Left:
+		case rcpad::Right: return T_("Dock.PadTextLeftRight", "D-pad left/right: the previous / next style");
+		case rcpad::L2: return T_("Dock.PadTextL2", "L2: hold for the echo (trails that cycle colour)");
+		case rcpad::R2: return T_("Dock.PadTextR2", "R2: hold to flash brighter");
+		default: return QString();
+		}
+	}
 	switch (c) {
 	case rcpad::A: return T_("Dock.PadA", "A: tap the tempo (sets the BPM; the last tap is beat 1)");
 	case rcpad::B: return T_("Dock.PadB", "B: back to the preset as saved");
@@ -1200,8 +1248,11 @@ QString padTip(int c)
 
 QString RcPanel::padFooter() const
 {
-	if (m_padText && m_padConnected)
+	if (m_padText && m_padConnected) {
+		if (const char *w = padWhatText(m_padLast))
+			return QString::fromUtf8(w);
 		return QStringLiteral("TEXT: ◀▶ STYLE ▲▼ PRESET");
+	}
 	if (const char *w = padWhat(m_padLast))
 		return QLatin1String(w);
 	return m_padConnected ? QStringLiteral("PRESS A BUTTON TO SEE ITS JOB") : QStringLiteral("NO PAD: CLICK AND DRAG TO PLAY");
@@ -1245,6 +1296,7 @@ void RcPanel::refreshPad()
 	rchh::PadPage pg;
 	pg.view = m_padView;
 	pg.connected = m_padConnected;
+	pg.text = m_padConnected && m_padText;
 	pg.frozen = m_frozen;
 	pg.padName = m_padName;
 	pg.pair = m_padPair;

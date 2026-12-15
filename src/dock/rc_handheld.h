@@ -77,6 +77,7 @@ QImage build(const Chrome &c);
 struct PadPage {
 	rcpad::View view;
 	bool connected = false, frozen = false;
+	bool text = false;      /* the controller plays Text Animation: Text Animation's labels */
 	QString padName;        /* the controller's name, shown above the D-pad row ("" = none connected) */
 	int pair = 0;           /* the right stick's macro pair, 0..3 */
 	QString pairUp, pairSide; /* that pair's macro names (up/down, left/right) */

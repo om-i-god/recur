@@ -492,7 +492,7 @@ QString Chrome::key() const
 QString Chrome::stripKey() const
 {
 	return source + QLatin1Char('\x1f') + readout + QLatin1Char('\x1f') + QString::number(ledOn) + QLatin1Char('\x1f') +
-	       QString::number(pad);
+	       QString::number(pad) + QLatin1Char(padText ? 'T' : '-');
 }
 
 QString Chrome::baseKey() const
@@ -720,7 +720,7 @@ QString PadPage::key() const
 		.arg(QString::number(view.lx) + QLatin1Char(',') + QString::number(view.ly) + QLatin1Char(',') + QString::number(view.rx) +
 		     QLatin1Char(',') + QString::number(view.ry))
 		.arg(QString::number(view.l2) + QLatin1Char(',') + QString::number(view.r2))
-		.arg(connected * 2 + frozen)
+		.arg(connected * 2 + frozen + 4 * text)
 		.arg(padName)
 		.arg(pair)
 		.arg(pairUp, pairSide, footer);
@@ -752,18 +752,22 @@ QImage buildPad(const PadPage &p)
 		}
 
 	/* shoulders: triggers above bumpers, each side */
-	trigger(im, kPadL2, p.view.l2, on(rcpad::L2), false, "SMEAR");
+	/* text mode (Select + Start): every label says what it does to Text Animation */
+	trigger(im, kPadL2, p.view.l2, on(rcpad::L2), false, p.text ? "ECHO" : "SMEAR");
 	trigger(im, kPadR2, p.view.r2, on(rcpad::R2), true, "FLASH");
 	for (int c : {(int)rcpad::L, (int)rcpad::R}) {
 		const QRect r = c == rcpad::L ? kPadL : kPadR;
 		roundBox(im, r, on(c) ? ink : paper, ink);
-		textCentred(im, r, r.top() + 2, Font::Small, c == rcpad::L ? QStringLiteral("◀VARY") : QStringLiteral("VARY▶"),
+		textCentred(im, r, r.top() + 2, Font::Small, c == rcpad::L ? (p.text ? QStringLiteral("◀LINE") : QStringLiteral("◀VARY"))
+						: (p.text ? QStringLiteral("LINE▶") : QStringLiteral("VARY▶")),
 			    on(c) ? paper : ink);
 	}
 	/* between them: the controller and the freeze */
 	const QRect mid(kPadL.right() + 3, kPadL2.top(), kPadR.left() - kPadL.right() - 5, 18);
 	textCentred(im, mid, mid.top() + 2, Font::Small, p.connected ? p.padName : QStringLiteral("NO PAD"), g(rcpx::Dark));
-	if (p.frozen)
+	if (p.text)
+		textCentred(im, mid, mid.top() + 12, Font::Small, QStringLiteral("PLAYING TEXT"), ink);
+	else if (p.frozen)
 		textCentred(im, mid, mid.top() + 12, Font::Small, QStringLiteral("FROZEN"), ink);
 
 	/* the D-pad: a cross, the held arm darkest; what it does underneath */
@@ -779,13 +783,15 @@ QImage buildPad(const PadPage &p)
 			       on(c) ? paper : g(rcpx::Lightest));
 	}
 	rcpx::drawText(im, 17, 97, Font::Small, QStringLiteral("◀▶STYLE"), g(rcpx::Dark));
-	rcpx::drawText(im, 17, 103, Font::Small, QStringLiteral("▲▼PAIR %1").arg(p.pair + 1), g(rcpx::Dark));
+	rcpx::drawText(im, 17, 103, Font::Small, p.text ? QStringLiteral("▲▼PRESET") : QStringLiteral("▲▼PAIR %1").arg(p.pair + 1),
+		       g(rcpx::Dark));
 
 	/* SELECT and START, what they do underneath */
 	for (int c : {(int)rcpad::Select, (int)rcpad::Start}) {
 		const QPoint at = c == rcpad::Select ? kPadSelect : kPadStart;
 		roundBox(im, pill(at), on(c) ? ink : g(rcpx::Dark), on(c) ? ink : g(rcpx::Dark));
-		const QString t = c == rcpad::Select ? QStringLiteral("SHUF") : QStringLiteral("KEEP");
+		const QString t = c == rcpad::Select ? (p.text ? QStringLiteral("ANY") : QStringLiteral("SHUF"))
+						     : (p.text ? QStringLiteral("AUTO") : QStringLiteral("KEEP"));
 		rcpx::drawText(im, at.x() - rcpx::textWidth(Font::Small, t) / 2, at.y() + 5, Font::Small, t, g(rcpx::Dark));
 	}
 
@@ -793,10 +799,11 @@ QImage buildPad(const PadPage &p)
 	for (int i = 0; i < 4; i++) {
 		const QPoint c = kPadFace[i];
 		const bool down = on(rcpad::A + i);
-		const bool lit = i == 2 && p.frozen && !down;
+		const bool lit = i == 2 && p.frozen && !p.text && !down;
 		disc(im, c, kPadFaceR, ink);
 		disc(im, c, kPadFaceR - 1, down ? ink : lit ? g(rcpx::Light) : paper);
-		const QString t = QLatin1String(kPadFaceText[i]);
+		static const char *const textFace[4] = {"DRP", "HID", "HLD", "HUE"};
+		const QString t = QLatin1String(p.text ? textFace[i] : kPadFaceText[i]);
 		rcpx::drawText(im, c.x() - rcpx::textWidth(Font::Small, t) / 2, c.y() - 2, Font::Small, t, down ? paper : ink);
 	}
 
@@ -814,7 +821,8 @@ QImage buildPad(const PadPage &p)
 		const float len = std::hypot(x, y), k = len > 1.0f ? 1.0f / len : 1.0f;
 		const QPoint dot(c.x() + (int)std::lround(x * k * kPadTravel), c.y() - (int)std::lround(y * k * kPadTravel));
 		disc(im, dot, 3, ink);
-		const QString label = s ? rcpx::fitWidth(Font::Small, p.pairUp, 16, false) + QLatin1Char('/') +
+		const QString label = p.text ? (s ? QStringLiteral("HUE/TWIST") : QStringLiteral("TURN/TILT"))
+				      : s ? rcpx::fitWidth(Font::Small, p.pairUp, 16, false) + QLatin1Char('/') +
 						 rcpx::fitWidth(Font::Small, p.pairSide, 16, false)
 					: QStringLiteral("ZOOM/TURN");
 		const QRect lr(c.x() - 19, c.y() + kPadWell + 3, 39, 6);

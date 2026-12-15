@@ -23,6 +23,7 @@
 
 #include <QtCore/QObject>
 #include <QtCore/QString>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QTimer>
 
 #include "dock/rc_pad_view.h"
@@ -77,7 +78,7 @@ private:
 	void act(int ctl);
 	bool virtualActive() const;
 	void publish(const rcpad::View &v);
-	void sendPayload(const QString &uuid, const QByteArray &json);
+	void sendPayload(const QString &uuid, const QByteArray &json, const char *proc = "recur_pad");
 	void call(const char *proc, const std::function<void(void *cd)> &fill = nullptr);
 	bool targetFrozen();
 	void setActive(bool on);
@@ -100,5 +101,9 @@ private:
 	rc_pad_chord m_chord = {}; /* Select + Start */
 	QString m_sentTo;      /* the source the last payload went to */
 	QByteArray m_lastSent; /* that payload ("{}" = at rest) */
+	QString m_textSentTo;  /* text mode: the Text Animation source the last st_pad payload went to */
+	QByteArray m_textLast; /* that payload */
+	QString m_textCache;   /* the Text Animation source on air, refreshed every 250 ms */
+	QElapsedTimer m_textLook;
 #endif
 };

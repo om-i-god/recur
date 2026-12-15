@@ -1767,8 +1767,14 @@ void padPage(const QByteArray &kali, const QString &outDir)
 	check(p.padFooter().startsWith(QLatin1String("TEXT:")), "pad_text_footer", p.padFooter());
 	check(before != after, "pad_text_badge_drawn");
 	after.save(QStringLiteral("%1/pad_text_320.png").arg(outDir));
+	rcpad::View heldA;
+	heldA.held = rcpad::bit(rcpad::A);
+	p.setPadView(heldA);
+	check(p.padFooter() == QLatin1String("A: DROP NOW"), "pad_text_footer_follows_press", p.padFooter());
+	p.setPadView(rcpad::View());
 	p.setPadText(false);
-	check(!p.padFooter().startsWith(QLatin1String("TEXT:")), "pad_text_footer_clears", p.padFooter());
+	check(!p.padFooter().startsWith(QLatin1String("TEXT:")) && p.padFooter() != QLatin1String("A: DROP NOW"),
+	      "pad_text_footer_clears", p.padFooter());
 	(void)virts;
 }
 
