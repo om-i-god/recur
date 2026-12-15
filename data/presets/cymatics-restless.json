@@ -1,0 +1,23 @@
+{
+  "name": "Cymatics — Restless",
+  "patch": "cymatics.glsl",
+  "values": {
+    "macro1": 0.7,
+    "macro2": 0.85,
+    "macro3": 0.85,
+    "macro4": 0.78,
+    "macro5": 0.9,
+    "macro6": 0.4,
+    "macro7": 0.5,
+    "macro8": 0.75,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.12,
+    "mod.1.macro2": 0.35
+  },
+  "tags": [
+    "simulation",
+    "nature",
+    "moving",
+    "lfo"
+  ]
+}
