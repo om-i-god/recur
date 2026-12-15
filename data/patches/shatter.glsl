@@ -8,14 +8,16 @@
 // by its own alpha. Input Mix lays the clean, unbroken input back over the result on a
 // square-law curve, so halfway still reads as broken glass. An input's shards slip further, tilt
 // harder and each catches its own light and tint, so even a smooth picture plainly breaks. With
-// no input a bold pop-art sunburst of rainbow rays, a striped sun and bouncing discs is
-// shattered instead.
+// no input a studio still life is shattered instead: two glossy pearlescent balls resting on a
+// seamless coloured sweep (deep violet into magenta into a warm coral floor), lit by a softbox,
+// with contact shadows and reflections in the glossy floor; Palette turns the studio's colours
+// and Shape Speed the balls' drifting sheen.
 // The feedback buffer holds the ghosts: each frame the shattered picture is laid over the last
 // one drifted along the shards' slip, so moving shards smear trails of themselves.
 // Core controls: Zoom / Rotate pull and turn the ghosts (scaled by Ghost Drift), Decay sets how
 // long a ghost lasts, Hue Shift turns the ghosts' colour, Saturation / Brightness grade it.
 // Macros: 1 slip (how far shards slide), 2 shard count (spokes), 3 impact rate, 4 refraction,
-// 5 prism (colour split), 6 crack glow, 7 palette (no input), 8 ghosts.
+// 5 prism (colour split), 6 crack glow, 7 palette (no input studio), 8 ghosts.
 
 // @group Glass
 uniform float slip = 0.5; // @range 0 1 @macro 1 @label "Slip"
@@ -43,31 +45,80 @@ float sh_hash(vec2 p)
 	return fract((p3.x + p3.y) * p3.z);
 }
 
-// no input: a pop-art sunburst of rainbow rays, a striped sun and bouncing discs
+// the studio's backdrop colour along a direction (y down): deep blue-violet overhead, magenta
+// at the sweep, a warm coral floor (an environment the balls reflect)
+vec3 sh_env(float y, float pal)
+{
+	vec3 top = hsv2rgb(vec3(fract(pal - 0.03), 0.85, 0.45));
+	vec3 mid = hsv2rgb(vec3(fract(pal + 0.15), 0.8, 0.95));
+	vec3 flo = hsv2rgb(vec3(fract(pal + 0.29), 0.75, 1.0));
+	vec3 c = mix(top, mid, smoothstep(-0.9, 0.1, y));
+	return mix(c, flo, smoothstep(0.05, 0.4, y));
+}
+
+// a glossy pearlescent ball at c (radius r) in picture units p (y down): rgb, coverage
+vec4 sh_ball(vec2 p, vec2 c, float r, float pal, float t, float hue)
+{
+	vec2 d = (p - c) / r;
+	float rr = dot(d, d);
+	if (rr > 1.0)
+		return vec4(0.0, 0.0, 0.0, 0.0);
+	vec3 n = vec3(d, sqrt(1.0 - rr));
+	vec3 L = normalize(vec3(-0.55, -0.65, 0.55));
+	float dif = max(dot(n, L), 0.0);
+	float fres = pow(1.0 - n.z, 3.0);
+	// the reflection: a view straight on, bounced off the ball, sees the studio around it
+	vec3 R = vec3(2.0 * n.z * n.xy, 2.0 * n.z * n.z - 1.0);
+	vec3 env = sh_env(R.y, pal);
+	// a tall softbox up and to the left, and a rim light behind on the right
+	float box = smoothstep(0.2, 0.1, abs(R.x + 0.42)) * smoothstep(0.42, 0.25, abs(R.y + 0.45));
+	float rimL = smoothstep(0.75, 0.95, fres * 3.0) * smoothstep(-0.2, 0.6, d.x - d.y * 0.3);
+	// pearl body: an iridescent sheen that turns with the angle and drifts slowly
+	vec3 pearl = hsv2rgb(vec3(fract(pal - 0.25 + hue + 0.25 * n.x - 0.2 * n.y + 0.08 * sin(t * 0.5)), 0.75, 1.0));
+	vec3 col = pearl * (0.4 + 0.8 * dif);
+	col = mix(col, env, 0.2 + 0.55 * fres);
+	col += vec3(1.0, 0.97, 0.92) * box * 1.4;
+	col += hsv2rgb(vec3(fract(pal + 0.45), 0.5, 1.0)) * rimL * 0.8;
+	col += vec3(1.0) * pow(max(dot(reflect(-L, n), vec3(0.0, 0.0, 1.0)), 0.0), 60.0) * 1.2;
+	float edge = smoothstep(1.0, 0.97, rr);
+	return vec4(col, edge);
+}
+
+// no input: a studio still life, two glossy pearlescent balls resting on a seamless coloured
+// sweep, lit by a softbox, with soft contact shadows and their reflections in the glossy floor
 vec4 generate(vec2 uv)
 {
-	vec2 asp = vec2(iResolution.x / iResolution.y, 1.0);
-	vec2 p = (uv - 0.5) * asp;
+	float asp = iResolution.x / iResolution.y;
+	vec2 p = (uv - 0.5) * vec2(asp, 1.0);
 	float t = iTime * (0.15 + 1.2 * shapeSpeed);
-	vec2 sc = vec2(0.25 * sin(t * 0.4), 0.08 * cos(t * 0.3));
-	vec2 d = p - sc;
-	float a = atan(d.y, d.x);
-	float ray = floor((a / 6.28318 + 0.5) * 16.0 + t * 0.3);
-	vec3 c = hsv2rgb(vec3(fract(shPalette + ray / 16.0), 0.9, 0.95));
-	float r = length(d);
-	// a striped sun in the middle
-	float stripe = step(0.5, fract(d.y * 18.0 - t * 0.5));
-	vec3 sun = mix(hsv2rgb(vec3(fract(shPalette + 0.12), 0.85, 1.0)), hsv2rgb(vec3(fract(shPalette + 0.95), 0.9, 1.0)), stripe);
-	c = mix(c, sun, step(r, 0.2));
-	c = mix(c, vec3(1.0, 1.0, 1.0), step(abs(r - 0.21), 0.01));
-	for (int i = 0; i < 3; i++) {
-		float fi = float(i);
-		vec2 ctr = vec2(sin(t * (0.61 + 0.19 * fi) + fi * 2.3) * 0.65, sin(t * (0.83 + 0.11 * fi) + fi * 3.7) * 0.34);
-		float dd = length(p - ctr);
-		vec3 dc = hsv2rgb(vec3(fract(shPalette + 0.5 + fi * 0.13), 0.85, 1.0));
-		c = mix(c, dc, step(dd, 0.07 + 0.02 * fi));
-		c = mix(c, vec3(0.05, 0.02, 0.1), step(abs(dd - 0.08 - 0.02 * fi), 0.008));
+	float pal = fract(shPalette + 0.25);
+	// the sweep: wall bending into the floor around y = 0.15, a pool of light behind the balls
+	vec3 c = sh_env(p.y * 1.4 - 0.1, pal);
+	vec2 lp = p - vec2(0.1 + 0.08 * sin(t * 0.13), -0.05);
+	c *= 0.7 + 0.55 * exp(-dot(lp, lp) * 2.2);
+	float floorY = 0.33;
+	// the balls, gently breathing their sheen; the big one right of centre, a small one to the left
+	vec2 c1 = vec2(0.2, floorY - 0.3);
+	vec2 c2 = vec2(-0.43, floorY - 0.115);
+	// contact shadows on the floor
+	vec2 s1 = (p - vec2(c1.x + 0.06, floorY)) / vec2(0.36, 0.045);
+	vec2 s2 = (p - vec2(c2.x + 0.03, floorY)) / vec2(0.14, 0.02);
+	c *= 1.0 - 0.4 * exp(-dot(s1, s1)) - 0.35 * exp(-dot(s2, s2));
+	// reflections in the glossy floor: each ball mirrored about its contact line, fading away
+	if (p.y > floorY) {
+		vec2 m = vec2(p.x, 2.0 * floorY - p.y);
+		vec4 r1 = sh_ball(m, c1, 0.3, pal, t, 0.0);
+		vec4 r2 = sh_ball(m, c2, 0.115, pal, t, 0.45);
+		float fade = exp(-(p.y - floorY) * 9.0) * 0.4;
+		c = mix(c, r1.rgb, r1.a * fade);
+		c = mix(c, r2.rgb, r2.a * fade);
 	}
+	vec4 b1 = sh_ball(p, c1, 0.3, pal, t, 0.0);
+	vec4 b2 = sh_ball(p, c2, 0.115, pal, t, 0.45);
+	c = mix(c, b2.rgb, b2.a);
+	c = mix(c, b1.rgb, b1.a);
+	// a soft vignette, like a lens
+	c *= 1.0 - 0.35 * dot(uv - 0.5, uv - 0.5);
 	return vec4(c, 1.0);
 }
 
