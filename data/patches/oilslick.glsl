@@ -121,26 +121,21 @@ vec4 os_target(vec2 uv)
 	float nx = noise(q + vec2(t + e, 0.0));
 	float ny = noise(q + vec2(t, e));
 	vec2 v = vec2(ny - n0, -(nx - n0)) / e;
-	return vec4(os_thick(os_ground(uv).xy), v, 1.0);
+	// (and the road's slow mottling, in alpha)
+	vec2 g = os_ground(uv).xy;
+	return vec4(os_thick(g), v, noise(g * 34.0 * 0.4));
 }
 
-// the road's slow undulation and mottling are smooth too: half size
-// @state osRoad 0.5
-// @step os_road -> osRoad
-vec4 os_road(vec2 uv)
-{
-	vec2 gp = os_ground(uv).xy * 34.0;
-	return vec4(noise(gp * 0.25 + 9.0), noise(gp * 0.25 + 3.0), noise(gp * 0.4), 1.0);
-}
-
-// the sky and the street lights the wet road mirrors: half size
-// @state osEnv 0.5
+// the sky and the street lights the wet road mirrors (through its slow undulation): smooth, so
+// worked out at quarter size
+// @state osEnv 0.25
 // @step os_env -> osEnv
 vec4 os_env(vec2 uv)
 {
 	float asp = iResolution.x / iResolution.y;
 	float t = iTime;
-	vec2 nrm = (osRoad(uv).rg - 0.5) * 0.018;
+	vec2 gp = os_ground(uv).xy * 34.0;
+	vec2 nrm = (vec2(noise(gp * 0.25 + 9.0), noise(gp * 0.25 + 3.0)) - 0.5) * 0.018;
 	float yr = clamp(1.0 - uv.y, 0.0, 1.0);
 	vec2 rdir = vec2((uv.x - 0.5) * asp + nrm.x * 3.0, 1.0 - yr + nrm.y * 3.0);
 	vec3 env = os_sky(vec2(rdir.x, rdir.y * 0.8));
@@ -190,13 +185,12 @@ vec4 output(vec2 uv)
 	vec2 gp = g.xy * 34.0;
 	float h1 = noise(gp * 3.0);
 	float h2 = noise(gp * 7.3 + 4.0);
-	vec4 rd = osRoad(uv);
 	float stones = smoothstep(0.55, 0.8, h1 * 0.6 + h2 * 0.4);
-	float grain = rd.b * 0.5 + h1 * 0.5;
+	float grain = osTarget(uv).a * 0.5 + h1 * 0.5;
 	vec3 asphalt = vec3(0.016, 0.02, 0.03) * (0.6 + 0.8 * grain) + vec3(0.03, 0.033, 0.04) * stones;
 	// the film smooths the surface where it lies
 	float wet = smoothstep(0.05, 0.6, d);
-	vec2 nrm = (rd.rg - 0.5) * 0.03 * (1.0 - 0.8 * wet);
+	vec2 nrm = (vec2(h1, h2) - 0.5) * 0.01 * (1.0 - 0.8 * wet);
 	// fresnel: the reflection grows as the road recedes
 	float yr = clamp(1.0 - uv.y, 0.0, 1.0);
 	float fres = mix(0.1, 0.45, pow(yr, 1.8)) * (0.5 + gloss);
@@ -220,9 +214,8 @@ vec4 output(vec2 uv)
 	float gl = pow(clamp(h1 * 0.55 + h2 * 0.45, 0.0, 1.0), 8.0) * (1.0 - wet);
 	c += vec3(0.8, 0.85, 1.0) * gl * glints * 0.3 * (0.3 + yr);
 	// the film's own gloss: it swells where it is thick, and its slopes catch the light
-	vec2 px = 1.0 / iResolution;
-	float dx = prev(uv + vec2(px.x * 2.0, 0.0)).r - prev(uv - vec2(px.x * 2.0, 0.0)).r;
-	float dy = prev(uv + vec2(0.0, px.y * 2.0)).r - prev(uv - vec2(0.0, px.y * 2.0)).r;
+	float dx = dFdx(d) * 4.0;
+	float dy = dFdy(d) * 4.0;
 	vec3 fn = normalize(vec3(-dx, dy, 0.7));
 	vec3 hv = normalize(vec3(0.25, 0.75, 1.0));
 	float sp = pow(max(dot(fn, hv), 0.0), 60.0) * fmask;
