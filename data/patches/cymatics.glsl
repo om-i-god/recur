@@ -8,7 +8,8 @@
 // Simulation: a sand table (640x360, one grain per texel) moves every tick down the slope of the
 // plate's vibration energy, hopping in proportion to how hard the plate shakes under it; a move into a
 // taken texel is refused, so the grains heap up along the lines. A census keeps the sand topped up
-// with a few stray grains. The grains are scattered onto a full-size buffer and drawn as lit grains.
+// with a few stray grains. The sim is deterministic (no seed), so a -live preset in silence matches the
+// default exactly. The grains are scattered onto a full-size buffer and drawn as lit grains.
 // The feedback buffer keeps a short afterimage of the sand: Zoom / Rotate drift that afterimage
 // (motion streaks of the hopping sand), Decay sets how long it lasts, Hue Shift turns the plate's
 // colour over time, Input Mix reflects the input in the polished plate.
@@ -53,7 +54,7 @@ vec4 cy_mode(float t)
 {
 	float period = mix(16.0, 4.0, changeRate);
 	float idx = floor(t / period + 0.37);
-	vec3 h = cy_hash3(vec3(idx, iSeed * 97.0, 3.7));
+	vec3 h = cy_hash3(vec3(idx, 41.0, 3.7));
 	float lo = 1.0 + floor(complexity * 2.0);
 	float n = lo + floor(h.x * (2.0 + 3.0 * complexity));
 	float m = n + 1.0 + floor(h.y * (2.0 + 2.0 * complexity));
@@ -109,7 +110,7 @@ vec4 hop(vec2 uv)
 	vec2 bin = floor(uv * sandSize);
 	vec4 a = sandAt(bin);
 	vec4 ck = clockAt(vec2(0.0, 0.0));
-	vec3 rnd = cy_hash3(vec3(bin, rc_mod(ck.x, 4096.0) + 91.0 * iSeed));
+	vec3 rnd = cy_hash3(vec3(bin, rc_mod(ck.x, 4096.0) + 0.5));
 	vec4 md = cy_mode(iTime);
 	if (a.w < 0.5) {
 		vec2 pos = (bin + 0.2 + 0.6 * rnd.yz) * sandTexel;
