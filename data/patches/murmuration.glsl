@@ -1,9 +1,10 @@
 // Murmuration: a starling flock at dusk, one huge flock of thousands of birds (a table of 230,400
 // places) seen from the ground. The flock is a thin sheet of birds in the air, and the picture is its
 // projection: the birds fly on the sheet, and the sheet hangs tilted and twisted in the sky, swinging
-// and rolling, so where it faces you the flock is a grey haze of single birds and where it turns
-// edge-on all its birds crowd into a near-black band. A band of edge-on sheet runs across the flock
-// and sweeps along it, pinching it into hourglasses, funnels and long dark tails within a second or
+// and rolling, so where it faces you the flock is a see-through haze of single birds and where it
+// turns edge-on all its birds crowd into a near-black band. Its rim curls away from you, so the
+// flock's outline is a dark lip around the haze, and thicker drifts of birds shade it in depth.
+// A band of edge-on sheet runs across the flock and sweeps along it, pinching it into hourglasses, funnels and long dark tails within a second or
 // two; at the start the flock swings into view edge-on, a dark streak, and opens out.
 // On the sheet the flock's body is a long, bent, tapering ribbon (a teardrop, a crescent, an S) that
 // stretches, swells and swings as it follows an unseen leader over the land. The birds align with
@@ -13,7 +14,7 @@
 // flock in about half a second (the falcon sets them off, and the flock's own unrest every second or
 // two). A falcon stoops through now and then (and on every snare), tearing a ragged channel that
 // closes behind it.
-// The sky is a dusk gradient (deep indigo overhead, through violet to a burning horizon over dark
+// The flock is huge, sweeping across much of the sky. The sky is a glowing dusk gradient (indigo overhead, through violet to a burning horizon over dark
 // hills); the birds are black silhouettes against the glow, or lit like embers.
 // Simulation: a bird table (640x360, one bird per texel: position and velocity) moves once per tick;
 // the field (640x360: summed velocity, count) takes each bird's splat after its move and fades, so
@@ -50,7 +51,7 @@ uniform float streak = 0.5; // @range 0 1 @macro 6 @label "Streak Length"
 uniform float falcon = 0.5; // @range 0 1 @macro 7 @label "Falcon"
 uniform float tumble = 0.5; // @range 0 1 @macro 8 @label "Sheet (Flat > Tumbling)"
 // @group Birds
-uniform float flockSize = 0.055; // @range 0.02 0.12 @step 0.01 @label "Flock Size (Share of the Table)"
+uniform float flockSize = 0.075; // @range 0.02 0.12 @step 0.01 @label "Flock Size (Share of the Table)"
 uniform float alignment = 2.0; // @range 0 3 @step 0.05 @label "Alignment"
 uniform float separation = 1.0; // @range 0 2 @step 0.05 @label "Separation"
 uniform float roost = 0.7; // @range 0 1 @step 0.05 @label "Body Hold"
@@ -205,7 +206,7 @@ vec4 mm_bodyFrame(float t)
 	float s = iSeed * 6.2832;
 	vec2 asp = vec2(birdsSize.x / birdsSize.y, 1.0);
 	float ang = 0.45 * sin(t * 0.041 + s) + 0.25 * sin(t * 0.093 + 2.0 * s);
-	float len = (1.2 + 0.25 * sin(t * 0.071 + 3.0 * s) + 0.06 * sin(t * 0.17 + 1.0)) * mix(1.1, 0.9, clamp(cohesion, 0.0, 1.0));
+	float len = (1.45 + 0.3 * sin(t * 0.071 + 3.0 * s) + 0.06 * sin(t * 0.17 + 1.0)) * mix(1.1, 0.9, clamp(cohesion, 0.0, 1.0));
 	float hl = 0.5 * len;
 	// (bends reach a little further up and down; the hills hide the bottom of the sky)
 	vec2 reach = vec2(abs(cos(ang)), abs(sin(ang))) * hl + mm_bodyWid(len) + vec2(0.04, 0.1);
@@ -455,9 +456,9 @@ vec3 mm_sky(vec2 uv)
 	float y = uv.y; // 0 at the top
 	float late = 1.0 - clamp(skyTime, 0.0, 1.0);
 	// each band's colour is only worked out where it shows (the ramps meet in narrow overlaps)
-	vec3 c = hsv2rgb(vec3(fract(h + 0.82), 0.75, mix(0.5, 0.3, late))); // mid
+	vec3 c = hsv2rgb(vec3(fract(h + 0.82), 0.75, mix(0.62, 0.38, late))); // mid
 	if (y < 0.55)
-		c = mix(hsv2rgb(vec3(fract(h + 0.68), 0.85, mix(0.22, 0.12, late))), c, smoothstep(0.0, 0.55, y)); // top
+		c = mix(hsv2rgb(vec3(fract(h + 0.68), 0.85, mix(0.34, 0.18, late))), c, smoothstep(0.0, 0.55, y)); // top
 	if (y > 0.45)
 		c = mix(c, hsv2rgb(vec3(fract(h + 0.96), 0.85, mix(0.85, 0.6, late))), smoothstep(0.45, 0.8, y)); // low
 	if (y > 0.7)
@@ -491,17 +492,23 @@ vec3 mm_compose(vec2 uv)
 		vec4 f = field(sh.xy);
 		float norm = 1.0 / (1.0 + 2.0 * clamp(streak, 0.0, 1.0));
 		float bank = mm_bankAt(sh.xy) * waves;
-		float k = sh.z * (1.0 + 2.5 * bank);
+		float k = min(sh.z, 6.0) * (1.0 + 4.0 * bank);
 		float fine = f.b * norm;
 		float wide = cs.b * (1.0 / 16.0);
 		// the sheet is not even: some of it is thicker (more birds deep), drifting with the flock
 		vec2 q = sh.xy * vec2(9.0, 5.0) + iSeed * 30.0;
-		float thick = 0.55 + 0.9 * (0.5 + 0.5 * sin(q.x + iTime * 0.3 + 1.3 * sin(q.y * 0.7)) * sin(q.y - iTime * 0.2 + 0.8 * sin(q.x * 0.6)));
-		float dens = mix(fine, wide, 0.65 * smoothstep(1.2, 4.0, k)) * k * thick;
-		float ink = 1.0 - exp(-dens * 3.2);
+		float thick = 0.4 + 1.2 * (0.5 + 0.5 * sin(q.x + iTime * 0.3 + 1.3 * sin(q.y * 0.7)) * sin(q.y - iTime * 0.2 + 0.8 * sin(q.x * 0.6)));
+		// at its rim the sheet curls away from you, so you look along it: the edge is a dark lip
+		// and the inside, face-on, is a see-through haze of single birds
+		float sd = mm_bodyAt(sh.xy, iTime);
+		float lip = 1.0 + 2.2 * smoothstep(-0.07, -0.005, sd);
+		float body = smoothstep(0.0, -0.1, sd);
+		float dens = mix(fine, wide, 0.45 * smoothstep(1.5, 5.0, k)) * pow(k, 1.25) * thick * lip;
+		float ink = 1.0 - exp(-dens * mix(1.4, 2.2, 1.0 - body));
 		vec3 ember = hsv2rgb(vec3(fract(h + 0.06 + 0.05 * f.r), 0.75, 1.0)) * 1.2;
 		vec3 sil = c * (1.0 - ink * 0.97);
-		vec3 lit = c * (1.0 - ink * 0.5) + ember * ink;
+		float inkE = 1.0 - exp(-dens * 0.8);
+		vec3 lit = c * (1.0 - inkE * 0.5) + ember * inkE;
 		float tone = clamp(birdTone, 0.0, 1.0);
 		c = mix(sil, lit, smoothstep(0.45, 1.0, tone));
 	}
