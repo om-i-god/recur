@@ -1,0 +1,27 @@
+{
+  "name": "Guilloche — Watch Dial",
+  "patch": "guilloche.glsl",
+  "values": {
+    "macro1": 0.85,
+    "macro2": 0.8,
+    "macro3": 0.25,
+    "macro4": 0.56,
+    "macro5": 0.5,
+    "macro6": 0.3,
+    "macro7": 0.35,
+    "macro8": 1.0,
+    "u.rosetteSize": 0.58,
+    "u.borders": 0.0,
+    "u.medallions": 0.0,
+    "u.groundLight": 0.7,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.03,
+    "mod.1.macro5": 0.3
+  },
+  "tags": [
+    "pattern",
+    "geometric",
+    "calm",
+    "lfo"
+  ]
+}

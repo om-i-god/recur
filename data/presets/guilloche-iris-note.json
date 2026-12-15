@@ -1,0 +1,27 @@
+{
+  "name": "Guilloche — Iris Note",
+  "patch": "guilloche.glsl",
+  "values": {
+    "macro1": 0.17,
+    "macro2": 0.35,
+    "macro3": 0.7,
+    "macro4": 0.75,
+    "macro5": 0.8,
+    "macro6": 0.5,
+    "macro7": 0.7,
+    "macro8": 0.0,
+    "u.glowAmt": 0.8,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.06,
+    "mod.1.macro6": 0.45,
+    "lfo2.shape": 1,
+    "lfo2.rate": 0.02,
+    "mod.2.macro4": 0.15
+  },
+  "tags": [
+    "pattern",
+    "geometric",
+    "moving",
+    "lfo"
+  ]
+}
