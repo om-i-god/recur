@@ -1,5 +1,5 @@
 // Caustics: the floor of a swimming pool on a sunny day. A floor of small glossy tiles in bright
-// turquoise and aqua, with a deep-blue lane stripe, lies under moving water; the water bends the
+// turquoise and aqua lies under moving water; the water bends the
 // tiles into a slow wobble and focuses the sunlight into a bright, swimming web of caustic
 // lines that splits into rainbow fringes at its edges. The feedback buffer holds the caustic
 // light alone: each frame's web is laid over a fading copy of the last, so the brightest knots
@@ -22,7 +22,7 @@ uniform float tileSize = 0.5; // @range 0 1 @macro 7 @label "Tile Size"
 uniform float shimmer = 0.5; // @range 0 1 @macro 8 @label "Shimmer Trail"
 // @group Pool
 uniform float sharpness = 6.0; // @range 3 10 @step 0.5 @label "Web Sharpness"
-uniform float laneStripe = 1.0; // @range 0 1 @step 1 @toggle @label "Lane Stripe"
+uniform float laneStripe = 1.0; // @range 0 1 @step 1 @toggle @label "Tile Gloss"
 uniform float depthShade = 0.35; // @range 0 1 @step 0.05 @label "Deep End Shade"
 uniform float tileVariety = 0.5; // @range 0 1 @step 0.05 @label "Tile Variety"
 
@@ -109,19 +109,12 @@ vec3 ca_floor(vec2 uv, float asp)
 	float hue = poolPalette - 0.02 + (h - 0.5) * 0.08 * tileVariety;
 	float val = 0.82 + 0.18 * h * tileVariety;
 	float sat = 0.78 + 0.2 * ca_hash(cell + 3.7) * tileVariety;
-	// the lane stripe: a band of deep-blue tiles with a T at the end
-	float lane = 0.0;
-	if (laneStripe > 0.5) {
-		float ly = floor(n * 0.5);
-		float lx0 = floor(n * asp * 0.15);
-		lane = step(abs(cell.y - ly), 0.5 + floor(n * 0.025)) * step(lx0, cell.x);
-		lane = max(lane, step(abs(cell.x - lx0), 0.5) * step(abs(cell.y - ly), floor(n * 0.12)));
-	}
-	vec3 tile = hsv2rgb(vec3(fract(hue + 0.08 * lane), mix(sat, 0.95, lane), mix(val, 0.45, lane)));
-	// glossy bevel on every tile, grout between
+	vec3 tile = hsv2rgb(vec3(fract(hue), sat, val));
+	// glossy bevel on every tile (Tile Gloss adds a bright catch along each tile's upper edge), grout between
 	float edge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
 	float bevel = smoothstep(0.0, 0.18, edge);
 	tile *= 0.85 + 0.15 * bevel + 0.12 * (1.0 - f.y) * bevel;
+	tile += laneStripe * 0.12 * smoothstep(0.16, 0.06, f.y) * smoothstep(0.03, 0.08, edge);
 	vec3 grout = hsv2rgb(vec3(fract(poolPalette + 0.02), 0.35, 0.95));
 	vec3 c = mix(grout, tile, smoothstep(0.03, 0.07, edge));
 	vec4 inp = input(uv);

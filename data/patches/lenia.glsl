@@ -11,8 +11,10 @@
 // so creatures thin and fade or swell and divide. A census of the world (16 x 9 zones) keeps it
 // alive: a zone that has emptied, frozen or flooded hatches a newcomer (mostly an Orbium,
 // sometimes a patch of noise), and where colliding creatures explode into a spreading soup a
-// blight sweeps through and withers it. The view sits a touch closer than the whole world, so the
-// creatures read larger.
+// blight sweeps through and withers it (only the soup: a crowd of gliders is left to swim). Zones
+// reseed within a second or two, so the field stays busy. The creatures glow with a soft bloom over
+// a luminous, slowly drifting deep-water backdrop (teal into violet). The view sits a touch closer
+// than the whole world, so the creatures read larger.
 // The world state holds density (r), growth (g), a glowing trail (b) and recent change (a); the
 // zones state holds each zone's mass, activity, reseed clock and blight, plus the view's drift.
 // Core controls: Zoom magnifies and Rotate turns the view while it slowly pans across the
@@ -209,7 +211,7 @@ vec2 le_zone(vec2 uv)
 // the tick a zone's clock must reach to reseed (about 0.7 .. 5 s, sooner with more Reseeding)
 float le_zone_due(vec2 zc)
 {
-	float base = mix(240.0, 60.0, reseed);
+	float base = mix(130.0, 24.0, reseed);
 	return floor(base * (0.7 + 0.6 * le_hash(zc * 1.3 + 17.0)));
 }
 
@@ -383,8 +385,8 @@ vec4 census(vec2 uv)
 	act /= 25.0;
 	// a zone counts toward reseeding while it is empty, frozen (alive but barely changing) or
 	// flooded (a uniform blanket of life)
-	float dead = mass < 0.004 ? 1.0 : 0.0;
-	float frozen = (mass >= 0.004 && act < 0.0004) ? 1.0 : 0.0;
+	float dead = mass < 0.012 ? 1.0 : 0.0;
+	float frozen = (mass >= 0.012 && act < 0.0004) ? 1.0 : 0.0;
 	float flooded = mass > 0.5 ? 1.0 : 0.0;
 	float due = le_zone_due(zc);
 	float clock = z.z;
@@ -400,10 +402,10 @@ vec4 census(vec2 uv)
 	vec4 zs = zonesAt(vec2(zc.x, rc_mod(zc.y + 8.0, 9.0)));
 	float nb = 0.25 * (ze.x + zw.x + zn.x + zs.x);
 	float blight = z.w;
-	if (mass > 0.13 && nb > 0.11)
+	if (mass > 0.2 && nb > 0.15)
 		blight = 1.0;
 	// it spreads through a soup zone to zone, so a whole carpet withers in a sweeping wave
-	if (mass > 0.07 && max(max(ze.w, zw.w), max(zn.w, zs.w)) > 0.5)
+	if (mass > 0.18 && max(max(ze.w, zw.w), max(zn.w, zs.w)) > 0.5)
 		blight = 1.0;
 	if (mass < 0.015)
 		blight = 0.0;
@@ -447,24 +449,39 @@ vec4 output(vec2 uv)
 	// edge strength from the smooth density's screen-space slope (one world texel spans about four
 	// pixels, so the slope is scaled back up to per-texel)
 	float edge = clamp(length(vec2(dFdx(s.r), dFdy(s.r))) * iResolution.y / worldSize.y * 4.0, 0.0, 1.0);
-	// a soft halo: the density read wider
+	// a soft halo: the density read wider, and a bloom wider still
 	vec2 hx = worldTexel * 4.0;
 	float halo = (world(q + vec2(hx.x, hx.y)).r + world(q + vec2(-hx.x, hx.y)).r + world(q + vec2(hx.x, -hx.y)).r
 		+ world(q - hx).r) * 0.25;
+	vec2 bx = worldTexel * 11.0;
+	float bloom = (world(q + vec2(bx.x, 0.0)).r + world(q - vec2(bx.x, 0.0)).r + world(q + vec2(0.0, bx.y)).r
+		+ world(q - vec2(0.0, bx.y)).r + world(q + bx * 0.7).r + world(q - bx * 0.7).r
+		+ world(q + vec2(bx.x, -bx.y) * 0.7).r + world(q + vec2(-bx.x, bx.y) * 0.7).r) * 0.125;
+	bloom = 0.6 * bloom + 0.4 * halo;
 
-	// palette (at 0.5): an indigo deep, violet trails, bodies magenta where fading and orange where
-	// growing, gold-white in the dense core, cyan rims
+	// palette (at 0.5): a glowing deep-sea backdrop (indigo into teal and violet, slowly drifting),
+	// violet trails, bodies magenta where fading and orange where growing, gold-white in the dense
+	// core, cyan rims
 	float h = lePalette - 0.5 + iHuePhase;
-	// the deep stays in the blues, violets and magentas whatever the palette, so it always reads as night
-	vec3 groundCol = hsv2rgb(vec3(0.6 + 0.3 * fract(h + 0.25) + 0.03 * sin(uv.x * 2.1 + iTime * 0.05), 0.85, 0.06 + 0.16 * ground));
+	// the deep stays in the blues, violets and magentas whatever the palette, so it always reads as
+	// a luminous water the creatures swim in; it drifts with the view
+	vec2 wq = (q - gl.yz) * vec2(3.0, 2.0);
+	float n1 = noise(wq + vec2(iTime * 0.03, -iTime * 0.02));
+	float n2 = noise(wq * 2.3 - vec2(iTime * 0.05, 1.7));
+	float neb = n1 * 0.65 + n2 * 0.35;
+	float gh = 0.6 + 0.3 * fract(h + 0.25);
+	vec3 deepA = hsv2rgb(vec3(gh - 0.15, 0.85, 0.1 + 0.22 * ground));
+	vec3 deepB = hsv2rgb(vec3(min(gh + 0.1, 0.88), 0.8, 0.14 + 0.3 * ground));
+	vec3 groundCol = mix(deepA, deepB, smoothstep(0.25, 0.8, neb)) * (0.75 + 0.5 * uv.y);
 	vec3 trailCol = hsv2rgb(vec3(fract(h + 0.76), 0.9, 1.0));
-	vec3 c = groundCol + trailCol * clamp(s.b - a, 0.0, 1.0) * 0.45 * glow;
+	vec3 c = groundCol + trailCol * clamp(s.b - a, 0.0, 1.0) * 0.6 * glow;
 	float gr = clamp(G * 0.5 + 0.5, 0.0, 1.0);
 	vec3 coolCol = hsv2rgb(vec3(fract(h + 0.87), 0.9, 1.0));
 	vec3 hotCol = hsv2rgb(vec3(fract(h + 0.06), 0.95, 1.0));
 	vec3 bodyCol = mix(coolCol, hotCol, smoothstep(0.3, 0.9, gr));
 	bodyCol = mix(bodyCol, vec3(1.0, 0.92, 0.7), smoothstep(0.7, 1.0, a) * 0.6);
-	c += hsv2rgb(vec3(fract(h + 0.92), 0.85, 1.0)) * halo * glow * 1.1;
+	c += hsv2rgb(vec3(fract(h + 0.92), 0.85, 1.0)) * halo * glow * 0.9;
+	c += hsv2rgb(vec3(fract(h + 0.98), 0.8, 1.0)) * bloom * glow * 1.3;
 	c = mix(c, bodyCol * (0.85 + 0.55 * a + 0.6 * iKick), smoothstep(0.03, 0.4, a));
 	// rim light on the creatures' edges, sparkling with the hats on the growing side
 	vec3 rimCol = hsv2rgb(vec3(fract(h + 0.5), 0.75, 1.0));
