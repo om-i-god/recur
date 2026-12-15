@@ -1,23 +1,23 @@
 // Plankton: a night sea seen from above, full of bioluminescent plankton that light up wherever the
-// water is disturbed. Breaking wave edges roll up the frame and flare blue-white along the sections
-// where they break, leaving glowing foam behind; unseen swimmers cut through the water trailing
-// bright wakes that the current curls into eddies; now and then something breaks the surface and a
-// ring of light ripples out. Every disturbance glows hot cyan-white, cools to green and deep blue
-// and fades, and the glow is speckled with sparkling points as single cells flash. Under the glow
-// the water is a deep teal and indigo, its surface rippling with moving wavelets that catch a
-// faint sky sheen.
+// water is disturbed. Waves roll up the frame and break in ragged stretches, their lips spraying
+// light and leaving lacy, fraying foam that glows and slowly drifts apart; manta rays glide through,
+// dark shapes seen only against the light their wingtips stir, trailing curling eddies of glow;
+// now and then something breaks the surface and a faint glow spreads out from it. Every
+// disturbance glows hot cyan-white, cools to green and deep blue and fades, and the glow is
+// speckled with sparkling points as single cells flash. Under the glow the water is a deep teal
+// and indigo, its surface rippling with moving wavelets that catch a faint sky sheen.
 // The feedback buffer is the glow itself (.r how much light, .g how fresh): each frame it is
-// carried along by the current (a slow curling flow plus the swirl behind each swimmer and the
+// carried along by the current (a slow curling flow plus the eddies off each ray's wingtips and the
 // surge behind each wave), cools and fades, and fresh light is added where the water is stirred.
 // The surface, the colours and the sparkles are drawn in the output.
 // Core controls: Zoom spreads the glow out from the centre above its resting 1.01 and gathers it
 // below, Rotate swirls it round the centre, Decay (with Glow Life) sets how long it lingers, Hue
 // Shift turns the glow's colour, Input Mix lets the input's bright parts stir the water.
-// Macros: 1 stir (swimmers' speed and wake), 2 surf (breaking waves), 3 ripples, 4 palette,
+// Macros: 1 stir (the rays' speed and wake), 2 surf (breaking waves), 3 ripples, 4 palette,
 // 5 glow life, 6 sparkle, 7 current (how much the flow curls the glow), 8 water (surface detail).
 
 // @group Sea
-uniform float plStir = 0.5; // @range 0 1 @macro 1 @label "Stir (Swimmers)"
+uniform float plStir = 0.5; // @range 0 1 @macro 1 @label "Stir (Rays)"
 uniform float plSurf = 0.5; // @range 0 1 @macro 2 @label "Surf"
 uniform float plRipples = 0.5; // @range 0 1 @macro 3 @label "Ripples"
 uniform float plPalette = 0.5; // @range 0 1 @macro 4 @label "Palette"
@@ -26,7 +26,7 @@ uniform float plSparkle = 0.5; // @range 0 1 @macro 6 @label "Sparkle"
 uniform float plCurrent = 0.5; // @range 0 1 @macro 7 @label "Current"
 uniform float plWater = 0.5; // @range 0 1 @macro 8 @label "Water"
 // @group Look
-uniform float plSwimmers = 3.0; // @range 0 3 @step 1 @int @label "Swimmers"
+uniform float plSwimmers = 2.0; // @range 0 3 @step 1 @int @label "Rays"
 uniform float plGlow = 1.0; // @range 0.3 2 @step 0.05 @label "Glow Brightness"
 uniform float plDepth = 0.5; // @range 0 1 @step 0.05 @label "Water Colour"
 
@@ -39,25 +39,49 @@ float pl_hash(vec2 p)
 
 float pl_clock()
 {
-	return iTime * (0.7 + 2.2 * plStir) + 40.0;
+	return iTime * (0.35 + 0.9 * plStir) + 40.0;
 }
 
-// swimmer i's position at time t (aspect space, centred): a long looping path with a weave
+// ray i's position at time t (aspect space, centred): a long, slow looping glide
 vec2 pl_swimPos(float fi, float t)
 {
 	float a = 0.11 + 0.03 * fi;
 	float b = 0.08 + 0.025 * fi;
 	float s = fi * 2.1 + 0.7;
-	return vec2(0.72 * sin(t * a + s) + 0.12 * sin(t * a * 2.7 + s * 3.0) + 0.03 * sin(t * 1.3 + s),
-		    0.36 * sin(t * b + s * 1.9) + 0.07 * sin(t * b * 3.1 + s) + 0.03 * cos(t * 1.1 + s * 2.0));
+	return vec2(0.62 * sin(t * a + s) + 0.1 * sin(t * a * 2.7 + s * 3.0),
+		    0.3 * sin(t * b + s * 1.9) + 0.06 * sin(t * b * 3.1 + s));
 }
 
-// swimmer i: .xy position, .zw heading (unit)
+// ray i: .xy position, .zw heading (unit)
 vec4 pl_swimmer(float fi, float t)
 {
 	vec2 p0 = pl_swimPos(fi, t);
 	vec2 d = pl_swimPos(fi, t + 0.05) - p0;
 	return vec4(p0, d / (length(d) + 0.000001));
+}
+
+// a ray's half span, its wings beating slowly
+float pl_span(float fi)
+{
+	return (0.1 + 0.02 * fi) * (0.9 + 0.1 * sin(iTime * 1.6 + fi * 2.0));
+}
+
+// how much of a ray covers d (d = point - ray centre, h = heading): seen from above, wide
+// swept-back wings with a rounded leading edge, pointed tips and a whip of a tail
+float pl_rayMask(vec2 d, vec2 h, float span)
+{
+	float u = dot(d, h) / span;
+	float v = abs(dot(d, vec2(-h.y, h.x))) / span;
+	float vc = min(v, 1.0);
+	float front = 0.42 - 0.42 * vc - 0.45 * vc * vc;
+	float back = -0.36 + 0.3 * vc - 0.4 * vc * vc;
+	// the body: a raised head between the wings, a thicker trunk behind
+	front += 0.08 * (1.0 - smoothstep(0.08, 0.24, vc));
+	back -= 0.14 * (1.0 - smoothstep(0.12, 0.32, vc));
+	float e = 0.025;
+	float body = smoothstep(front + e, front - e, u) * smoothstep(back - e, back + e, u) * smoothstep(1.0, 0.96, v);
+	float tail = smoothstep(0.025, 0.0, v) * smoothstep(-1.4, -0.35, u) * step(u, -0.3);
+	return max(body, tail * 0.8);
 }
 
 // the surf: wave front k's distance across the frame (along its travel), and how far through
@@ -81,8 +105,7 @@ vec4 generate(vec2 uv)
 	vec2 q = (uv - 0.5) * vec2(asp, 1.0);
 	float t = iTime;
 	float e = 0.0;
-	float crisp = 0.0;
-	// swimmers: a bright bow and a trail, with turbulent V arms
+	// rays: the water churns off their wingtips and the trailing edges of their wings
 	float ts = pl_clock();
 	for (int i = 0; i < 3; i++) {
 		float fi = float(i);
@@ -90,17 +113,22 @@ vec4 generate(vec2 uv)
 			break;
 		vec4 sw = pl_swimmer(fi, ts);
 		vec2 d = q - sw.xy;
-		if (dot(d, d) > 0.09)
+		if (dot(d, d) > 0.06)
 			continue;
-		float along = -dot(d, sw.zw); // behind the swimmer is positive
-		float across = dot(d, vec2(-sw.w, sw.z));
-		// the water churns round its body; the flow carries that off and curls it into a trail
-		float churn = noise(q * 70.0 + fi * 9.0) * noise(q * 31.0 - fi * 4.0) * 2.5;
-		vec2 db = d + sw.zw * 0.012;
-		float along2 = dot(db, sw.zw);
-		float across2 = dot(db, vec2(-sw.w, sw.z));
-		float arm = exp(-along2 * along2 / 0.0004 - across2 * across2 / 0.00006) * churn;
-		e += arm * (0.1 + 0.2 * plStir);
+		float span = pl_span(fi);
+		vec2 h = sw.zw;
+		vec2 sd = vec2(-h.y, h.x);
+		float churn = noise(q * 60.0 + fi * 9.0) * noise(q * 27.0 - fi * 4.0) * 2.5;
+		vec2 t1 = d - (sd * span * 0.97 - h * span * 0.45);
+		vec2 t2 = d - (-sd * span * 0.97 - h * span * 0.45);
+		float tips = exp(-dot(t1, t1) / 0.0004) + exp(-dot(t2, t2) / 0.0004);
+		float u = dot(d, h) / span;
+		float v = abs(dot(d, sd)) / span;
+		// just behind the swept trailing edge of each wing
+		float vm = min(v, 1.0);
+		float ub = u - (-0.42 + 0.3 * vm - 0.4 * vm * vm);
+		float wash = exp(-ub * ub / 0.01) * smoothstep(1.05, 0.2, v);
+		e += (tips * 0.45 + wash * 0.3) * churn * (0.15 + 0.3 * plStir);
 	}
 	// the surf: breaking sections flare along each front, foam behind it
 	vec2 D = pl_surfDir();
@@ -111,25 +139,28 @@ vec4 generate(vec2 uv)
 		float fk = float(k);
 		vec2 fr = pl_front(fk, t);
 		float rel0 = fr.x - s;
-		if (rel0 < -0.1 || rel0 > 0.2)
+		if (rel0 < -0.16 || rel0 > 0.26)
 			continue;
-		float wob = 0.05 * noise(vec2(lat * 2.5 + fk * 7.0, t * 0.1)) + 0.015 * sin(lat * 9.0 + t * 0.7 + fk);
+		float wob = 0.09 * noise(vec2(lat * 1.2 + fk * 7.0, t * 0.05)) + 0.05 * noise(vec2(lat * 5.0 + fk * 3.0, t * 0.2))
+			  + 0.035 * noise(vec2(lat * 11.0 - fk, t * 0.35)) + 0.015 * noise(vec2(lat * 26.0, t * 0.5 + fk));
 		float fp = fr.x + wob;
 		float rel = fp - s; // > 0 behind the front
-		if (rel < -0.02 || rel > 0.12)
+		if (rel < -0.04 || rel > 0.14)
 			continue;
 		float life = smoothstep(0.0, 0.12, fr.y) * smoothstep(1.0, 0.85, fr.y);
-		float brk = smoothstep(0.42, 0.7, noise(vec2(lat * 3.5 + fk * 13.0, t * 0.35 + fk * 5.0)));
-		brk = max(brk, 0.15);
-		float edge = exp(-rel * rel / 0.00012);
-		crisp += exp(-rel * rel / 0.000012) * brk * life * (0.3 + 0.9 * plSurf);
+		// only some stretches of each wave are breaking at any moment
+		float brk = smoothstep(0.35, 0.75, noise(vec2(lat * 2.2 + fk * 13.0, t * 0.3 + fk * 5.0)));
 		// lacy foam, fixed in the water, lit up as the broken water churns through it
 		vec2 fq = q * 16.0 + fk * 20.0;
 		float l1 = 1.0 - abs(noise(fq) * 2.0 - 1.0);
 		float l2 = 1.0 - abs(noise(rot(fq, 0.7) * 2.1 + 5.0) * 2.0 - 1.0);
 		float lace = pow(l1, 6.0) + 0.6 * pow(l2, 8.0);
-		float foam = smoothstep(0.0, 0.008, rel) * exp(-rel / 0.03) * lace;
-		e += (edge * 0.45 + foam * 0.9) * brk * life * (0.15 + 0.9 * plSurf);
+		float patchy = smoothstep(0.25, 0.65, noise(q * 7.0 + vec2(fk * 9.0, t * 0.1)));
+		// the breaking lip: ragged, spraying a little ahead, never a clean line
+		float ragged = 0.2 + 1.6 * lace + 0.6 * noise(vec2(lat * 40.0, t * 3.0 + fk));
+		float lip = exp(-rel * rel / 0.00025) * ragged;
+		float foam = smoothstep(-0.01, 0.01 + 0.04 * noise(vec2(lat * 18.0, fk * 5.0 + t * 0.2)), rel) * exp(-rel / 0.045) * lace * (0.4 + 0.9 * patchy);
+		e += (lip * 0.35 + foam * 0.9) * brk * life * (0.15 + 0.9 * plSurf);
 	}
 	// ripples: something breaks the surface, and a ring of light runs out
 	for (int j = 0; j < 4; j++) {
@@ -144,29 +175,22 @@ vec4 generate(vec2 uv)
 		float r = length(dc);
 		if (abs(r - 0.6 * (0.012 + 0.09 * sqrt(age))) > 0.6 * (0.012 + 0.09 * sqrt(age)) + 0.05)
 			continue;
-		// the ring is uneven: it wobbles and breaks where the water was calmer
+		// a faint, soft ring of light runs out and spreads into a glow
 		vec2 dir = dc / (r + 0.0001);
-		float wob = noise(dir * 1.2 + cyc * 7.1 + fj * 3.0);
-		float rad = (0.012 + 0.09 * sqrt(age)) * (0.96 + 0.08 * wob);
-		float rw = 0.004 + 0.004 * age;
+		float rad = 0.012 + 0.09 * sqrt(age);
+		float rw = 0.012 + 0.012 * age;
 		float r1 = (r - rad) / rw;
-		float r2 = (r - rad * 0.72) / rw;
-		float r3 = (r - rad * 0.47) / rw;
-		float ring = exp(-r1 * r1) + 0.55 * exp(-r2 * r2) + 0.3 * exp(-r3 * r3);
-		ring *= smoothstep(0.1, 0.5, noise(dir * 1.6 + cyc * 3.3 + fj));
-		// the ring itself is drawn crisp (it would fill into a disc if it were carried); only a
-		// little light is left behind in the water as it passes
-		crisp += ring * exp(-age * 1.1) * (0.25 + 0.5 * plRipples);
-		e += ring * exp(-age * 1.3) * 0.04;
+		float ring = exp(-r1 * r1) * (0.5 + 0.5 * noise(dir * 2.0 + cyc * 3.3 + fj));
+		e += ring * exp(-age * 1.2) * 0.035 * (0.3 + plRipples);
 	}
 	if (inputMix > 0.0) {
 		vec4 inp = input(uv);
 		e += smoothstep(0.55, 0.95, luma(inp.rgb)) * inputMix * inp.a * 0.15;
 	}
-	return vec4(e, e, crisp, 1.0);
+	return vec4(e, e, 0.0, 1.0);
 }
 
-// the current (aspect units per tick): a slow curling flow, the swirl behind each swimmer and the
+// the current (aspect units per tick): a slow curling flow, the eddies off each ray and the
 // surge behind each wave
 vec2 pl_flow(vec2 q, float t)
 {
@@ -187,14 +211,17 @@ vec2 pl_flow(vec2 q, float t)
 		float d2 = dot(d, d);
 		if (d2 > 0.05)
 			continue;
-		float along = -dot(d, sw.zw);
-		float across = dot(d, vec2(-sw.w, sw.z));
-		// dragged along behind, and spun out into eddies either side
-		float drag = exp(-across * across / 0.0015) * exp(-max(along, 0.0) / 0.08) * step(-0.02, along);
-		v += sw.zw * drag * 0.0012 * (0.4 + 0.9 * plStir);
-		float side = across > 0.0 ? 1.0 : -1.0;
-		vec2 tang = vec2(-d.y, d.x) / (sqrt(d2) + 0.01);
-		v += tang * side * exp(-d2 / 0.01) * step(0.0, along) * 0.0011 * (0.3 + 1.2 * plCurrent);
+		// dragged along under the body, and spun off each wingtip in opposite eddies
+		float span = pl_span(fi);
+		vec2 h = sw.zw;
+		vec2 sd = vec2(-h.y, h.x);
+		v += h * exp(-d2 / (span * span)) * 0.0008 * (0.4 + 0.9 * plStir);
+		for (int k = 0; k < 2; k++) {
+			float sgn = k == 0 ? 1.0 : -1.0;
+			vec2 tp = d - (sd * sgn * span - h * span * 0.6);
+			float t2 = dot(tp, tp);
+			v += vec2(-tp.y, tp.x) / (sqrt(t2) + 0.01) * sgn * exp(-t2 / 0.004) * 0.0012 * (0.3 + 1.2 * plCurrent);
+		}
 	}
 	vec2 D = pl_surfDir();
 	float s = dot(q, D);
@@ -270,9 +297,6 @@ vec4 output(vec2 uv)
 	vec3 gc = mix(cOld, cMid, smoothstep(0.1, 0.5, fresh));
 	gc = mix(gc, cHot, smoothstep(0.55, 1.0, fresh) * smoothstep(0.4, 1.2, gl.r));
 	col += gc * amt * 1.25;
-	// this frame's fresh light, crisp and hot on top (the carried glow softens as it drifts)
-	vec4 now = gen(uv + n.xy * 0.004);
-	col += mix(cMid, cHot, 0.6) * (1.0 - exp(-now.b * 1.6 * plGlow)) * 0.8;
 	// sparkles: single cells flashing inside the glow
 	vec2 sp = uv * iResolution / 3.0;
 	vec2 cell = floor(sp);
@@ -282,6 +306,19 @@ vec4 output(vec2 uv)
 	float dot2 = length(fract(sp) - off);
 	float spark = step(1.0 - 0.045 * (0.2 + plSparkle), hs) * smoothstep(0.55, 0.0, dot2) * (0.4 + 1.2 * pl_hash(cell + slot));
 	col += mix(cMid, vec3(1.0), 0.6) * spark * smoothstep(0.03, 0.4, gl.r) * (0.4 + 1.6 * plSparkle);
+	// the rays: dark shapes gliding under the lit water, seen only against the glow they stir
+	float ts = pl_clock();
+	for (int i = 0; i < 3; i++) {
+		float fi = float(i);
+		if (fi > plSwimmers - 0.5)
+			break;
+		vec4 sw = pl_swimmer(fi, ts);
+		vec2 d = q - sw.xy;
+		if (dot(d, d) > 0.06)
+			continue;
+		float m = pl_rayMask(d, sw.zw, pl_span(fi));
+		col = mix(col, deep * 0.35, m * 0.88);
+	}
 	vec2 vq = uv - 0.5;
 	col *= 1.0 - 0.4 * dot(vq, vq);
 	float l = luma(col);
