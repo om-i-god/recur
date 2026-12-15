@@ -1,10 +1,12 @@
-// Lightning: a night thunderstorm. A heavy deck of billowing storm cloud hangs over a glowing
-// horizon, its undersides lit by the glow; sheet lightning flickers inside it all the time, lighting
-// one part of the deck then another, and slanting rain curtains hang beneath it. Jagged, branching
-// bolts crack down from the deck to the hills, flicker through two or three return strokes and
-// vanish, flooding the cloud around them with light; each leaves a glowing afterimage that slowly
-// blooms outward and cools from white through the afterglow colour (violet by default) as it fades.
-// The far ridge and the near hills catch every flash along their rims.
+// Lightning: a night thunderstorm over a flooded valley. A cumulonimbus deck hangs over a glowing
+// horizon: dark crowns above, rounded billowing undersides lit by the glow, fraying into wisps at
+// its base, with slanting rain curtains beneath. Sheet lightning flickers inside it all the time,
+// lighting one part of the deck then another. Jagged, branching bolts crack down from the deck to
+// the mountains, flicker through two or three return strokes and vanish, flooding the cloud around
+// them with light; each leaves a glowing afterimage that slowly blooms outward and cools from white
+// through the afterglow colour (violet by default) as it fades. A peaked mountain ridge catches the
+// flashes along its crest above a dark forest edge, and the flooded field in front mirrors the
+// glow and every bolt, broken by ripples.
 // The feedback buffer holds only the bolts' light: each frame keeps a softly widened copy of the
 // last, with the channels outside the afterglow colour fading faster, which is what tints the
 // ghosts. The storm sky and hills are drawn under it in the output.
@@ -73,7 +75,7 @@ vec3 lt_ends(float seed, float asp)
 {
 	float x0 = (0.12 + 0.76 * lt_hash(vec2(seed, 1.0))) * asp;
 	float x1 = x0 + (lt_hash(vec2(seed, 2.0)) - 0.5) * 0.6;
-	float y1 = 0.82 + 0.1 * lt_hash(vec2(seed, 3.0));
+	float y1 = 0.77 + 0.07 * lt_hash(vec2(seed, 3.0));
 	return vec3(x0, x1, y1);
 }
 
@@ -122,7 +124,7 @@ float lt_bolt(vec2 p, float seed, float asp)
 // sheet lightning slot i, hidden inside the cloud deck: x = flicker brightness, yz = where it glows
 vec3 lt_sheet(float fi, float asp)
 {
-	float period = mix(1.9, 0.55, strikeRate) * (1.0 + 0.23 * fi);
+	float period = mix(1.5, 0.45, strikeRate) * (1.0 + 0.23 * fi);
 	float tt = iTime / period + fi * 0.61 + 0.17;
 	float cyc = floor(tt);
 	float age = fract(tt) * period;
@@ -136,29 +138,19 @@ vec3 lt_sheet(float fi, float asp)
 	return vec3(a * step(age, 0.8), x, y);
 }
 
-// the deck's slow warp and its scalloped base line at this x (shared by both cloud samples)
-vec3 lt_deck(vec2 p, float t)
+// the deck's base line at this x: rounded hanging lobes, drifting with the clouds
+float lt_base(float x, float t)
 {
-	vec2 q = p * vec2(2.6, 4.4) + vec2(t * 2.0, 0.0);
-	vec2 w = vec2(noise(q * 0.6 + vec2(0.0, t)), noise(q * 0.6 + vec2(5.2, -t))) - 0.5;
-	float base = 0.5 + 0.08 * noise(vec2(p.x * 3.0 + t * 2.0, 2.0)) + 0.05 * noise(vec2(p.x * 8.0 - t, 8.0));
-	return vec3(w * 0.9, base);
+	return 0.46 + 0.07 * noise(vec2(x * 2.6 + t * 2.0, 2.0)) + 0.05 * noise(vec2(x * 6.5 - t * 1.4, 8.0));
 }
 
-// the storm deck's density: rolling billows that hang lumpy undersides down to the base line;
-// fine = 0 drops the small octaves (for the cheap second sample that finds the lit faces)
-float lt_cloud(vec2 p, float t, vec3 dk, float fine)
+// the storm deck's density: smooth fbm billows that thicken upward from a lobed base line (0 at
+// the cloud's edge, rising above 1 in its thick core)
+float lt_cloud(vec2 p, float t, float base, float fine)
 {
-	vec2 q = p * vec2(2.6, 4.4) + vec2(t * 2.0, 0.0) + dk.xy;
-	// billows: folded noise makes round puffs with creases between them
-	float n = abs(noise(q) * 2.0 - 1.0) * 0.55;
-	if (fine > 0.5)
-		n += abs(noise(q * 2.07 + vec2(-t * 3.0, 1.7)) * 2.0 - 1.0) * 0.28 + abs(noise(q * 4.3 + vec2(t * 4.0, 3.1)) * 2.0 - 1.0) * 0.17;
-	else
-		n += 0.2;
-	n = 1.0 - n;
-	float cover = smoothstep(dk.z + 0.05, dk.z - 0.25, p.y);
-	return cover * (0.3 + 0.7 * n);
+	vec2 q = p * vec2(3.0, 3.9) + vec2(t * 2.0, 0.0);
+	float n = noise(q) * 0.5 + noise(q * 2.03 + vec2(-t * 2.5, 1.7)) * 0.27 + noise(q * 4.1 + vec2(t * 3.5, 3.1)) * 0.15;
+	return n - 0.5 + (base - p.y) * 2.4;
 }
 
 vec4 generate(vec2 uv)
@@ -224,11 +216,11 @@ vec4 output(vec2 uv)
 	}
 	// sheet lightning flickering inside the deck: the storm is never still between strikes
 	vec3 sheetCol = hsv2rgb(vec3(fract(mix(boltHue, afterHue, 0.35)), 0.5, 1.0));
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < 2; i++) {
 		vec3 sh = lt_sheet(float(i), asp);
-		vec2 d = (p - sh.yz) * vec2(0.8, 1.6);
-		float g = sh.x * exp(-dot(d, d) * 3.5);
-		lit += sheetCol * g * 2.6;
+		vec2 d = (p - sh.yz) * vec2(0.7, 1.5);
+		float g = sh.x * exp(-dot(d, d) * 3.0);
+		lit += sheetCol * g * 2.4;
 		flash += g * 0.25;
 	}
 	lit *= 0.6 + 0.8 * cloudGlow;
@@ -241,43 +233,73 @@ vec4 output(vec2 uv)
 	c += lit * 0.25 * smoothstep(0.3, 0.9, uv.y);
 	// rain curtains slanting down from the deck, brightest where something lights them
 	float slant = p.x + p.y * 0.18;
-	float band = smoothstep(0.3, 0.8, noise(vec2(slant * 2.2 + t * 1.5, 0.5)));
+	float band = smoothstep(0.1, 0.9, 0.5 + 0.3 * sin(slant * 5.1 + t * 3.0) + 0.2 * sin(slant * 11.7 - t * 2.0));
 	float streak = noise(vec2(slant * 170.0, p.y * 2.5 - iTime * 9.0));
 	streak = smoothstep(0.45, 0.95, streak);
 	float rain = band * smoothstep(0.4, 0.6, uv.y) * smoothstep(0.95, 0.7, uv.y);
 	vec3 rainCol = skyLow * (0.3 + 0.3 * cloudGlow) + lit * 0.5;
 	c += rainCol * rain * (0.2 + 0.8 * streak) * 0.6;
-	// the cloud deck: dark billows, underlit by the horizon glow, lit through by every flash
-	vec3 dk = lt_deck(p, t);
-	float dn = lt_cloud(p, t, dk, 1.0);
-	float dDown = lt_cloud(p + vec2(0.012, 0.03), t, dk, 0.0);
-	float under = clamp((dn - dDown) * 5.0 + 0.1, 0.0, 1.0); // faces turned down toward the glow
-	float alpha = smoothstep(0.12, 0.42, dn);
-	// a slow ambient glow wandering through the deck, so it is never one flat dark mass
-	float amb = noise(p * vec2(1.3, 2.2) + vec2(-t * 1.7, t * 0.9));
-	vec3 body = hsv2rgb(vec3(fract(skyHue - 0.04 + 0.08 * dn), 0.8, 0.14 + 0.2 * amb * amb + 0.14 * (1.0 - dn) * smoothstep(0.0, 0.6, uv.y)));
-	vec3 rim = hsv2rgb(vec3(fract(skyHue + 0.13), 0.75, 1.0)) * (0.5 + 0.6 * cloudGlow);
-	// thin wisps at the deck's base glow through with the light behind them (no dark seam)
-	float wisp = 1.0 - smoothstep(0.15, 0.5, dn);
-	vec3 cl = body + rim * (under + wisp * 0.7) * (0.25 + 0.75 * smoothstep(0.1, 0.55, uv.y));
-	// light scattered through the cloud: thin edges glow hard, thick cores softer
-	cl += lit * (0.4 + 0.8 * (1.0 - dn)) * (0.6 + 0.9 * under);
+	// the cloud deck: a billowing cumulonimbus volume, dark on top, its rounded undersides lit by
+	// the horizon glow, fraying into wisps at its base, lit through by every flash
+	float base = lt_base(p.x, t);
+	float D = lt_cloud(p, t, base, 1.0);
+	float Dd = lt_cloud(p + vec2(0.0, 0.025), t, base, 0.0);
+	// a face whose cloud thins out just below it is a rounded underside, turned to the glow
+	float under = clamp((D - Dd) * 5.0 + 0.05, 0.0, 1.0);
+	float alpha = smoothstep(0.0, 0.16, D); // wispy, soft edges
+	float dn = clamp(D, 0.0, 1.0);
+	float low = smoothstep(base - 0.45, base, p.y); // 0 high in the deck, 1 at its base
+	// thick cores and the deck's crown are dark; thinner cloud is lighter, so the billows read in depth
+	float thin = 1.0 - smoothstep(0.0, 0.7, D);
+	vec3 body = hsv2rgb(vec3(fract(skyHue - 0.03 + 0.05 * low), 0.75, 0.06 + 0.1 * low + 0.16 * thin));
+	vec3 glowCol = hsv2rgb(vec3(fract(skyHue + 0.13), 0.7, 1.0)) * (0.45 + 0.6 * cloudGlow);
+	vec3 cl = body + glowCol * (under * (0.12 + 0.88 * low) * 0.85 + thin * thin * low * 0.25);
+	// light scattered through the cloud: soft and wide, strongest through thinner cloud
+	cl += lit * (0.45 + 0.6 * thin) * (0.6 + 0.7 * under);
 	c = mix(c, cl, alpha);
 	// the bolts and their afterimages
 	vec3 l = prev(uv).rgb;
 	c += l * (1.0 - 0.5 * alpha * dn);
-	// the land: a far ridge in the haze and near hills, rims lit by the glow and the flashes
+	// the land: a far mountain ridge in the haze, a near ridge with a ragged line of pines, and a
+	// flooded field in front that mirrors the sky glow and every bolt
 	if (hills > 0.5) {
-		float fy = 0.81 + 0.03 * noise(vec2(p.x * 4.0, 1.0)) + 0.012 * noise(vec2(p.x * 16.0, 2.0));
-		float hy = 0.88 + 0.045 * noise(vec2(p.x * 2.5, 3.0)) + 0.02 * noise(vec2(p.x * 9.0, 5.0));
-		float fm = smoothstep(fy - 0.002, fy + 0.002, uv.y);
-		vec3 far = mix(skyLow * 0.55, hsv2rgb(vec3(fract(skyHue + 0.03), 0.8, 0.16)), smoothstep(fy, fy + 0.06, uv.y));
-		far += flashCol * 0.25 + skyLow * 0.5 * exp(-max(uv.y - fy, 0.0) * 160.0);
+		float wl = 0.875; // the waterline
+		// far ridge: peaked, catching the glow along its crest
+		float fr = 1.0 - abs(noise(vec2(p.x * 3.0, 1.0)) * 2.0 - 1.0);
+		float fy = 0.8 - 0.11 * fr * fr * fr - 0.012 * sin(p.x * 23.0 + 2.0 * fr);
+		float fm = smoothstep(fy - 0.0015, fy + 0.0015, uv.y);
+		vec3 far = mix(skyLow * 0.5, hsv2rgb(vec3(fract(skyHue + 0.03), 0.8, 0.17)), smoothstep(fy, fy + 0.05, uv.y));
+		far += flashCol * 0.3 + skyLow * 0.45 * exp(-max(uv.y - fy, 0.0) * 180.0);
 		c = mix(c, far, fm);
-		float m = smoothstep(hy - 0.003, hy + 0.003, uv.y);
-		vec3 hillCol = hsv2rgb(vec3(fract(skyHue + 0.01), 0.85, 0.07)) + flashCol * 0.1 * smoothstep(hy + 0.1, hy, uv.y);
-		hillCol += (skyLow * 0.45 + flashCol * 0.7) * exp(-max(uv.y - hy, 0.0) * 120.0);
+		// near ridge with pines: each tree a narrow spire of its own height
+		float hy = 0.845 + 0.02 * noise(vec2(p.x * 2.2, 3.0)) + 0.004 * sin(p.x * 11.0);
+		// a forest edge: clumps of pines of every height, thinning to gaps
+		float tx = p.x * 75.0;
+		float tc = floor(tx);
+		float th = lt_hash(vec2(tc, 21.0));
+		float tf = abs(fract(tx) - 0.5) * 2.0;
+		float clump = smoothstep(0.3, 0.65, noise(vec2(p.x * 4.0, 7.0)));
+		float tree = clump * (0.006 + 0.024 * th * th + 0.01 * clump) * max(1.0 - tf * (1.0 + 0.4 * th), 0.0);
+		tree = max(tree, clump * 0.005 * (0.7 + 0.3 * th)); // the canopy between
+		float ty = hy - tree;
+		float m = smoothstep(ty - 0.0015, ty + 0.0015, uv.y);
+		vec3 hillCol = hsv2rgb(vec3(fract(skyHue + 0.01), 0.85, 0.05)) + flashCol * 0.06;
+		hillCol += (skyLow * 0.25 + flashCol * 0.5) * exp(-max(uv.y - ty, 0.0) * 200.0);
 		c = mix(c, hillCol, m);
+		// the flooded field: the sky glow and the bolts mirrored, broken by ripples and rain rings
+		if (uv.y > wl) {
+			float dw = uv.y - wl;
+			float rip = noise(vec2(p.x * 5.0, dw * 140.0 - iTime * 1.2)) - 0.5;
+			vec2 mu = vec2(uv.x + rip * 0.02 * (0.3 + dw * 6.0), wl - dw * 1.6);
+			// the glow just above the hills, mirrored: brightest at the waterline
+			vec3 refl = mix(skyLow * 0.7, skyTop * 0.6, smoothstep(0.0, 0.15, dw)) + lit * 0.15;
+			refl += prev(mu).rgb * 0.9;
+			float sheen = 0.75 + 0.5 * smoothstep(0.1, 0.4, rip);
+			vec3 water = refl * sheen * 0.75 + flashCol * 0.12;
+			// the bank's dark edge where it meets the water
+			water *= smoothstep(0.0, 0.004, dw);
+			c = water;
+		}
 	}
 	c += vec3(0.07, 0.05, 0.09) * flash;
 	float lm = luma(c);
