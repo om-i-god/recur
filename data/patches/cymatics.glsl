@@ -9,7 +9,9 @@
 // plate's vibration energy, hopping in proportion to how hard the plate shakes under it; a move into a
 // taken texel is refused, so the grains heap up along the lines. A census keeps the sand topped up
 // with a few stray grains. The sim is deterministic (no seed), so a -live preset in silence matches the
-// default exactly. The grains are scattered onto a full-size buffer and drawn as lit grains.
+// default exactly. The grains are scattered onto a full-size buffer (single grains) and gathered into a
+// quarter-size heap height (4x4 patches, slumped by a soft blur), drawn as thick lit ridges with soft
+// piled edges and a soft shadow, single grains glinting on them and strays between.
 // The feedback buffer keeps a short afterimage of the sand: Zoom / Rotate drift that afterimage
 // (motion streaks of the hopping sand), Decay sets how long it lasts, Hue Shift turns the plate's
 // colour over time, Input Mix reflects the input in the polished plate.
@@ -39,7 +41,10 @@ uniform float bolt = 1.0; // @range 0 1 @step 1 @toggle @label "Centre Bolt"
 // @step census -> clock
 // @step hop -> sand
 // @step rebin -> sand
+// @state heap 320x180
 // @scatter drop sand -> grains
+// @step gather -> heap
+// @step smoothHeap -> heap
 
 vec3 cy_hash3(vec3 p)
 {
@@ -55,9 +60,10 @@ vec4 cy_mode(float t)
 	float period = mix(16.0, 4.0, changeRate);
 	float idx = floor(t / period + 0.37);
 	vec3 h = cy_hash3(vec3(idx, 41.0, 3.7));
-	float lo = 1.0 + floor(complexity * 2.0);
-	float n = lo + floor(h.x * (2.0 + 3.0 * complexity));
-	float m = n + 1.0 + floor(h.y * (2.0 + 2.0 * complexity));
+	// higher modes: nested diamonds, rosettes and grids of cells
+	float lo = 2.0 + floor(complexity * 2.99);
+	float n = lo + floor(h.x * (2.0 + 2.0 * complexity));
+	float m = n + 2.0 + floor(h.y * (2.0 + 2.0 * complexity));
 	return vec4(n, m, h.z, idx);
 }
 
@@ -82,7 +88,7 @@ vec3 cy_field(vec2 uv, vec4 md)
 	vec2 p = (uv - 0.5) * vec2(asp, 1.0) * 2.0; // the short side spans -1..1
 	vec3 f = cy_pair(p, md.x, md.y);
 	// some modes carry an overtone pairing, which bends the lines into loops and lattices
-	float w = (md.z - 0.5) * 1.2;
+	float w = (md.z - 0.5) * 0.7;
 	f += cy_pair(p, md.x + 1.0, md.y + 2.0) * w;
 	return vec3(f.x, f.yz * vec2(asp, 1.0) * 2.0) * 0.5;
 }
@@ -102,7 +108,7 @@ vec4 census(vec2 uv)
 
 float cy_population()
 {
-	return mix(0.04, 0.16, sandAmount);
+	return mix(0.12, 0.42, sandAmount);
 }
 
 vec4 hop(vec2 uv)
@@ -164,37 +170,44 @@ Splat drop(vec2 uv)
 	return s;
 }
 
+// the sand's depth: how much of each 4x4 patch of the plate is covered (4 bilinear taps = 16 texels)
+vec4 gather(vec2 uv)
+{
+	vec2 o = grainsTexel;
+	float d = grains(uv + vec2(-o.x, -o.y)).g + grains(uv + vec2(o.x, -o.y)).g + grains(uv + vec2(-o.x, o.y)).g + grains(uv + o).g;
+	// a grain table texel covers 2x2 plate pixels at most once: full cover reads 1
+	return vec4(d * (grainsSize.x / sandSize.x) * (grainsSize.y / sandSize.y) * 0.25, 0.0, 0.0, 1.0);
+}
+
+// piled sand slumps: a soft tent blur turns the counts into a heap height
+vec4 smoothHeap(vec2 uv)
+{
+	vec2 o = heapTexel;
+	float h = heap(uv).r * 0.25 + (heap(uv + vec2(o.x, 0.0)).r + heap(uv - vec2(o.x, 0.0)).r + heap(uv + vec2(0.0, o.y)).r + heap(uv - vec2(0.0, o.y)).r) * 0.1875;
+	return vec4(h, 0.0, 0.0, 1.0);
+}
+
 vec4 generate(vec2 uv)
 {
 	return vec4(0.0, 0.0, 0.0, 1.0);
 }
 
-// the sand at a pixel: x = grain cover (soft dots), y = tone
-vec2 cy_sand(vec2 uv)
+// the ridges: x = how covered (soft piled edges), y = heap height
+vec2 cy_ridge(vec2 uv)
 {
-	vec2 px = 1.0 / iResolution;
-	float r = mix(0.6, 1.4, grainSize);
-	vec2 acc = vec2(0.0);
-	for (int j = -1; j <= 1; j++) {
-		for (int i = -1; i <= 1; i++) {
-			vec2 o = vec2(float(i), float(j));
-			float w = exp(-dot(o, o) / (r * r));
-			vec4 g = grainsAt(floor(uv * grainsSize) + o);
-			acc += vec2(g.g * w, g.r * g.g * w);
-		}
-	}
-	return vec2(min(acc.x, 1.0), acc.y / max(acc.x, 1e-4));
+	float h = heap(uv).r;
+	return vec2(smoothstep(0.1, 0.42, h), h);
 }
 
 vec4 feedback(vec2 uv)
 {
 	float f60 = iDelta * 60.0;
 	vec2 p = rot(uv - 0.5, rotate) / zoom + 0.5;
-	vec2 s = cy_sand(uv);
+	vec2 rg = cy_ridge(uv);
 	vec4 old = prev(p);
-	// x, y = the sand now (cover, tone * cover); z = its fading afterimage
+	// x = the ridges now; z = their fading afterimage
 	float keep = pow(clamp((decay - 0.8) * 2.5, 0.0, 0.9), f60);
-	return vec4(s.x, s.y * s.x, max(s.x, old.z * keep), 1.0);
+	return vec4(rg.x, rg.y, max(rg.x, old.z * keep), 1.0);
 }
 
 vec4 output(vec2 uv)
@@ -208,7 +221,7 @@ vec4 output(vec2 uv)
 	vec2 hb = vec2(asp * 0.5 - 0.03, 0.47);
 	vec2 dq = abs(q) - hb + 0.05;
 	float sd = length(max(dq, 0.0)) + min(max(dq.x, dq.y), 0.0) - 0.05;
-	vec3 velvet = hsv2rgb(vec3(fract(hue + 0.45), 0.85, 0.16)) * (0.7 + 0.3 * noise(uv * iResolution * 0.7));
+	vec3 velvet = hsv2rgb(vec3(fract(hue + 0.45), 0.85, 0.16)) * (0.7 + 0.3 * rc_hash(floor(uv * iResolution * 0.5)));
 	velvet *= 0.45 + 0.55 * smoothstep(0.0, 0.03, sd); // the plate's shadow
 	// the shiver: the reflection rides on the plate's slope
 	float t = iTime;
@@ -219,7 +232,7 @@ vec4 output(vec2 uv)
 	vec3 deep = hsv2rgb(vec3(fract(hue + 0.18), 0.95, 0.22));
 	vec3 c = mix(base, deep, smoothstep(0.2, 1.0, length(q * vec2(0.8, 1.2))));
 	// brushed grain, horizontal
-	float br = noise(vec2(q.x * 6.0, q.y * 900.0)) * 0.6 + noise(vec2(q.x * 30.0, q.y * 2600.0)) * 0.4;
+	float br = noise(vec2(q.x * 12.0, q.y * 1400.0));
 	c *= 1.0 + (br - 0.5) * 0.35 * brushed;
 	// the softbox: a long soft reflection lying diagonally, its edge catching a hue shift
 	float band = dot(rq, normalize(vec2(0.45, 1.0))) + 0.08;
@@ -237,19 +250,32 @@ vec4 output(vec2 uv)
 	float rim = smoothstep(-0.012, -0.002, sd) * (1.0 - smoothstep(-0.002, 0.0015, sd));
 	c += hl * rim * 0.6 * (0.5 + 0.5 * normalize(q + 1e-4).y * -1.0);
 	c = mix(velvet, c, 1.0 - smoothstep(-0.0015, 0.0015, sd));
-	// the sand: lit grains with tiny shadows down-right
-	vec4 sa = prev(uv);
-	vec4 sh = prev(uv - vec2(1.6, 1.6) / iResolution);
-	float cover = clamp(sa.x, 0.0, 1.0);
-	cover = max(cover, clamp(sa.z, 0.0, 1.0) * 0.3);
-	float tone = sa.x > 0.01 ? sa.y / sa.x : 0.6;
-	c *= 1.0 - 0.55 * clamp(sh.x, 0.0, 1.0) * (1.0 - cover);
-	vec3 sandc = mix(vec3(1.0, 0.98, 0.94), vec3(1.0, 0.86, 0.62), sandWarmth) * (0.6 + 0.55 * tone);
-	// a grain's lit side: brighter where the sand above-left is thinner
-	vec4 ul = prev(uv - vec2(1.0, 1.0) / iResolution);
-	sandc *= 0.9 + 0.35 * clamp(cover - ul.x, -0.3, 0.6);
-	sandc += vec3(1.0) * iHigh * 0.25 * step(0.85, tone);
-	c = mix(c, sandc, cover * 0.95 * (1.0 - smoothstep(-0.01, 0.0, sd)));
+	// the sand: heaped ridges, lit from the upper left, casting a soft shadow down-right; single
+	// grains glint on them, and stray grains lie between
+	vec2 ht = heapTexel;
+	float hc = heap(uv).r;
+	float hxp = heap(uv + vec2(ht.x, 0.0)).r, hxm = heap(uv - vec2(ht.x, 0.0)).r;
+	float hyp = heap(uv + vec2(0.0, ht.y)).r, hym = heap(uv - vec2(0.0, ht.y)).r;
+	vec3 nrm = normalize(vec3((hxm - hxp) * 2.2, (hym - hyp) * 2.2, 1.0));
+	float diff = clamp(dot(nrm, normalize(vec3(-0.55, -0.65, 0.75))), 0.0, 1.0);
+	float spec = pow(diff, 12.0);
+	float cover = smoothstep(0.1, 0.42, hc);
+	cover = max(cover, clamp(prev(uv).z, 0.0, 1.0) * 0.3);
+	float shadowH = heap(uv - vec2(2.5, 3.0) / iResolution * 1.0 - ht * 0.8).r;
+	float inPlate = 1.0 - smoothstep(-0.01, 0.0, sd);
+	c *= 1.0 - 0.6 * smoothstep(0.06, 0.4, shadowH) * (1.0 - cover) * inPlate;
+	vec4 gr = grains(uv);
+	float tone = gr.g > 0.01 ? gr.r / gr.g : 0.75;
+	vec3 sandc = mix(vec3(1.0, 0.98, 0.94), vec3(1.0, 0.86, 0.62), sandWarmth);
+	// grain-scale texture inside the heap: each grain a tiny lit bead
+	float grain = 0.8 + 0.3 * clamp(gr.g, 0.0, 1.0) * tone + 0.2 * (rc_hash(floor(uv * iResolution)) - 0.5);
+	vec3 heapc = sandc * (0.62 + 0.6 * diff) * grain + vec3(1.0) * spec * 0.3;
+	heapc += vec3(1.0) * iHigh * 0.3 * spec;
+	// soft piled edges thin out into loose grains
+	float loose = clamp(gr.g, 0.0, 1.0) * (0.55 + 0.45 * tone);
+	c *= 1.0 - 0.45 * clamp(grains(uv - vec2(1.5, 1.5) / iResolution).g, 0.0, 1.0) * (1.0 - cover) * inPlate;
+	c = mix(c, sandc * (0.65 + 0.4 * tone), loose * 0.9 * (1.0 - cover) * inPlate);
+	c = mix(c, heapc, cover * inPlate);
 	// the centre bolt: a domed, knurled cap
 	if (bolt > 0.5) {
 		float r = length(q);
