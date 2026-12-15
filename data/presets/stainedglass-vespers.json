@@ -1,0 +1,23 @@
+{
+  "name": "Stained Glass — Vespers",
+  "patch": "stainedglass.glsl",
+  "values": {
+    "macro1": 0.2,
+    "macro2": 0.5,
+    "macro3": 0.7,
+    "macro4": 0.78,
+    "macro5": 0.85,
+    "macro6": 0.7,
+    "macro7": 0.5,
+    "macro8": 0.35,
+    "u.stoneLight": 0.3,
+    "lfo1.shape": 1,
+    "lfo1.rate": 0.03,
+    "mod.1.macro5": 0.25
+  },
+  "tags": [
+    "light",
+    "architecture",
+    "calm"
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "name": "Ferrofluid — Cobalt Turntable",
+  "patch": "ferrofluid.glsl",
+  "values": {
+    "macro1": 0.5,
+    "macro2": 0.5,
+    "macro3": 0.3,
+    "macro4": 0.18,
+    "macro5": 0.5,
+    "macro6": 0.5,
+    "macro7": 0.65,
+    "macro8": 0.25,
+    "u.spin": 0.9,
+    "u.topLight": 0.8
+  },
+  "tags": [
+    "liquid",
+    "studio",
+    "3d",
+    "calm"
+  ]
+}
