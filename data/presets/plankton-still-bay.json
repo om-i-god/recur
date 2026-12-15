@@ -1,0 +1,20 @@
+{
+  "name": "Plankton — Still Bay",
+  "patch": "plankton.glsl",
+  "values": {
+    "macro1": 0.75,
+    "macro2": 0.15,
+    "macro3": 0.85,
+    "macro4": 0.4,
+    "macro5": 0.8,
+    "macro6": 0.8,
+    "macro7": 0.6,
+    "macro8": 0.3
+  },
+  "tags": [
+    "nature",
+    "water",
+    "night",
+    "calm"
+  ]
+}
