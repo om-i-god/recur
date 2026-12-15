@@ -4,12 +4,13 @@
   "values": {
     "macro1": 0.65,
     "macro2": 0.2,
-    "macro3": 0.88,
+    "macro3": 0.5,
     "macro4": 0.8,
     "macro5": 0.7,
     "macro6": 0.15,
     "macro7": 0.75,
-    "macro8": 0.8
+    "macro8": 0.8,
+    "u.nsEmblem": 1
   },
   "tags": [
     "neon",

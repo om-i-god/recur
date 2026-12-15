@@ -12,7 +12,8 @@
     "macro8": 0.5,
     "lfo1.shape": 3,
     "lfo1.rate": 0.5,
-    "mod.1.macro1": 0.2
+    "mod.1.macro1": 0.2,
+    "u.nsEmblem": 2
   },
   "tags": [
     "neon",

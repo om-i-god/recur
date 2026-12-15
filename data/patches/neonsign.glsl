@@ -1,17 +1,19 @@
-// Neon Sign: a glass neon sign mounted on an old brick wall at night, as a photograph sees it. A
-// rounded border tube frames a looping, script-like flourish (cursive strokes that loop and run
-// on, no real letters) underlined by an arrow. Each tube has a white-hot core fading to its colour
-// at the glass edge and a soft coloured glow; the light spills over the bricks around it, catching
-// each brick's worn face and leaving the mortar in shadow, and the colours mix where the tubes'
-// light overlaps. The glass stands off the wall on little clear holders, the tube ends are
-// painted black where they turn into the wall, and cables hang down from the sign. The gas buzzes:
-// the glow trembles, now and then a tube flickers, and every so often the arrow drops out and
-// stutters back on.
+// Neon Sign: a commissioned glass neon emblem mounted on an old brick wall at night, as a photograph
+// sees it. Three emblems (no words, no letters): Sunrise, a striped sun rising over rolling waves
+// inside a double ring with its rays fanned round it; Palm & Moon, a palm on a little island under
+// a crescent moon inside a double arch; and Eye, an almond eye in a double outline with lashes, a
+// ringed iris and a filled pupil, flanked by four-pointed stars. Each is bent in three or four
+// tube colours; every tube has a white-hot core fading to its colour at the glass edge and a soft
+// coloured glow, the light spills over the bricks around it, catching each brick's worn face and
+// leaving the mortar in shadow, and the colours mix where the tubes' light overlaps. The glass
+// stands off the wall on little clear holders and cables hang down from the sign. The gas buzzes:
+// the glow trembles, now and then a tube flickers, and every so often the accent run (the rays,
+// the moon, the stars) drops out and stutters back on.
 // The feedback buffer holds a faint afterglow of the tubes, so a flicker leaves a soft trace.
 // Core controls: Zoom / Rotate pull and turn the afterglow, Decay sets how long it lingers, Hue
 // Shift turns the tubes' colours, Input Mix pastes the input onto the wall as a poster lit by the sign.
 // Macros: 1 glow, 2 flicker, 3 tube palette, 4 light spill, 5 tube thickness, 6 stutter rate (how
-// often the arrow drops out), 7 wall light (street light on the bricks), 8 brick colour.
+// often the accent drops out), 7 wall light (street light on the bricks), 8 brick colour.
 
 // @group Sign
 uniform float nsGlow = 0.5; // @range 0 1 @macro 1 @label "Glow"
@@ -26,6 +28,7 @@ uniform float nsBrick = 0.5; // @range 0 1 @macro 8 @label "Brick Colour"
 uniform float nsSize = 1.0; // @range 0.6 1.3 @step 0.01 @label "Sign Size"
 uniform float nsAfter = 0.5; // @range 0 1 @step 0.05 @label "Afterglow"
 uniform float nsCables = 1.0; // @range 0 1 @step 1 @toggle @label "Cables"
+uniform float nsEmblem = 0.0; // @range 0 2 @step 1 @int @label "Emblem (Sunrise / Palm & Moon / Eye)"
 
 float ns_hash(vec2 p)
 {
@@ -42,158 +45,192 @@ float ns_seg(vec2 p, vec2 a, vec2 b)
 	return length(pa - ba * h);
 }
 
-// the script flourish at t (0..1): a cursive run of even loops, like a coiled flourish, entering
-// and leaving as flat strokes that swing up at the ends. scu/sca/scb/scc carry (cos, sin) of its
-// four angles (5.5 turns, 9t, 6t + 1, 2 pi t), so the loops below can step them by rotation
-// instead of calling sin and cos at every chord
-vec2 ns_scriptCS(float t, vec2 scu, vec2 sca, vec2 scb, vec2 scc)
+// an arc of the circle (c, r) centred on angle ang (radians, y down) spanning +-hspan
+float ns_arc(vec2 p, vec2 c, float r, float ang, float hspan)
 {
-	float e0 = smoothstep(0.0, 0.12, t);
-	float e1 = smoothstep(1.0, 0.86, t);
-	float env = e0 * e1;
-	float ax = 0.07 * (0.9 + 0.12 * sca.y) * env;
-	float ay = 0.088 * (0.92 + 0.1 * scb.y) * env;
-	vec2 c = vec2(-0.5 + 0.98 * t - ax * scu.y, -0.06 - ay * scu.x + 0.02 * scc.y);
-	c.y += 0.05 * (1.0 - e0) - 0.05 * (1.0 - e1);
-	return c;
+	vec2 d = p - c;
+	float l = length(d);
+	if (dot(d, vec2(cos(ang), sin(ang))) >= l * cos(hspan))
+		return abs(l - r);
+	vec2 e1 = c + r * vec2(cos(ang + hspan), sin(ang + hspan));
+	vec2 e2 = c + r * vec2(cos(ang - hspan), sin(ang - hspan));
+	return min(length(p - e1), length(p - e2));
 }
 
-vec2 ns_script(float t)
+// a quadratic curve a -> b (pulled toward ctrl), as 6 chords
+float ns_bez(vec2 p, vec2 a, vec2 ctrl, vec2 b)
 {
-	float u = t * 6.2832 * 5.5;
-	return ns_scriptCS(t, vec2(cos(u), sin(u)), vec2(cos(t * 9.0), sin(t * 9.0)),
-			   vec2(cos(t * 6.0 + 1.0), sin(t * 6.0 + 1.0)), vec2(cos(t * 6.2832), sin(t * 6.2832)));
-}
-
-// rotate a (cos, sin) pair on by the angle whose (cos, sin) is r
-vec2 ns_step(vec2 a, vec2 r)
-{
-	return vec2(a.x * r.x - a.y * r.y, a.y * r.x + a.x * r.y);
-}
-
-// the script's nearest point over 3 coarse chords from t0, refined to 16 short ones: (dist, t)
-vec2 ns_refine(vec2 p, float t0)
-{
-	float dt = 1.0 / 160.0;
-	float u0 = t0 * 6.2832 * 5.5;
-	vec2 su = vec2(cos(u0), sin(u0));
-	vec2 sa = vec2(cos(t0 * 9.0), sin(t0 * 9.0));
-	vec2 sb = vec2(cos(t0 * 6.0 + 1.0), sin(t0 * 6.0 + 1.0));
-	vec2 sc = vec2(cos(t0 * 6.2832), sin(t0 * 6.2832));
-	vec2 ru = vec2(cos(6.2832 * 5.5 * dt), sin(6.2832 * 5.5 * dt));
-	vec2 ra = vec2(cos(9.0 * dt), sin(9.0 * dt));
-	vec2 rb = vec2(cos(6.0 * dt), sin(6.0 * dt));
-	vec2 rc2 = vec2(cos(6.2832 * dt), sin(6.2832 * dt));
-	vec2 a = ns_scriptCS(t0, su, sa, sb, sc);
-	float best = 1e5;
-	float bt = t0;
-	for (int i = 1; i <= 16; i++) {
-		su = ns_step(su, ru);
-		sa = ns_step(sa, ra);
-		sb = ns_step(sb, rb);
-		sc = ns_step(sc, rc2);
-		float t = t0 + float(i) * dt;
-		vec2 b = ns_scriptCS(t, su, sa, sb, sc);
-		vec2 pa = p - a;
-		vec2 ba = b - a;
-		float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
-		float d = length(pa - ba * h);
-		if (d < best) {
-			best = d;
-			bt = t - (1.0 - h) * dt;
-		}
-		a = b;
+	float d = 1e5;
+	vec2 pa = a;
+	for (int i = 1; i <= 6; i++) {
+		float t = float(i) / 6.0;
+		vec2 pb = mix(mix(a, ctrl, t), mix(ctrl, b, t), t);
+		d = min(d, ns_seg(p, pa, pb));
+		pa = pb;
 	}
-	return vec2(best, bt);
+	return d;
 }
 
-// distance to the script, and its parameter there (.y): a coarse pass over 40 chords finds the
-// nearest stretch and the nearest stretch of another strand (where the loops cross), and only
-// near the tube are those refined
-vec2 ns_scriptDist(vec2 p)
+// a wavy run y = y0 + amp sin(x freq + ph) between x0 and x1
+float ns_wave(vec2 p, float y0, float amp, float freq, float ph, float x0, float x1)
 {
-	// well away from the script's band the rough distance to the band itself is close enough for
-	// the glow and spill (blended in over the last stretch, so there is no seam)
-	vec2 bq = abs(p - vec2(-0.03, -0.06)) - vec2(0.54, 0.11);
-	float boxd = length(max(bq, vec2(0.0))) + min(max(bq.x, bq.y), 0.0);
-	if (boxd > 0.14)
-		return vec2(boxd, 0.5);
-	float dt = 1.0 / 40.0;
-	vec2 ru = vec2(cos(6.2832 * 5.5 * dt), sin(6.2832 * 5.5 * dt));
-	vec2 ra = vec2(cos(9.0 * dt), sin(9.0 * dt));
-	vec2 rb = vec2(cos(6.0 * dt), sin(6.0 * dt));
-	vec2 rc2 = vec2(cos(6.2832 * dt), sin(6.2832 * dt));
-	vec2 su = vec2(1.0, 0.0);
-	vec2 sa = vec2(1.0, 0.0);
-	vec2 sb = vec2(cos(1.0), sin(1.0));
-	vec2 sc = vec2(1.0, 0.0);
-	vec2 a = ns_scriptCS(0.0, su, sa, sb, sc);
-	float d1 = 1e5;
-	float i1 = 0.0;
-	float d2 = 1e5;
-	float i2 = 0.0;
-	for (int i = 1; i <= 40; i++) {
-		su = ns_step(su, ru);
-		sa = ns_step(sa, ra);
-		sb = ns_step(sb, rb);
-		sc = ns_step(sc, rc2);
-		vec2 b = ns_scriptCS(float(i) * dt, su, sa, sb, sc);
-		float d = ns_seg(p, a, b);
-		float fi = float(i - 1);
-		if (d < d1) {
-			if (abs(fi - i1) > 2.5) {
-				d2 = d1;
-				i2 = i1;
-			}
-			d1 = d;
-			i1 = fi;
-		} else if (d < d2 && abs(fi - i1) > 2.5) {
-			d2 = d;
-			i2 = fi;
-		}
-		a = b;
+	float xc = clamp(p.x, x0, x1);
+	float fy = y0 + amp * sin(xc * freq + ph);
+	if (p.x < x0 || p.x > x1)
+		return length(p - vec2(xc, fy));
+	float sl = amp * freq * cos(xc * freq + ph);
+	return abs(p.y - fy) / sqrt(1.0 + sl * sl);
+}
+
+// a four-pointed star outline at c, outer radius r
+float ns_star(vec2 p, vec2 c, float r)
+{
+	float d = 1e5;
+	vec2 pa = c + vec2(0.0, -r);
+	for (int i = 1; i <= 8; i++) {
+		float a = float(i) * 0.7854 - 1.5708;
+		float rr = rc_mod(float(i), 2.0) > 0.5 ? r * 0.28 : r;
+		vec2 pb = c + rr * vec2(cos(a), sin(a));
+		d = min(d, ns_seg(p, pa, pb));
+		pa = pb;
 	}
-	d1 = mix(d1, boxd, smoothstep(0.1, 0.14, boxd));
-	if (d1 > 0.07)
-		return vec2(d1, 0.5);
-	vec2 r1 = ns_refine(p, clamp(i1 - 1.5, 0.0, 36.0) * dt);
-	if (d2 < 0.03) {
-		vec2 r2 = ns_refine(p, clamp(i2 - 1.5, 0.0, 36.0) * dt);
-		if (r2.x < r1.x)
-			r1 = r2;
+	return d;
+}
+
+// The emblems. Each gives the distance to its four tube runs: .x colour A, .y colour B,
+// .z colour C (the outline), .w the accent run that drops out and stutters back on.
+// Emblem 0, Sunrise: a striped sun rising over rolling waves inside a double ring, its rays
+// flickering around it
+vec4 ns_sunrise(vec2 p)
+{
+	vec2 sc = vec2(0.0, 0.07);
+	float A = ns_arc(p, sc, 0.19, -1.5708, 1.5708);
+	for (int k = 1; k <= 4; k++) {
+		float dy = 0.036 * float(k);
+		float hw = sqrt(0.19 * 0.19 - dy * dy) - 0.025;
+		A = min(A, ns_seg(p, sc + vec2(-hw, -dy), sc + vec2(hw, -dy)));
 	}
-	// blend into the coarse distance before the switch, so the glow has no seam
-	return vec2(mix(r1.x, d1, smoothstep(0.04, 0.07, d1)), r1.y);
+	float D = 1e5;
+	for (int k = 0; k < 9; k++) {
+		float a = -3.1416 + 0.3 + float(k) * (3.1416 - 0.6) / 8.0;
+		vec2 dir = vec2(cos(a), sin(a));
+		float len = rc_mod(float(k), 2.0) > 0.5 ? 0.05 : 0.085;
+		D = min(D, ns_seg(p, sc + dir * 0.225, sc + dir * (0.225 + len)));
+	}
+	float B = ns_seg(p, vec2(-0.33, 0.07), vec2(0.33, 0.07));
+	for (int k = 0; k < 3; k++) {
+		float y = 0.13 + 0.065 * float(k);
+		float hw = sqrt(0.37 * 0.37 - y * y) - 0.03;
+		B = min(B, ns_wave(p, y, 0.012, 17.0, float(k) * 1.7, -hw, hw));
+	}
+	float l = length(p);
+	float C = min(abs(l - 0.40), abs(l - 0.435));
+	return vec4(A, B, C, D);
 }
 
-// the arrow under the script: shaft (and its position along it, .y), head
-vec2 ns_arrowDist(vec2 p)
+// Emblem 1, Palm & Moon: a palm on a little island under a crescent moon, framed by a double arch
+vec4 ns_palm(vec2 p)
 {
-	vec2 s0 = vec2(-0.36, 0.17);
-	vec2 s1 = vec2(0.34, 0.17);
-	float d = ns_seg(p, s0, s1);
-	d = min(d, ns_seg(p, s1, vec2(0.27, 0.115)));
-	d = min(d, ns_seg(p, s1, vec2(0.27, 0.225)));
-	return vec2(d, (p.x - s0.x) / (s1.x - s0.x));
+	// the arch: a box under a hspan circle
+	float w = 0.34;
+	float yc = -0.06;
+	float yb = 0.38;
+	vec2 bq = abs(p - vec2(0.0, (yc + yb) * 0.5)) - vec2(w, (yb - yc) * 0.5);
+	float sdBox = length(max(bq, vec2(0.0))) + min(max(bq.x, bq.y), 0.0);
+	float sdArch = min(sdBox, length(p - vec2(0.0, yc)) - w);
+	float C = min(abs(sdArch), abs(sdArch - 0.035));
+	// water lines either side of the island, in the arch's colour
+	C = min(C, ns_wave(p, 0.33, 0.008, 22.0, 0.0, -0.3, -0.16));
+	C = min(C, ns_wave(p, 0.33, 0.008, 22.0, 2.0, 0.12, 0.3));
+	// trunk (two lines), the island
+	vec2 base = vec2(-0.02, 0.29);
+	vec2 crown = vec2(-0.06, -0.14);
+	float A = ns_bez(p, base, vec2(-0.17, 0.06), crown);
+	A = min(A, ns_bez(p, base + vec2(0.035, 0.0), vec2(-0.135, 0.06), crown + vec2(0.02, 0.0)));
+	A = min(A, ns_arc(p, vec2(-0.01, 0.52), 0.22, -1.5708, 0.72));
+	// fronds
+	vec2 cr = crown + vec2(0.01, -0.01);
+	float B = ns_bez(p, cr, vec2(-0.2, -0.27), vec2(-0.31, -0.1));
+	B = min(B, ns_bez(p, cr, vec2(-0.18, -0.15), vec2(-0.25, -0.0)));
+	B = min(B, ns_bez(p, cr, vec2(-0.08, -0.3), vec2(-0.2, -0.32)));
+	B = min(B, ns_bez(p, cr, vec2(0.06, -0.24), vec2(0.15, -0.08)));
+	B = min(B, ns_bez(p, cr, vec2(0.03, -0.12), vec2(0.07, 0.03)));
+	// the moon
+	float d1 = length(p - vec2(0.19, -0.24)) - 0.085;
+	float d2 = length(p - vec2(0.235, -0.27)) - 0.075;
+	float D = abs(max(d1, -d2));
+	return vec4(A, B, C, D);
 }
 
-// the border: a rounded rectangle
-float ns_borderDist(vec2 p)
+// Emblem 2, Eye: an almond eye in a double outline with lashes, a ringed iris and a filled pupil,
+// and two four-pointed stars that flash
+vec4 ns_eye(vec2 p)
 {
-	vec2 hb = vec2(0.64, 0.32);
-	float rr = 0.09;
-	vec2 dq = abs(p) - hb + rr;
-	float sd = length(max(dq, vec2(0.0))) + min(max(dq.x, dq.y), 0.0) - rr;
-	return abs(sd);
+	float c = 0.525;
+	float R = 0.725;
+	float sd = max(length(p - vec2(0.0, c)) - R, length(p + vec2(0.0, c)) - R);
+	float C = min(abs(sd), abs(sd - 0.04));
+	float B = min(abs(length(p) - 0.15), abs(length(p) - 0.118));
+	float lp = length(p);
+	float A = min(min(abs(lp - 0.022), abs(lp - 0.048)), abs(lp - 0.074));
+	for (int k = 0; k < 7; k++) {
+		float x = -0.3 + 0.1 * float(k);
+		float ytop = c - sqrt(R * R - x * x) - 0.04;
+		vec2 nrm = normalize(vec2(x, ytop - c));
+		vec2 s0 = vec2(x, ytop) + nrm * 0.025;
+		A = min(A, ns_seg(p, s0, s0 + nrm * (0.05 + 0.02 * (1.0 - abs(x) * 3.0))));
+	}
+	float D = min(ns_star(p, vec2(0.5, -0.27), 0.1), ns_star(p, vec2(-0.52, 0.27), 0.06));
+	return vec4(A, B, C, D);
 }
 
-vec3 ns_tubeCol(float k)
+vec4 ns_emblemDist(vec2 p)
 {
-	float h = fract(nsPalette + iHuePhase + k);
-	return hsv2rgb(vec3(h, 0.95, 1.0));
+	if (nsEmblem < 0.5)
+		return ns_sunrise(p);
+	if (nsEmblem < 1.5)
+		return ns_palm(p);
+	return ns_eye(p);
 }
 
-// the gas: a steady buzz, a flicker now and then, and for the arrow a dropout that stutters back
+// each emblem's tube colours (hues of A, B, C, accent)
+vec4 ns_emblemHues()
+{
+	if (nsEmblem < 0.5)
+		return vec4(0.07, 0.58, 0.47, 0.13);
+	if (nsEmblem < 1.5)
+		return vec4(0.05, 0.33, 0.92, 0.14);
+	return vec4(0.76, 0.5, 0.9, 0.14);
+}
+
+// the clear holders that clip each emblem's glass to the wall
+float ns_holders(vec2 p)
+{
+	float h = 1e5;
+	if (nsEmblem < 0.5) {
+		h = min(h, length(abs(p) - vec2(0.2952, 0.2952)));
+		h = min(h, length(p - vec2(0.0, -0.038)));
+		h = min(h, length(abs(p - vec2(0.0, 0.07)) - vec2(0.25, 0.0)));
+	} else if (nsEmblem < 1.5) {
+		h = min(h, length(abs(p - vec2(0.0, 0.16)) - vec2(0.3575, 0.0)));
+		h = min(h, length(p - vec2(0.0, -0.4175)));
+		h = min(h, length(p - vec2(-0.09, 0.1)));
+		h = min(h, length(p - vec2(0.105, -0.24)));
+	} else {
+		h = min(h, length(p - vec2(0.0, -0.22)));
+		h = min(h, length(p - vec2(0.0, 0.22)));
+		h = min(h, length(abs(p) - vec2(0.134, 0.0)));
+		h = min(h, length(p - vec2(0.5, -0.27)));
+	}
+	return h;
+}
+
+vec3 ns_tubeCol(float h)
+{
+	return hsv2rgb(vec3(fract(h + nsPalette - 0.5 + iHuePhase), 0.95, 1.0));
+}
+
+// the gas: a steady buzz, a flicker now and then, and for the accent a dropout that stutters back
 float ns_power(float k, float t)
 {
 	float buzz = 1.0 - 0.06 * nsFlicker * (0.5 + 0.5 * sin(t * 120.0 + k * 3.0)) * noise(vec2(t * 9.0, k * 7.0));
@@ -203,7 +240,7 @@ float ns_power(float k, float t)
 	return buzz;
 }
 
-float ns_arrowPower(float t)
+float ns_accentPower(float t)
 {
 	// a cycle every few seconds: off, then stutters on
 	float per = mix(14.0, 3.5, nsStutter);
@@ -254,44 +291,37 @@ vec4 generate(vec2 uv)
 	vec2 bev = vec2(f.x < 0.5 ? -1.0 : 1.0, f.y < 0.5 ? -1.0 : 1.0) * smoothstep(0.02, 0.0, eg - mortar);
 
 	// --- the tubes
-	vec2 sd = ns_scriptDist(p);
-	vec2 ad = ns_arrowDist(p);
-	float bd = ns_borderDist(p);
-	vec3 cS = ns_tubeCol(0.0);
-	vec3 cA = ns_tubeCol(0.17);
-	vec3 cB = ns_tubeCol(0.55);
-	float pS = ns_power(0.0, t);
-	float pA = ns_power(1.0, t) * ns_arrowPower(t);
-	float pB = ns_power(2.0, t);
-	// the gas: faint striations drifting along each tube
-	pS *= 1.0 + 0.07 * sin(sd.y * 90.0 - t * 2.3) * smoothstep(0.03, 0.0, sd.x);
-	pA *= 1.0 + 0.07 * sin(ad.y * 40.0 - t * 1.9) * smoothstep(0.03, 0.0, ad.x);
-	// black-painted ends where each tube turns into the wall
-	float paintS = 1.0 - smoothstep(0.035, 0.05, sd.y) * smoothstep(0.965, 0.95, sd.y);
-	float paintA = 1.0 - smoothstep(0.0, 0.04, ad.y);
+	vec4 dist = ns_emblemDist(p);
+	vec4 hues = ns_emblemHues();
+	vec3 c0 = ns_tubeCol(hues.x);
+	vec3 c1 = ns_tubeCol(hues.y);
+	vec3 c2 = ns_tubeCol(hues.z);
+	vec3 c3 = ns_tubeCol(hues.w);
+	vec3 col0 = c0 * ns_power(0.0, t);
+	vec3 col1 = c1 * ns_power(1.0, t);
+	vec3 col2 = c2 * ns_power(2.0, t);
+	vec3 col3 = c3 * ns_power(3.0, t) * ns_accentPower(t);
+	// the gas: faint striations drifting through the glass
+	float stri = 1.0 + 0.06 * sin((p.x + p.y) * 70.0 - t * 2.3);
 	// the glow and the light on the wall
 	float gw = 0.01 + 0.018 * nsGlow;
-	vec3 glow = cS * pS * (exp(-sd.x / gw) + 0.35 * exp(-sd.x / (gw * 3.5))) * (1.0 - paintS * 0.9 * exp(-sd.x / 0.012))
-		  + cA * pA * (exp(-ad.x / gw) + 0.35 * exp(-ad.x / (gw * 3.5))) * (1.0 - paintA * 0.9 * exp(-ad.x / 0.012))
-		  + cB * pB * (exp(-bd / gw) + 0.35 * exp(-bd / (gw * 3.5)));
+	float gw2 = gw * 3.5;
+	vec3 glow = col0 * (exp(-dist.x / gw) + 0.35 * exp(-dist.x / gw2))
+		  + col1 * (exp(-dist.y / gw) + 0.35 * exp(-dist.y / gw2))
+		  + col2 * (exp(-dist.z / gw) + 0.35 * exp(-dist.z / gw2))
+		  + col3 * (exp(-dist.w / gw) + 0.35 * exp(-dist.w / gw2));
 	float sw = 0.07 + 0.12 * nsSpill;
-	vec3 spill = cS * pS * exp(-sd.x / sw) * 0.9 + cA * pA * exp(-ad.x / sw) * 0.6 + cB * pB * exp(-bd / sw) * 1.1;
+	vec3 spill = col0 * exp(-dist.x / sw) * 0.8 + col1 * exp(-dist.y / sw) * 0.8 + col2 * exp(-dist.z / sw)
+		   + col3 * exp(-dist.w / sw) * 0.7;
 	spill *= 0.3 + 0.9 * nsSpill;
 	// a street light from the upper left
-	vec3 street = vec3(1.0, 0.75, 0.5) * (0.01 + 0.07 * nsWall) * (0.6 + 0.6 * smoothstep(0.9, -0.6, q.x + q.y));
+	vec3 street = vec3(1.0, 0.75, 0.5) * (0.03 + 0.12 * nsWall) * (0.6 + 0.6 * smoothstep(0.9, -0.6, q.x + q.y));
 	float rake = 1.0 + 0.5 * dot(bev, normalize(-q + 0.001)) * face;
 	vec3 wall = alb * (street * (1.0 + 0.4 * dot(bev, vec2(-0.7, -0.7))) + spill * rake) * (0.55 + 0.45 * face);
 	vec3 col = wall;
 
 	// the holders: little clear standoffs where the glass is clipped to the wall
-	float hold = 1e5;
-	hold = min(hold, length(p - vec2(-0.3458, -0.1122)));
-	hold = min(hold, length(p - vec2(0.0517, -0.1095)));
-	hold = min(hold, length(p - vec2(0.3415, -0.0056)));
-	hold = min(hold, length(p - vec2(-0.25, 0.17)));
-	hold = min(hold, length(p - vec2(0.2, 0.17)));
-	hold = min(hold, length(abs(p) - vec2(0.36, 0.32)));
-	hold = min(hold, length(abs(p) - vec2(0.64, 0.0)));
+	float hold = ns_holders(p);
 	float hr = R * 2.2;
 	// their shadow on the bricks from the street light
 	col *= 1.0 - 0.55 * smoothstep(hr * 1.8, hr * 0.8, hold) * (0.3 + nsWall);
@@ -299,33 +329,33 @@ vec4 generate(vec2 uv)
 	vec3 holderCol = (vec3(0.14) + glow * 0.7) * (0.6 + 1.0 * smoothstep(0.45, 0.85, hold / hr));
 	col = mix(col, holderCol, hm);
 
-	// a tube: white-hot core, coloured at the glass, and a glint on its upper side
-	float dmin = min(min(sd.x, ad.x), bd);
-	vec3 tc = cB * pB;
-	float paint = 0.0;
-	if (sd.x <= dmin + 0.00001) {
-		tc = cS * pS;
-		paint = paintS;
-	} else if (ad.x <= dmin + 0.00001) {
-		tc = cA * pA;
-		paint = paintA;
-	}
+	// a tube: white-hot core, coloured at the glass edge
+	float dmin = min(min(dist.x, dist.y), min(dist.z, dist.w));
+	vec3 tc = col3;
+	if (dist.x <= dmin + 0.00001)
+		tc = col0;
+	else if (dist.y <= dmin + 0.00001)
+		tc = col1;
+	else if (dist.z <= dmin + 0.00001)
+		tc = col2;
+	tc *= stri;
 	float across = clamp(dmin / R, 0.0, 1.0);
 	float pw = max(max(tc.r, tc.g), tc.b);
 	vec3 core = mix(mix(vec3(1.0), tc, 0.25) * pw * 1.5, tc * 1.1, smoothstep(0.05, 0.55, across));
 	core *= 1.0 - 0.35 * smoothstep(0.7, 1.0, across);
-	vec3 painted = vec3(0.03) + glow * 0.15 + vec3(0.25) * smoothstep(0.6, 0.0, abs(across - 0.45)) * (0.2 + nsWall);
-	vec3 glass = mix(core, painted, paint);
+	// an unlit tube still shows as pale glass
+	core = max(core, vec3(0.06) + glow * 0.1 + vec3(0.18) * smoothstep(0.6, 0.0, abs(across - 0.45)) * (0.15 + nsWall));
 	float tm = smoothstep(R, R - px * 1.5, dmin);
 	col = col + glow * (1.0 - tm) * (0.4 + 0.6 * nsGlow);
-	col = mix(col, glass, tm);
+	col = mix(col, core, tm);
 
 	// the cables, hanging from the bottom of the border down out of frame
-	if (nsCables > 0.5 && p.y > 0.31) {
+	float cy = nsEmblem < 0.5 ? 0.44 : (nsEmblem < 1.5 ? 0.4 : 0.2);
+	if (nsCables > 0.5 && p.y > cy - 0.01) {
 		for (int i = 0; i < 2; i++) {
 			float fi = float(i);
-			float x0 = (fi < 0.5 ? -0.5 : 0.47);
-			float x = x0 + 0.035 * sin((p.y - 0.32) * 5.0 + fi) * (p.y - 0.32) * 3.0 + 0.01 * fi;
+			float x0 = (fi < 0.5 ? -0.12 : 0.1) * (nsEmblem > 1.5 ? 2.5 : 1.0);
+			float x = x0 + 0.035 * sin((p.y - cy) * 5.0 + fi) * (p.y - cy) * 3.0 + 0.01 * fi;
 			float cd = abs(p.x - x);
 			float cr = 0.0035;
 			float cm = smoothstep(cr, cr - px * 1.5, cd);
