@@ -1,0 +1,25 @@
+{
+  "name": "Paper Layers — Moonlit",
+  "patch": "paperlayers.glsl",
+  "values": {
+    "macro1": 0.3,
+    "macro2": 0.7,
+    "macro3": 0.65,
+    "macro4": 0.5,
+    "macro5": 0.75,
+    "macro6": 0.95,
+    "macro7": 0.5,
+    "macro8": 0.3,
+    "u.sunX": 0.28,
+    "u.sunY": 0.24,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.03,
+    "mod.1.macro8": 0.3
+  },
+  "tags": [
+    "nature",
+    "landscape",
+    "calm",
+    "lfo"
+  ]
+}

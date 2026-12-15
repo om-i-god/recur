@@ -1,0 +1,27 @@
+{
+  "name": "Paper Layers — Midday Meadow",
+  "patch": "paperlayers.glsl",
+  "values": {
+    "macro1": 0.75,
+    "macro2": 0.6,
+    "macro3": 0.35,
+    "macro4": 0.5,
+    "macro5": 0.3,
+    "macro6": 0.0,
+    "macro7": 0.7,
+    "macro8": 0.5,
+    "u.sunY": 0.18,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.05,
+    "mod.1.macro3": 0.25,
+    "lfo2.shape": 1,
+    "lfo2.rate": 0.02,
+    "mod.2.macro4": 0.1
+  },
+  "tags": [
+    "nature",
+    "landscape",
+    "moving",
+    "lfo"
+  ]
+}
