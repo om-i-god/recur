@@ -1,0 +1,25 @@
+{
+  "name": "Silk — Peacock Gale",
+  "patch": "silk.glsl",
+  "values": {
+    "macro1": 0.85,
+    "macro2": 0.9,
+    "macro3": 0.7,
+    "macro4": 0.38,
+    "macro5": 0.35,
+    "macro6": 0.6,
+    "macro7": 0.5,
+    "macro8": 0.8,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.08,
+    "mod.1.macro3": 0.3,
+    "lfo2.shape": 0,
+    "lfo2.rate": 0.03,
+    "mod.2.macro4": 0.15
+  },
+  "tags": [
+    "fabric",
+    "moving",
+    "lfo"
+  ]
+}

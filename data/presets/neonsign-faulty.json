@@ -1,0 +1,24 @@
+{
+  "name": "Neon Sign — Faulty",
+  "patch": "neonsign.glsl",
+  "values": {
+    "macro1": 0.7,
+    "macro2": 0.95,
+    "macro3": 0.5,
+    "macro4": 0.5,
+    "macro5": 0.5,
+    "macro6": 0.9,
+    "macro7": 0.35,
+    "macro8": 0.5,
+    "lfo1.shape": 3,
+    "lfo1.rate": 0.5,
+    "mod.1.macro1": 0.2,
+    "u.nsEmblem": 2
+  },
+  "tags": [
+    "neon",
+    "night",
+    "glitch",
+    "lfo"
+  ]
+}

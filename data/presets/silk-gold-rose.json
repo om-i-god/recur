@@ -1,0 +1,19 @@
+{
+  "name": "Silk — Gold Rose",
+  "patch": "silk.glsl",
+  "values": {
+    "macro1": 0.3,
+    "macro2": 0.5,
+    "macro3": 0.65,
+    "macro4": 0.68,
+    "macro5": 0.7,
+    "macro6": 0.7,
+    "macro7": 0.6,
+    "macro8": 0.6
+  },
+  "tags": [
+    "fabric",
+    "calm",
+    "warm"
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "name": "Soap Film — Deep Swirl",
+  "patch": "soapfilm.glsl",
+  "values": {
+    "macro1": 0.5,
+    "macro2": 0.85,
+    "macro3": 0.9,
+    "macro4": 0.2,
+    "macro5": 0.5,
+    "macro6": 0.75,
+    "macro7": 0.6,
+    "macro8": 0.5,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.06,
+    "mod.1.macro2": 0.3,
+    "lfo2.shape": 0,
+    "lfo2.rate": 0.02,
+    "mod.2.macro4": 0.2
+  },
+  "tags": [
+    "bubbles",
+    "moving",
+    "lfo"
+  ]
+}

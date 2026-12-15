@@ -1,0 +1,18 @@
+{
+  "name": "Soap Film — Giants",
+  "patch": "soapfilm.glsl",
+  "values": {
+    "macro1": 0.3,
+    "macro2": 0.5,
+    "macro3": 0.3,
+    "macro4": 0.62,
+    "macro5": 0.95,
+    "macro6": 0.1,
+    "macro7": 0.7,
+    "macro8": 0.75
+  },
+  "tags": [
+    "bubbles",
+    "calm"
+  ]
+}
