@@ -1,0 +1,25 @@
+{
+  "name": "Stained Glass — High Noon",
+  "patch": "stainedglass.glsl",
+  "values": {
+    "macro1": 0.35,
+    "macro2": 0.85,
+    "macro3": 0.5,
+    "macro4": 0.5,
+    "macro5": 0.2,
+    "macro6": 0.5,
+    "macro7": 0.5,
+    "macro8": 0.75,
+    "decay": 0.99,
+    "zoom": 1.02,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.06,
+    "mod.1.macro2": 0.3
+  },
+  "tags": [
+    "light",
+    "architecture",
+    "bright",
+    "lfo"
+  ]
+}
