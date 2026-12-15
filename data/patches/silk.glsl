@@ -4,7 +4,8 @@
 // anisotropic sheen, a streak of light stretched along the weave that slides over the crests as
 // they roll. The cloth is shot silk: woven from two colours, it turns from one to the other as the
 // folds tilt toward or away from you, so each fold glows one colour on its face and the other on
-// its flanks. Slow ripples travel across the folds, and a fine weave catches the light up close.
+// its flanks. Slow ripples travel across the folds, and the sheen swells and thins slowly along
+// each fold.
 // The feedback buffer keeps a short silky smear of the moving cloth (the sheen leaves a soft trail
 // as the folds roll), drawn over the freshly lit cloth each frame.
 // Core controls: Zoom / Rotate pull and turn that smear, Decay sets how long it lasts, Hue Shift
@@ -24,7 +25,7 @@ uniform float silkShadow = 0.5; // @range 0 1 @macro 7 @label "Shadow Depth"
 uniform float shot = 0.5; // @range 0 1 @macro 8 @label "Shot (Two-Tone)"
 // @group Light
 uniform float lightAngle = 0.35; // @range 0 1 @step 0.01 @label "Light Direction"
-uniform float weave = 0.5; // @range 0 1 @step 0.05 @label "Weave Texture"
+uniform float weave = 0.5; // @range 0 1 @step 0.05 @label "Sheen Swell"
 uniform float smearAmt = 0.5; // @range 0 1 @step 0.05 @label "Smear"
 
 // the cloth's height at q (aspect space): long folds, bent and merged by a slow warp, with
@@ -84,15 +85,16 @@ vec4 sk_cloth(vec2 uv)
 	// diffuse with a soft wrap, and creases closing in on themselves
 	float nl = dot(n, L);
 	float dif = clamp((nl + 0.15) / 1.15, 0.0, 1.0);
-	dif = pow(dif, 0.8 + 1.4 * silkShadow);
+	dif = pow(dif, 0.6 + 1.2 * silkShadow);
 	float cav = clamp(h / (0.25 + 0.75 * foldDepth) / 2.0, 0.0, 1.0);
-	float ao = mix(1.0, smoothstep(0.0, 0.8, cav), 0.4 + 0.5 * silkShadow);
+	float ao = mix(1.0, smoothstep(0.0, 0.8, cav), 0.3 + 0.5 * silkShadow);
 	// satin: an anisotropic (Ward) highlight, long along the weave and tight across it, plus a
 	// broad soft lobe
 	float hT = dot(H, tang);
 	float hB = dot(H, bit);
 	float hN = max(dot(H, n), 0.05);
-	float streak = 0.75 + 0.5 * noise(vec2(dot(q, lie.xy) * 3.0, dot(q, vec2(-0.34, 0.94)) * 260.0));
+	// a slow, smooth swell of the sheen along the weave (low frequency, so it never shimmers)
+	float streak = 1.0 + weave * 0.5 * (noise(vec2(dot(q, lie.xy) * 1.5, dot(q, vec2(-0.34, 0.94)) * 5.0)) - 0.5);
 	float spec = exp(-((hT * hT) / 0.35 + (hB * hB) / 0.006) / (hN * hN)) * streak;
 	float broad = exp(-((hT * hT) / 0.6 + (hB * hB) / 0.05) / (hN * hN));
 	// the shot colour: the tilt of the cloth across the lie turns the hue
@@ -105,13 +107,11 @@ vec4 sk_cloth(vec2 uv)
 		vec4 inp = input(pu);
 		base = mix(base, inp.rgb * 1.2, inputMix * inp.a);
 	}
-	vec3 col = base * (0.16 + 1.0 * dif + 0.6 * broad * silkSheen) * ao;
+	vec3 col = base * (0.2 + 1.25 * dif + 0.7 * broad * silkSheen) * ao;
 	// a little colour bounce from the other thread in the shadows keeps them rich, not grey
 	col += sk_shot(1.0 - k, iHuePhase) * 0.06 * (1.0 - dif) * ao;
 	vec3 specCol = mix(vec3(1.0), base, 0.45);
 	col += specCol * spec * (0.3 + 1.4 * silkSheen) * ao;
-	// the weave: a faint grain across the lie, only where the light rakes
-	col *= 1.0 + weave * 0.05 * (streak - 1.0) * 4.0 * spec;
 	return vec4(col, 1.0);
 }
 
@@ -138,7 +138,10 @@ vec4 output(vec2 uv)
 {
 	vec3 c = prev(uv).rgb;
 	// a soft filmic shoulder so the sheen blooms instead of clipping
-	c = c / (1.0 + c * 0.25) * 1.15;
+	c = c / (1.0 + c * 0.22) * 1.25;
+	// a little extra colour in the lit faces
+	c = mix(vec3(luma(c)), c, 1.12);
+	c = max(c, vec3(0.0));
 	vec2 q = uv - 0.5;
 	c *= 1.0 - 0.35 * dot(q, q);
 	float l = luma(c);
