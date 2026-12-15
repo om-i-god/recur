@@ -6,7 +6,8 @@
 // asphalt with glints on its stones, and the whole surface is glossy, mirroring a deep night sky
 // and the long smeared reflections of street lights, brighter toward the top where the road
 // recedes and the reflection grows.
-// The feedback buffer (float) holds the film's thickness: each frame it is carried along a slow curling
+// The feedback buffer (float) holds the film's thickness (a half-size state buffer holds the
+// fresh pattern): each frame it is carried along a slow curling
 // flow and relaxes toward a freshly warped pattern, so the bands fold and marble.
 // Core controls: Zoom spreads the film outward from the centre (below 1 draws it in), Rotate
 // turns it, Decay sets how long folded filaments last before relaxing, Hue Shift turns the
@@ -78,18 +79,20 @@ float os_thick(vec2 g)
 // visible spectrum, each interfering with itself, summed through rough colour-matching curves
 vec3 os_film(float d)
 {
-	vec3 acc = vec3(0.0);
-	vec3 wsum = vec3(0.0);
-	for (int i = 0; i < 10; i++) {
-		float lam = 400.0 + float(i) * 33.3;
-		vec3 cmf = vec3(exp(-pow((lam - 600.0) / 40.0, 2.0)) + 0.35 * exp(-pow((lam - 440.0) / 24.0, 2.0)),
-				exp(-pow((lam - 545.0) / 42.0, 2.0)), 1.1 * exp(-pow((lam - 455.0) / 30.0, 2.0)));
-		float ph = 6.2832 * 2.0 * 1.45 * d * 100.0 / lam;
-		float r = 0.5 - 0.5 * cos(ph);
-		acc += r * cmf;
-		wsum += cmf;
-	}
-	vec3 c = acc / wsum;
+	// sum of 0.5 - 0.5 cos(2 pi * 2 n d / lambda) over the visible wavelengths (400 to 700 nm in
+	// 33 nm steps), weighted by the colour-matching curves and normalised; the weights and phase
+	// rates are precomputed (the 700 nm term is too small to see)
+	vec3 c = vec3(0.5);
+	c -= 0.5 * cos(d * 4.555309) * vec3(0.00844, 0.0, 0.02174);
+	c -= 0.5 * cos(d * 4.205224) * vec3(0.1256, 0.00038, 0.37131);
+	c -= 0.5 * cos(d * 3.905109) * vec3(0.03976, 0.01372, 0.53955);
+	c -= 0.5 * cos(d * 3.644976) * vec3(0.00101, 0.1412, 0.0667);
+	c -= 0.5 * cos(d * 3.417336) * vec3(0.02385, 0.41337, 0.0007);
+	c -= 0.5 * cos(d * 3.216458) * vec3(0.19237, 0.3442, 0.0);
+	c -= 0.5 * cos(d * 3.037886) * vec3(0.38793, 0.08152, 0.0);
+	c -= 0.5 * cos(d * 2.878098) * vec3(0.1956, 0.00549, 0.0);
+	c -= 0.5 * cos(d * 2.734279) * vec3(0.02466, 0.00011, 0.0);
+	c -= 0.5 * cos(d * 2.60415) * vec3(0.00078, 0.0, 0.0);
 	// a real film is pale; push it toward the jewel colours it reads as
 	float l = luma(c);
 	c = max(vec3(l) + (c - vec3(l)) * (1.5 + 1.2 * iridescence), vec3(0.0));
@@ -104,6 +107,57 @@ vec3 os_sky(vec2 r)
 	return mix(low, top, smoothstep(0.0, 0.9, r.y));
 }
 
+// the fresh film pattern the flow relaxes toward is smooth, so it is worked out at half size
+// @state osTarget 0.5
+// @step os_target -> osTarget
+// (with the slow curling flow that carries the film: the curl of a drifting noise field)
+vec4 os_target(vec2 uv)
+{
+	float asp = iResolution.x / iResolution.y;
+	float t = iTime * 0.05;
+	vec2 q = vec2(uv.x * asp, uv.y) * 2.2;
+	float e = 0.02;
+	float n0 = noise(q + vec2(t, 0.0));
+	float nx = noise(q + vec2(t + e, 0.0));
+	float ny = noise(q + vec2(t, e));
+	vec2 v = vec2(ny - n0, -(nx - n0)) / e;
+	return vec4(os_thick(os_ground(uv).xy), v, 1.0);
+}
+
+// the road's slow undulation and mottling are smooth too: half size
+// @state osRoad 0.5
+// @step os_road -> osRoad
+vec4 os_road(vec2 uv)
+{
+	vec2 gp = os_ground(uv).xy * 34.0;
+	return vec4(noise(gp * 0.25 + 9.0), noise(gp * 0.25 + 3.0), noise(gp * 0.4), 1.0);
+}
+
+// the sky and the street lights the wet road mirrors: half size
+// @state osEnv 0.5
+// @step os_env -> osEnv
+vec4 os_env(vec2 uv)
+{
+	float asp = iResolution.x / iResolution.y;
+	float t = iTime;
+	vec2 nrm = (osRoad(uv).rg - 0.5) * 0.018;
+	float yr = clamp(1.0 - uv.y, 0.0, 1.0);
+	vec2 rdir = vec2((uv.x - 0.5) * asp + nrm.x * 3.0, 1.0 - yr + nrm.y * 3.0);
+	vec3 env = os_sky(vec2(rdir.x, rdir.y * 0.8));
+	// street lights: long vertical smears of light down the wet road
+	vec3 slc = vec3(0.0);
+	for (int i = 0; i < 4; i++) {
+		float fi = float(i);
+		float lx = (fi - 1.5) * 0.48 + 0.08 * sin(fi * 2.3);
+		float dx = (uv.x - 0.5) * asp - lx + nrm.x * 1.5 + 0.004 * sin(uv.y * 60.0 + t + fi);
+		float fall = smoothstep(1.15, 0.0, uv.y) * (0.6 + 0.4 * yr);
+		float s = exp(-dx * dx * 900.0) * fall + exp(-dx * dx * 60.0) * fall * 0.25;
+		vec3 lc = fi == 1.0 || fi == 3.0 ? vec3(1.0, 0.55, 0.18) : vec3(0.95, 0.75, 1.0);
+		slc += lc * s;
+	}
+	return vec4(env + slc * lights * 1.4, luma(slc));
+}
+
 vec4 generate(vec2 uv)
 {
 	// the film is computed where it is carried, in the float feedback buffer
@@ -114,19 +168,12 @@ vec4 feedback(vec2 uv)
 {
 	float f60 = iDelta * 60.0;
 	float asp = iResolution.x / iResolution.y;
-	float t = iTime * 0.05;
-	// a slow curling flow: the curl of a drifting noise field
-	vec2 q = vec2(uv.x * asp, uv.y) * 2.2;
-	float e = 0.02;
-	float n0 = noise(q + vec2(t, 0.0));
-	float nx = noise(q + vec2(t + e, 0.0));
-	float ny = noise(q + vec2(t, e));
-	vec2 v = vec2(ny - n0, -(nx - n0)) / e;
-	v *= (0.0005 + 0.0022 * flow) * (0.5 + swirl);
+	vec4 tg = osTarget(uv);
+	vec2 v = tg.gb * (0.0005 + 0.0022 * flow) * (0.5 + swirl);
 	v.x /= asp;
 	vec2 p = rot(uv - 0.5, rotate * 0.25) / zoom + 0.5 - v * f60;
 	vec4 pr = prev(p);
-	float fresh = os_thick(os_ground(uv).xy);
+	float fresh = tg.r;
 	if (pr.a < 0.5)
 		return vec4(fresh, 0.0, 0.0, 1.0);
 	float keep = pow(clamp(decay, 0.0, 0.995), f60);
@@ -143,30 +190,20 @@ vec4 output(vec2 uv)
 	vec2 gp = g.xy * 34.0;
 	float h1 = noise(gp * 3.0);
 	float h2 = noise(gp * 7.3 + 4.0);
+	vec4 rd = osRoad(uv);
 	float stones = smoothstep(0.55, 0.8, h1 * 0.6 + h2 * 0.4);
-	float grain = noise(gp * 0.4) * 0.5 + h1 * 0.5;
+	float grain = rd.b * 0.5 + h1 * 0.5;
 	vec3 asphalt = vec3(0.016, 0.02, 0.03) * (0.6 + 0.8 * grain) + vec3(0.03, 0.033, 0.04) * stones;
 	// the film smooths the surface where it lies
 	float wet = smoothstep(0.05, 0.6, d);
-	vec2 nrm = (vec2(noise(gp * 0.25 + 9.0), noise(gp * 0.25 + 3.0)) - 0.5) * 0.03 * (1.0 - 0.8 * wet);
+	vec2 nrm = (rd.rg - 0.5) * 0.03 * (1.0 - 0.8 * wet);
 	// fresnel: the reflection grows as the road recedes
 	float yr = clamp(1.0 - uv.y, 0.0, 1.0);
 	float fres = mix(0.1, 0.45, pow(yr, 1.8)) * (0.5 + gloss);
-	vec2 rdir = vec2((uv.x - 0.5) * asp + nrm.x * 3.0, 1.0 - yr + nrm.y * 3.0);
-	vec3 env = os_sky(vec2(rdir.x, rdir.y * 0.8));
-	// street lights: long vertical smears of light down the wet road
-	float sl = 0.0;
-	vec3 slc = vec3(0.0);
-	for (int i = 0; i < 4; i++) {
-		float fi = float(i);
-		float lx = (fi - 1.5) * 0.48 + 0.08 * sin(fi * 2.3);
-		float dx = (uv.x - 0.5) * asp - lx + nrm.x * 1.5 + 0.004 * sin(uv.y * 60.0 + t + fi);
-		float fall = smoothstep(1.15, 0.0, uv.y) * (0.6 + 0.4 * yr);
-		float s = exp(-dx * dx * 900.0) * fall + exp(-dx * dx * 60.0) * fall * 0.25;
-		vec3 lc = fi == 1.0 || fi == 3.0 ? vec3(1.0, 0.55, 0.18) : vec3(0.95, 0.75, 1.0);
-		slc += lc * s;
-	}
-	env += slc * lights * 1.4;
+	// the sky and the street lights mirrored in the road (smooth: from the half-size buffer)
+	vec4 envS = osEnv(uv);
+	vec3 env = envS.rgb;
+	vec3 slc = vec3(envS.a);
 	vec4 inp = input(vec2(uv.x + nrm.x, 1.0 - uv.y + nrm.y));
 	env = mix(env, inp.rgb, inputMix * inp.a);
 	vec3 c = asphalt * (1.0 - fres) + env * fres * (0.75 + 0.5 * grain);
