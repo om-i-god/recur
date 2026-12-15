@@ -6,11 +6,22 @@
 // and a soft drop shadow falling on the sheets behind it, so the scene reads as real paper with real
 // depth. The sheets slide past each other in parallax, the near ones faster, as if the camera were
 // tracking along the box.
-// The picture is drawn fresh each frame; the feedback only adds a dreamy afterimage when Decay is
+// The picture is drawn fresh each frame (a per-column table of each sheet's cut, a paper-texture tile and the
+// sheet colours are refreshed per tick so pixels skip sheets they cannot be on); the feedback only adds a dreamy afterimage when Decay is
 // raised above its rest (0.97): then Zoom / Rotate drift that afterimage. Hue Shift turns every
 // sheet's colour over time, Input Mix prints the input on the sky card.
 // Macros: 1 drift speed, 2 relief (how far apart the sheets stand: shadow depth), 3 mountain height,
 // 4 palette, 5 forest density, 6 time of day (noon to sunset to night), 7 paper texture, 8 sway.
+
+// sheet bounds per screen column, refreshed every tick (lets pixels skip sheets they cannot be on)
+// @state tops 1024x2 full
+// @step bounds -> tops
+// a tile of paper texture (0.25 x 0.25 sheet units, wrapping), made once
+// @state pulp 256x256 wrap
+// @step makePulp -> pulp
+// each sheet's colour (texels 0-7) and the sky's top (8), worked out once a tick
+// @state pal 9x1
+// @step paint -> pal
 
 // @group Diorama
 uniform float driftSpeed = 0.5; // @range 0 1 @macro 1 @label "Drift Speed"
@@ -27,9 +38,31 @@ uniform float sunY = 0.3; // @range 0.1 0.5 @step 0.01 @label "Sun Height"
 uniform float clouds = 1.0; // @range 0 1 @step 0.05 @label "Clouds"
 uniform float rim = 0.5; // @range 0 1 @step 0.05 @label "Cut Edge Light"
 
+// arithmetic value noise (cheaper than the prelude's sin hash, which this runs per pixel)
+float pl_hash2(vec2 p)
+{
+	vec3 p3 = fract(vec3(p.x, p.y, p.x) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
+
+float pl_noise(vec2 p)
+{
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	float a = pl_hash2(i), b = pl_hash2(i + vec2(1.0, 0.0));
+	float c = pl_hash2(i + vec2(0.0, 1.0)), d = pl_hash2(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
 float pl_h1(float x)
 {
-	return fract(sin(x * 127.1 + 31.7) * 43758.5453);
+	// arithmetic hash (no sin: this runs dozens of times a pixel)
+	x = fract(x * 0.1031 + 0.37);
+	x *= x + 33.33;
+	x *= x + x;
+	return fract(x);
 }
 
 // scissor cuts: straight segments between random points
@@ -84,7 +117,7 @@ float pl_in(float i, float X, float y)
 	if (y < yMin - 0.04)
 		return -1.0;
 	float hk = 0.5 + peakHeight;
-	float wob = 0.0018 * (noise(vec2(X * 70.0, i * 13.0)) - 0.5); // the hand's wobble along the cut
+	float wob = 0.0018 * (pl_smooth(X * 70.0 + i * 13.7) - 0.5); // the hand's wobble along the cut
 	y -= sway * 0.006 * sin(iTime * 0.5 + i * 1.3) + wob; // sheets bob a little
 	if (i < 1.5)
 		return (y - (0.47 - pl_far(X))) * 0.75;
@@ -100,6 +133,9 @@ float pl_in(float i, float X, float y)
 		// a ridge of pines: three serrated tiers and a stub of trunk each
 		float ridge = 0.665 - 0.04 * pl_smooth(X * 1.1 + 5.0);
 		float d = y - ridge;
+		// well under the ridge no tree reaches: the hill alone
+		if (d > 0.01)
+			return d;
 		float w = mix(0.06, 0.024, forest);
 		float c0 = floor(X / w);
 		for (int k = -1; k <= 1; k++) {
@@ -128,6 +164,8 @@ float pl_in(float i, float X, float y)
 		// a forest edge of round crowns, overlapping, standing on a near hill
 		float hill = 0.76 - 0.05 * pl_smooth(X * 1.2 + 8.0);
 		float d = y - hill;
+		if (d > 0.01)
+			return d;
 		float w = 0.055;
 		float c0 = floor(X / w);
 		for (int k = -1; k <= 1; k++) {
@@ -150,6 +188,8 @@ float pl_in(float i, float X, float y)
 	// the grass fringe at the very front: tapering blades
 	float base = 0.93 - 0.025 * pl_smooth(X * 2.0);
 	float d = y - base;
+	if (d > 0.01)
+		return d;
 	float w = 0.022;
 	float c0 = floor(X / w);
 	for (int k = -1; k <= 1; k++) {
@@ -162,6 +202,98 @@ float pl_in(float i, float X, float y)
 		d = max(d, min(w * 0.5 * (1.0 - up) - dx, y - (base - H)));
 	}
 	return d;
+}
+
+// the highest point sheet i's cut reaches over column X (screen y, down): exact for the plain cuts,
+// a box round each tree for the forests; a cheap bound so pixels skip sheets they cannot be on
+float pl_bound(float i, float X)
+{
+	float hk = 0.5 + peakHeight;
+	float top = 0.0;
+	if (i < 1.5) {
+		top = 0.47 - pl_far(X);
+	} else if (i < 2.5) {
+		float h = max(pl_peaks(X, 0.45, 0.05, 0.14, 0.75, 7.0), pl_peaks(X + 0.13, 0.19, 0.03, 0.09, 0.9, 3.0)) * hk + 0.01 * pl_lin(X * 11.0);
+		top = 0.53 - h;
+	} else if (i < 3.5) {
+		top = 0.6 - 0.07 * pl_smooth(X * 1.4) - 0.03 * pl_smooth(X * 3.7 + 2.0);
+	} else if (i < 4.5) {
+		float ridge = 0.665 - 0.04 * pl_smooth(X * 1.1 + 5.0);
+		top = ridge;
+		float w = mix(0.06, 0.024, forest);
+		float c0 = floor(X / w);
+		for (int k = -1; k <= 1; k++) {
+			float c = c0 + float(k);
+			if (pl_h1(c * 3.7 + 1.0) > 0.5 + 0.5 * forest)
+				continue;
+			float cx = (c + 0.3 + 0.4 * pl_h1(c + 9.0)) * w;
+			float H = (0.06 + 0.09 * pl_h1(c + 4.0) * pl_h1(c + 8.0) * 1.4) * (0.8 + 0.4 * forest);
+			if (abs(X - cx) < 0.42 * H + 0.004)
+				top = min(top, ridge - H);
+		}
+	} else if (i < 5.5) {
+		float hill = 0.76 - 0.05 * pl_smooth(X * 1.2 + 8.0);
+		top = hill;
+		float w = 0.055;
+		float c0 = floor(X / w);
+		for (int k = -1; k <= 1; k++) {
+			float c = c0 + float(k);
+			if (pl_h1(c * 5.1) > 0.45 + 0.55 * forest)
+				continue;
+			float cx = (c + 0.5 + 0.5 * (pl_h1(c + 2.0) - 0.5)) * w;
+			float r = 0.026 + 0.03 * pl_h1(c + 7.0);
+			float cy = hill - r * (0.5 + 0.6 * pl_h1(c + 1.0));
+			if (abs(X - cx) < 1.32 * r)
+				top = min(top, cy - r);
+		}
+	} else if (i < 6.5) {
+		top = 0.83 - 0.05 * pl_smooth(X * 1.6 + 1.0) - 0.015 * pl_smooth(X * 6.0);
+	} else {
+		float base = 0.93 - 0.025 * pl_smooth(X * 2.0);
+		top = base;
+		float w = 0.022;
+		float c0 = floor(X / w);
+		for (int k = -1; k <= 1; k++) {
+			float c = c0 + float(k);
+			float cx = (c + pl_h1(c + 3.0)) * w;
+			float H = 0.03 + 0.11 * pl_h1(c * 1.3) * (0.6 + 0.4 * pl_smooth(X * 3.0));
+			if (abs(X - cx) < w * 0.5 + 0.25 * H)
+				top = min(top, base - H);
+		}
+	}
+	// the plain cuts (1, 2, 3, 6) are stored exactly, the hand's wobble included, and drawn straight from
+	// the table; the forests (4, 5, 7) store a bound and are cut per pixel
+	bool plain = i < 3.5 || (i > 5.5 && i < 6.5);
+	float wob = plain ? 0.0018 * (pl_smooth(X * 70.0 + i * 13.7) - 0.5) : 0.0;
+	return top + wob + sway * 0.006 * sin(iTime * 0.5 + i * 1.3);
+}
+
+// every tick: each sheet's highest cut over each screen column (row 0: sheets 1-4, row 1: 5-7)
+vec4 bounds(vec2 uv)
+{
+	float x = uv.x * iResolution.x / iResolution.y;
+	if (uv.y < 0.5)
+		return vec4(pl_bound(1.0, x + pl_scroll(1.0)), pl_bound(2.0, x + pl_scroll(2.0)), pl_bound(3.0, x + pl_scroll(3.0)), pl_bound(4.0, x + pl_scroll(4.0)));
+	return vec4(pl_bound(5.0, x + pl_scroll(5.0)), pl_bound(6.0, x + pl_scroll(6.0)), pl_bound(7.0, x + pl_scroll(7.0)), 0.0);
+}
+
+// sheet i's highest cut over screen column ux (from the bounds table), lifted by a safety margin
+float pl_topAt(float i, vec4 t0, vec4 t1)
+{
+	vec4 t = i < 4.5 ? t0 : t1;
+	float k = i < 4.5 ? i - 1.0 : i - 5.0;
+	float v = k < 0.5 ? t.x : (k < 1.5 ? t.y : (k < 2.5 ? t.z : t.w));
+	bool plain = i < 3.5 || (i > 5.5 && i < 6.5);
+	return v - (plain ? 0.0 : 0.012);
+}
+
+// how far inside sheet i (as pl_in): the plain cuts straight from the bounds table
+float pl_inFast(float i, float X, float y, vec4 t0, vec4 t1)
+{
+	bool plain = i < 3.5 || (i > 5.5 && i < 6.5);
+	if (plain)
+		return (y - pl_topAt(i, t0, t1)) * (i < 1.5 ? 0.75 : (i < 2.5 ? 0.8 : 1.0));
+	return pl_in(i, X, y);
 }
 
 // the colour of sheet i (0 = the sky card at the back, 7 = the grass in front)
@@ -180,14 +312,55 @@ vec3 pl_sheetCol(float i)
 	return hsv2rgb(vec3(fract(hue + h0), sat, val));
 }
 
-// fibre and pulp: soft mottling, short fibres and fine grain, fixed to the sheet
+// value noise that wraps with period per
+float pl_noiseT(vec2 p, vec2 per)
+{
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	vec2 i1 = i + 1.0;
+	i = i - per * floor(i / per);
+	i1 = i1 - per * floor(i1 / per);
+	float a = pl_hash2(i), b = pl_hash2(vec2(i1.x, i.y));
+	float c = pl_hash2(vec2(i.x, i1.y)), d = pl_hash2(i1);
+	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// fibre and pulp: short crossing fibres and fine grain, made once into a wrapping tile
+vec4 makePulp(vec2 uv)
+{
+	vec4 old = pulp(uv);
+	if (old.a > 0.5)
+		return old;
+	// the fibre noises tile with the tile: their lattices wrap at 45 x 450 and 60 x 350 cells
+	float fb = pl_noiseT(vec2(uv.x * 23.0, uv.y * 225.0), vec2(23.0, 225.0)) * pl_noiseT(vec2(uv.y * 30.0, uv.x * 175.0), vec2(30.0, 175.0));
+	float g = pl_hash2(floor(uv * 256.0));
+	return vec4((fb - 0.25) * 0.26 + (g - 0.5) * 0.09, 0.0, 0.0, 1.0);
+}
+
+// the paper at sheet coordinate P on sheet i: each sheet's texture turned and shifted
 float pl_paper(vec2 P, float i)
 {
-	vec2 q = rot(P, i * 1.7);
-	float m = noise(P * 9.0 + i * 5.0);
-	float fb = noise(vec2(q.x * 90.0, q.y * 900.0)) * noise(vec2(q.y * 120.0, q.x * 700.0) + 3.0);
-	float g = noise(P * 600.0);
-	return 1.0 + (0.4 + fibre) * ((m - 0.5) * 0.1 + (fb - 0.25) * 0.24 + (g - 0.5) * 0.09);
+	// two turned samples of the tile, so its repeat never shows
+	vec2 q = rot(P, i * 1.7) * 4.0 + vec2(i * 0.37, i * 0.61);
+	vec2 q2 = rot(P, i * 1.7 + 2.2) * 2.9 + vec2(0.13, 0.71);
+	return 1.0 + (0.4 + fibre) * (pulp(q).r * 0.75 + pulp(q2).r * 0.45);
+}
+
+vec4 paint(vec2 uv)
+{
+	float k = floor(uv.x * 9.0);
+	if (k < 7.5)
+		return vec4(pl_sheetCol(k), 1.0);
+	float tod = timeOfDay;
+	float h0 = paperPalette - 0.5 + iHuePhase;
+	float topHue = tod < 0.5 ? mix(0.58, 0.93, tod * 2.0) : mix(0.93, 1.68, tod * 2.0 - 1.0);
+	return vec4(hsv2rgb(vec3(fract(topHue + h0), 0.6, mix(0.95, 0.38, smoothstep(0.5, 1.0, tod)))), 1.0);
+}
+
+vec3 pl_col(float i)
+{
+	return palAt(vec2(i, 0.0)).rgb;
 }
 
 vec4 generate(vec2 uv)
@@ -201,9 +374,13 @@ vec4 generate(vec2 uv)
 	float blur = 0.004 + 0.016 * relief;
 	float sheet = 0.0;
 	float inside = 0.0;
+	vec4 tA = tops(vec2(uv.x, 0.25));
+	vec4 tB = tops(vec2(uv.x, 0.75));
 	for (int k = 0; k < 7; k++) {
 		float i = 7.0 - float(k);
-		float d = pl_in(i, x + pl_scroll(i), y);
+		if (y < pl_topAt(i, tA, tB))
+			continue;
+		float d = pl_inFast(i, x + pl_scroll(i), y, tA, tB);
 		if (d > 0.0) {
 			sheet = i;
 			inside = d;
@@ -216,7 +393,7 @@ vec4 generate(vec2 uv)
 	if (sheet > 0.5) {
 		float i = sheet;
 		vec2 P = vec2(x + pl_scroll(i), y);
-		c = pl_sheetCol(i) * pl_paper(P, i);
+		c = pl_col(i) * pl_paper(P, i);
 		// lit from above: brightest just under the cut, deeper toward the foot of the sheet
 		c *= 1.08 - 0.32 * smoothstep(0.0, 0.25, inside);
 		// the lamp: the sheets catch more light on the sun's side of the box
@@ -227,7 +404,7 @@ vec4 generate(vec2 uv)
 			float h = pl_far(P.x);
 			float cap = 0.045 * smoothstep(0.12, 0.26, h) + 0.012 * (pl_lin(P.x * 60.0) - 0.5);
 			if (inside < cap * 0.75) {
-				c = vec3(1.0, 0.97, 0.95) * mix(vec3(1.0), pl_sheetCol(0.0), 0.25) * pl_paper(P * 2.0, 20.0);
+				c = vec3(1.0, 0.97, 0.95) * mix(vec3(1.0), pl_col(0.0), 0.25) * pl_paper(P * 2.0, 20.0);
 			} else {
 				shade = 1.0 - 0.35 * (1.0 - smoothstep(cap * 0.75, cap * 0.75 + blur * 0.7, inside - 0.004));
 			}
@@ -235,32 +412,38 @@ vec4 generate(vec2 uv)
 	} else {
 		// the sky card: a graded wash, the input printed on it
 		float tod = timeOfDay;
-		float h0 = paperPalette - 0.5 + iHuePhase;
-		float topHue = tod < 0.5 ? mix(0.58, 0.93, tod * 2.0) : mix(0.93, 1.68, tod * 2.0 - 1.0);
-		vec3 skyTop = hsv2rgb(vec3(fract(topHue + h0), 0.6, mix(0.95, 0.38, smoothstep(0.5, 1.0, tod))));
-		vec3 skyLow = pl_sheetCol(0.0) * 1.05;
+		vec3 skyTop = pl_col(8.0);
+		vec3 skyLow = pl_col(0.0) * 1.05;
 		c = mix(skyTop, skyLow, smoothstep(0.0, 0.5, y));
-		vec4 inp = input(uv);
-		c = mix(c, inp.rgb * (0.6 + 0.4 * c), inputMix * inp.a);
+		if (inputMix > 0.0) {
+			vec4 inp = input(uv);
+			c = mix(c, inp.rgb * (0.6 + 0.4 * c), inputMix * inp.a);
+		}
 		c *= pl_paper(vec2(x, y), 0.0);
 		// the sun warms the card around it
 		float sg0 = length(vec2(x, y) - vec2(sunX * asp, sunY));
-		c += pl_sheetCol(0.0) * 0.35 * exp(-sg0 * 5.0) * (1.0 - 0.6 * smoothstep(0.6, 1.0, tod));
+		c += skyLow * (0.35 / 1.05) * exp(-sg0 * 5.0) * (1.0 - 0.6 * smoothstep(0.6, 1.0, tod));
 		// paper stars at night
+		if (tod > 0.6) {
 		vec2 sg = vec2(x, y) * 14.0;
 		vec2 sc = floor(sg);
-		float sh = rc_hash(sc);
-		vec2 sp = sg - sc - 0.5 - (vec2(rc_hash(sc + 3.1), rc_hash(sc + 7.7)) - 0.5) * 0.5;
+		float sh = pl_hash2(sc);
+		vec2 sp = sg - sc - 0.5 - (vec2(pl_hash2(sc + 3.1), pl_hash2(sc + 7.7)) - 0.5) * 0.5;
 		float st = abs(sp.x) * abs(sp.y) * 60.0 + length(sp) * 3.0;
 		float star = (1.0 - smoothstep(0.25, 0.32, st)) * step(0.6, sh) * smoothstep(0.65, 0.9, tod) * step(y, 0.55);
 		c = mix(c, vec3(1.0, 0.95, 0.75), star);
+		}
 		// the sun: three stacked paper discs (at night a crescent moon)
 		vec2 sunP = vec2(sunX * asp, sunY + sway * 0.004 * sin(iTime * 0.4));
 		vec2 d = vec2(x, y) - sunP;
 		float R = 0.11;
-		vec3 sunCol = hsv2rgb(vec3(fract(0.13 + 0.5 * (paperPalette - 0.5) + iHuePhase - 0.06 * smoothstep(0.3, 0.6, tod) + 0.02), mix(0.75, 0.2, smoothstep(0.6, 1.0, tod)), 1.0));
 		float moon = smoothstep(0.7, 0.95, tod);
+		vec3 sunCol = vec3(0.0);
+		if (length(d) < R + 0.05)
+			sunCol = hsv2rgb(vec3(fract(0.13 + 0.5 * (paperPalette - 0.5) + iHuePhase - 0.06 * smoothstep(0.3, 0.6, tod) + 0.02), mix(0.75, 0.2, smoothstep(0.6, 1.0, tod)), 1.0));
 		for (int k = 0; k < 3; k++) {
+			if (length(d) > R + 0.05)
+				break; // (far from the sun: nothing of it or its shadow here)
 			float fk = float(k);
 			if (fk > 0.5 && moon > 0.5)
 				break; // the moon is one crescent of paper
@@ -291,7 +474,10 @@ vec4 generate(vec2 uv)
 			vec2 cp = vec2(lx, y - cy) / max(sc2, 0.01);
 			float dc = 1e3;
 			float dsh = 1e3;
+			bool nearCloud = abs(cp.x) < 0.24 && cp.y > -0.12 && cp.y < 0.09;
 			for (int k = 0; k < 4; k++) {
+				if (!nearCloud)
+					break;
 				float fk = float(k);
 				vec2 o = vec2((fk - 1.5) * 0.06, -0.02 * sin(fk * 2.1 + 1.0) - 0.01 * step(0.5, fk) * step(fk, 2.5));
 				float rr = 0.045 + 0.015 * sin(fk * 1.7 + cc);
@@ -309,15 +495,20 @@ vec4 generate(vec2 uv)
 			}
 		}
 	}
-	// the shadows of the two sheets in front (on the sky card, of the far ranges)
-	for (int k = 1; k <= 2; k++) {
+	// the shadow of the sheet just in front (on the sky card, of the far range)
+	for (int k = 1; k <= 1; k++) {
 		float j = sheet + float(k);
 		if (j > 7.5)
 			break;
 		float fj = float(k);
 		// a soft shadow with a long penumbra (the sheet's own occlusion)
-		float dj = pl_in(j, x - so.x * fj + pl_scroll(j), y - so.y * fj);
-		float s = smoothstep(-blur * fj, blur * fj, dj) * 0.82 + smoothstep(-blur * 4.0 * fj, 0.0, dj) * 0.18;
+		float dj = -1.0;
+		float ux = uv.x - so.x * fj * iResolution.y / iResolution.x;
+		vec4 sA = tops(vec2(ux, 0.25));
+		vec4 sB = tops(vec2(ux, 0.75));
+		if (y - so.y * fj > pl_topAt(j, sA, sB) - blur * 2.5 * fj)
+			dj = pl_inFast(j, x - so.x * fj + pl_scroll(j), y - so.y * fj, sA, sB);
+		float s = smoothstep(-blur * fj, blur * fj, dj) * 0.82 + smoothstep(-blur * 2.5 * fj, 0.0, dj) * 0.18;
 		shade = min(shade, 1.0 - s * (0.66 / fj));
 	}
 	c *= max(shade, 0.2);
@@ -340,8 +531,8 @@ vec4 feedback(vec2 uv)
 vec4 output(vec2 uv)
 {
 	vec3 c = prev(uv).rgb;
-	// a macro lens: the nearest grass and the top of the sky card fall softly out of focus
-	float r = 4.5 * smoothstep(0.84, 1.0, uv.y) + 1.5 * smoothstep(0.2, 0.0, uv.y);
+	// a macro lens: the nearest grass falls softly out of focus
+	float r = 4.5 * smoothstep(0.84, 1.0, uv.y);
 	if (r > 0.3) {
 		vec2 px = r / iResolution;
 		vec3 acc = c;

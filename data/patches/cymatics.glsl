@@ -5,13 +5,14 @@
 // standing-wave figure in heaped white grains that cast tiny shadows. Every few seconds the tone
 // changes to another mode; the old figure is suddenly shaking, and its sand visibly hops and
 // streams across the plate to gather into the new one. The reflection shivers with the vibration.
-// Simulation: a sand table (640x360, one grain per texel) moves every tick down the slope of the
+// Simulation: a sand table (480x270, one grain per texel) moves every tick down the slope of the
 // plate's vibration energy, hopping in proportion to how hard the plate shakes under it; a move into a
 // taken texel is refused, so the grains heap up along the lines. A census keeps the sand topped up
 // with a few stray grains. The sim is deterministic (no seed), so a -live preset in silence matches the
-// default exactly. The grains are scattered onto a full-size buffer (single grains) and gathered into a
-// quarter-size heap height (4x4 patches, slumped by a soft blur), drawn as thick lit ridges with soft
-// piled edges and a soft shadow, single grains glinting on them and strays between.
+// default exactly. The sand table is its own occupancy map (a grain stays inside its texel), gathered
+// into a quarter-size heap height (2x2 table texels, slumped by a soft blur) and drawn as thick lit
+// ridges with soft piled edges and a soft shadow, single grains glinting on them and strays between,
+// each stray drawn round at its own position.
 // The feedback buffer keeps a short afterimage of the sand: Zoom / Rotate drift that afterimage
 // (motion streaks of the hopping sand), Decay sets how long it lasts, Hue Shift turns the plate's
 // colour over time, Input Mix reflects the input in the polished plate.
@@ -34,17 +35,36 @@ uniform float brushed = 0.5; // @range 0 1 @step 0.05 @label "Brushing"
 uniform float bolt = 1.0; // @range 0 1 @step 1 @toggle @label "Centre Bolt"
 
 // sand: .xy where the grain is (0..1), .z its tone (0..1), .w 1 = a grain, 0 = empty
-// clock: x = ticks since the start, y = share of texels holding a grain (sampled)
-// @state sand 640x360 full
-// @state clock 1x1 full
-// @state grains 1.0
+// clock texel 0: x = ticks since the start, y = share of texels holding a grain (sampled); texels 1-5:
+// the plate's colours (base, deep, highlight, accent, velvet), worked out once a tick
+// @state sand 480x270 full
+// @state clock 6x1 full
 // @step census -> clock
 // @step hop -> sand
 // @step rebin -> sand
-// @state heap 320x180
-// @scatter drop sand -> grains
-// @step gather -> heap
-// @step smoothHeap -> heap
+// the sand table is an agent table (so the engine provides sandRebin): a token scatter onto one texel
+// @state tally 1x1
+// @scatter mark sand -> tally
+// @state heap 240x135
+// @step pile -> heap
+
+// arithmetic value noise (cheaper than the prelude's sin hash, which this runs per pixel)
+float cy_hash2(vec2 p)
+{
+	vec3 p3 = fract(vec3(p.x, p.y, p.x) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
+
+float cy_noise(vec2 p)
+{
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	float a = cy_hash2(i), b = cy_hash2(i + vec2(1.0, 0.0));
+	float c = cy_hash2(i + vec2(0.0, 1.0)), d = cy_hash2(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
 
 vec3 cy_hash3(vec3 p)
 {
@@ -93,8 +113,25 @@ vec3 cy_field(vec2 uv, vec4 md)
 	return vec3(f.x, f.yz * vec2(asp, 1.0) * 2.0) * 0.5;
 }
 
+vec4 cy_paint(float k)
+{
+	float hue = platePalette + iHuePhase;
+	vec3 c = hsv2rgb(vec3(fract(hue + 0.45), 0.85, 0.16));
+	if (k < 0.5)
+		c = hsv2rgb(vec3(fract(hue + 0.12), 0.85, 0.55));
+	else if (k < 1.5)
+		c = hsv2rgb(vec3(fract(hue + 0.18), 0.95, 0.22));
+	else if (k < 2.5)
+		c = hsv2rgb(vec3(fract(hue + 0.05), 0.35, 1.0));
+	else if (k < 3.5)
+		c = hsv2rgb(vec3(fract(hue + 0.3), 0.7, 1.0));
+	return vec4(c, 1.0);
+}
+
 vec4 census(vec2 uv)
 {
+	if (uv.x * 6.0 > 1.0)
+		return cy_paint(floor(uv.x * 6.0) - 1.0);
 	vec4 c = clockAt(vec2(0.0, 0.0));
 	float n = 0.0;
 	float salt = rc_mod(c.x, 997.0);
@@ -108,7 +145,7 @@ vec4 census(vec2 uv)
 
 float cy_population()
 {
-	return mix(0.12, 0.42, sandAmount);
+	return mix(0.13, 0.45, sandAmount);
 }
 
 vec4 hop(vec2 uv)
@@ -159,32 +196,31 @@ vec4 hop(vec2 uv)
 
 vec4 rebin(vec2 uv) { return sandRebin(uv); }
 
-Splat drop(vec2 uv)
+Splat mark(vec2 uv)
 {
-	vec4 a = sandAt(floor(uv * sandSize));
 	Splat s;
-	// each grain sits at its own spot inside its texel (so packed sand is never a lattice)
-	vec3 j = cy_hash3(vec3(a.z * 911.0, a.z * 37.0, 1.3));
-	s.pos = a.xy + (j.xy - 0.5) * sandTexel * 1.1;
-	s.color = vec4(0.55 + 0.45 * a.z, 1.0, 0.0, 1.0) * step(0.5, a.w);
+	s.pos = vec2(0.0, 0.0);
+	s.color = vec4(0.0, 0.0, 0.0, 0.0);
 	return s;
 }
 
-// the sand's depth: how much of each 4x4 patch of the plate is covered (4 bilinear taps = 16 texels)
-vec4 gather(vec2 uv)
+// the sand's depth over 2x2 table texels (4x4 plate pixels at 720p): the table is its own occupancy map,
+// since a grain stays inside its own texel
+float cy_block(vec2 b)
 {
-	vec2 o = grainsTexel;
-	float d = grains(uv + vec2(-o.x, -o.y)).g + grains(uv + vec2(o.x, -o.y)).g + grains(uv + vec2(-o.x, o.y)).g + grains(uv + o).g;
-	// a grain table texel covers 2x2 plate pixels at most once: full cover reads 1
-	return vec4(d * (grainsSize.x / sandSize.x) * (grainsSize.y / sandSize.y) * 0.25, 0.0, 0.0, 1.0);
+	return (sandAt(b).w + sandAt(b + vec2(1.0, 0.0)).w + sandAt(b + vec2(0.0, 1.0)).w + sandAt(b + vec2(1.0, 1.0)).w) * 0.25;
 }
 
-// piled sand slumps: a soft tent blur turns the counts into a heap height
-vec4 smoothHeap(vec2 uv)
+// the heap: r = height (the depth slumped by a soft tent blur), g = the plate's main pairing for the
+// output's shiver and sheen (here at low res, not per pixel)
+vec4 pile(vec2 uv)
 {
-	vec2 o = heapTexel;
-	float h = heap(uv).r * 0.25 + (heap(uv + vec2(o.x, 0.0)).r + heap(uv - vec2(o.x, 0.0)).r + heap(uv + vec2(0.0, o.y)).r + heap(uv - vec2(0.0, o.y)).r) * 0.1875;
-	return vec4(h, 0.0, 0.0, 1.0);
+	vec2 b = floor(uv * heapSize) * 2.0;
+	float h = cy_block(b) * 0.25 + (cy_block(b + vec2(2.0, 0.0)) + cy_block(b - vec2(2.0, 0.0)) + cy_block(b + vec2(0.0, 2.0)) + cy_block(b - vec2(0.0, 2.0))) * 0.1875;
+	float asp = iResolution.x / iResolution.y;
+	vec4 md = cy_mode(iTime);
+	vec3 f = cy_pair((uv - 0.5) * vec2(asp, 1.0) * 2.0, md.x, md.y);
+	return vec4(h, f.x * 0.5, 0.0, 1.0);
 }
 
 vec4 generate(vec2 uv)
@@ -215,37 +251,47 @@ vec4 output(vec2 uv)
 	float asp = iResolution.x / iResolution.y;
 	vec2 q = (uv - 0.5) * vec2(asp, 1.0);
 	vec4 md = cy_mode(iTime);
-	vec3 f = cy_field(uv, md);
+	// the shiver and sheen: the main pairing, from the heap table
+	vec4 hv = heap(uv);
+	float fx = hv.g;
 	float hue = platePalette + iHuePhase;
 	// the plate: a rounded rectangle inset from the frame, on a dark velvet ground
 	vec2 hb = vec2(asp * 0.5 - 0.03, 0.47);
 	vec2 dq = abs(q) - hb + 0.05;
 	float sd = length(max(dq, 0.0)) + min(max(dq.x, dq.y), 0.0) - 0.05;
-	vec3 velvet = hsv2rgb(vec3(fract(hue + 0.45), 0.85, 0.16)) * (0.7 + 0.3 * rc_hash(floor(uv * iResolution * 0.5)));
-	velvet *= 0.45 + 0.55 * smoothstep(0.0, 0.03, sd); // the plate's shadow
+	vec3 velvet = vec3(0.0);
+	if (sd > -0.003) {
+		velvet = clockAt(vec2(5.0, 0.0)).rgb * (0.7 + 0.3 * cy_hash2(floor(uv * iResolution * 0.5)));
+		velvet *= 0.45 + 0.55 * smoothstep(0.0, 0.03, sd); // the plate's shadow
+	}
 	// the shiver: the reflection rides on the plate's slope
 	float t = iTime;
-	vec2 wob = f.yz * 0.004 * (0.3 + 1.7 * shimmer) * sin(t * 23.0) * (1.0 + iHigh);
+	vec2 wob = vec2(0.8, -0.6) * fx * 0.012 * (0.3 + 1.7 * shimmer) * sin(t * 23.0) * (1.0 + iHigh);
 	vec2 rq = q + wob;
 	// anodised colour, deeper toward the edges
-	vec3 base = hsv2rgb(vec3(fract(hue + 0.12), 0.85, 0.55));
-	vec3 deep = hsv2rgb(vec3(fract(hue + 0.18), 0.95, 0.22));
+	vec3 base = clockAt(vec2(1.0, 0.0)).rgb;
+	vec3 deep = clockAt(vec2(2.0, 0.0)).rgb;
 	vec3 c = mix(base, deep, smoothstep(0.2, 1.0, length(q * vec2(0.8, 1.2))));
-	// brushed grain, horizontal
-	float br = noise(vec2(q.x * 12.0, q.y * 1400.0));
+	// brushed: fine streaks along x (a 1D noise down the plate, its phase drifting slowly across)
+	float by = q.y * 1400.0 + 3.0 * sin(q.x * 2.0);
+	float bi = floor(by);
+	float bf = fract(by);
+	float br = mix(cy_hash2(vec2(bi, 7.0)), cy_hash2(vec2(bi + 1.0, 7.0)), bf * bf * (3.0 - 2.0 * bf));
 	c *= 1.0 + (br - 0.5) * 0.35 * brushed;
 	// the softbox: a long soft reflection lying diagonally, its edge catching a hue shift
 	float band = dot(rq, normalize(vec2(0.45, 1.0))) + 0.08;
 	float sb = exp(-band * band / 0.012) * (0.4 + 0.9 * polish);
 	sb *= 0.85 + 0.3 * br * brushed;
-	vec3 hl = hsv2rgb(vec3(fract(hue + 0.05), 0.35, 1.0));
+	vec3 hl = clockAt(vec2(3.0, 0.0)).rgb;
 	c += hl * sb;
-	c += hsv2rgb(vec3(fract(hue + 0.3), 0.7, 1.0)) * exp(-(band - 0.2) * (band - 0.2) / 0.004) * 0.25 * polish;
+	c += clockAt(vec2(4.0, 0.0)).rgb * exp(-(band - 0.2) * (band - 0.2) / 0.004) * 0.25 * polish;
 	// the standing wave seen as a faint sheen on the metal
-	c *= 1.0 + 0.12 * shimmer * f.x * sin(t * 11.0);
+	c *= 1.0 + 0.12 * shimmer * fx * sin(t * 11.0);
 	// the input, reflected in the polish
-	vec4 inp = input(vec2(1.0 - uv.x, uv.y) + wob);
-	c = mix(c, c * 0.5 + inp.rgb * 0.7, inputMix * inp.a * (0.4 + 0.6 * polish));
+	if (inputMix > 0.0) {
+		vec4 inp = input(vec2(1.0 - uv.x, uv.y) + wob);
+		c = mix(c, c * 0.5 + inp.rgb * 0.7, inputMix * inp.a * (0.4 + 0.6 * polish));
+	}
 	// the bevel round the plate's edge
 	float rim = smoothstep(-0.012, -0.002, sd) * (1.0 - smoothstep(-0.002, 0.0015, sd));
 	c += hl * rim * 0.6 * (0.5 + 0.5 * normalize(q + 1e-4).y * -1.0);
@@ -253,7 +299,7 @@ vec4 output(vec2 uv)
 	// the sand: heaped ridges, lit from the upper left, casting a soft shadow down-right; single
 	// grains glint on them, and stray grains lie between
 	vec2 ht = heapTexel;
-	float hc = heap(uv).r;
+	float hc = hv.r;
 	float hxp = heap(uv + vec2(ht.x, 0.0)).r, hxm = heap(uv - vec2(ht.x, 0.0)).r;
 	float hyp = heap(uv + vec2(0.0, ht.y)).r, hym = heap(uv - vec2(0.0, ht.y)).r;
 	vec3 nrm = normalize(vec3((hxm - hxp) * 2.2, (hym - hyp) * 2.2, 1.0));
@@ -264,20 +310,22 @@ vec4 output(vec2 uv)
 	float shadowH = heap(uv - vec2(2.5, 3.0) / iResolution * 1.0 - ht * 0.8).r;
 	float inPlate = 1.0 - smoothstep(-0.01, 0.0, sd);
 	c *= 1.0 - 0.6 * smoothstep(0.06, 0.4, shadowH) * (1.0 - cover) * inPlate;
-	vec4 gr = grains(uv);
-	float tone = gr.g > 0.01 ? gr.r / gr.g : 0.75;
+	// the grain in this pixel's table texel, drawn round at its own position
+	vec4 sg = sandAt(floor(uv * sandSize));
+	float gdot = step(0.5, sg.w) * (1.0 - smoothstep(0.7, 1.7, length((uv - sg.xy) * iResolution)));
+	vec4 gr = vec4(0.0, gdot, 0.0, 0.0);
+	float tone = sg.w > 0.5 ? 0.55 + 0.45 * sg.z : 0.75;
 	vec3 sandc = mix(vec3(1.0, 0.98, 0.94), vec3(1.0, 0.86, 0.62), sandWarmth);
 	// grain-scale texture inside the heap: each grain a tiny lit bead
-	float grain = 0.8 + 0.3 * clamp(gr.g, 0.0, 1.0) * tone + 0.2 * (rc_hash(floor(uv * iResolution)) - 0.5);
+	float grain = 0.8 + 0.3 * clamp(gr.g, 0.0, 1.0) * tone + 0.2 * (cy_hash2(floor(uv * iResolution)) - 0.5);
 	vec3 heapc = sandc * (0.62 + 0.6 * diff) * grain + vec3(1.0) * spec * 0.3;
 	heapc += vec3(1.0) * iHigh * 0.3 * spec;
 	// soft piled edges thin out into loose grains
 	float loose = clamp(gr.g, 0.0, 1.0) * (0.55 + 0.45 * tone);
-	c *= 1.0 - 0.45 * clamp(grains(uv - vec2(1.5, 1.5) / iResolution).g, 0.0, 1.0) * (1.0 - cover) * inPlate;
 	c = mix(c, sandc * (0.65 + 0.4 * tone), loose * 0.9 * (1.0 - cover) * inPlate);
 	c = mix(c, heapc, cover * inPlate);
 	// the centre bolt: a domed, knurled cap
-	if (bolt > 0.5) {
+	if (bolt > 0.5 && length(q) < 0.045) {
 		float r = length(q);
 		float cap = 1.0 - smoothstep(0.026, 0.029, r);
 		vec2 nq = q / 0.028;
