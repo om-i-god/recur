@@ -1,0 +1,23 @@
+{
+  "name": "Cymatics — Brass Plate",
+  "patch": "cymatics.glsl",
+  "values": {
+    "macro1": 0.85,
+    "macro2": 0.5,
+    "macro3": 0.6,
+    "macro4": 0.93,
+    "macro5": 0.65,
+    "macro6": 0.6,
+    "macro7": 0.7,
+    "macro8": 0.3,
+    "u.sandWarmth": 0.1,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.05,
+    "mod.1.macro8": 0.3
+  },
+  "tags": [
+    "simulation",
+    "nature",
+    "lfo"
+  ]
+}
