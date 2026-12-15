@@ -149,7 +149,10 @@ vec4 generate(vec2 uv)
 		float wob = noise(dir * 1.2 + cyc * 7.1 + fj * 3.0);
 		float rad = (0.012 + 0.09 * sqrt(age)) * (0.96 + 0.08 * wob);
 		float rw = 0.004 + 0.004 * age;
-		float ring = exp(-pow((r - rad) / rw, 2.0)) + 0.55 * exp(-pow((r - rad * 0.72) / rw, 2.0)) + 0.3 * exp(-pow((r - rad * 0.47) / rw, 2.0));
+		float r1 = (r - rad) / rw;
+		float r2 = (r - rad * 0.72) / rw;
+		float r3 = (r - rad * 0.47) / rw;
+		float ring = exp(-r1 * r1) + 0.55 * exp(-r2 * r2) + 0.3 * exp(-r3 * r3);
 		ring *= smoothstep(0.1, 0.5, noise(dir * 1.6 + cyc * 3.3 + fj));
 		// the ring itself is drawn crisp (it would fill into a disc if it were carried); only a
 		// little light is left behind in the water as it passes

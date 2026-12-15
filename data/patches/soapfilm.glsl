@@ -1,17 +1,17 @@
-// Soap Film: big soap bubbles drifting up through the frame in front of a soft, glowing, out-of-focus
-// backdrop. A few large bubbles and some small ones overlap and sway as they rise; each is a
+// Soap Film: big soap bubbles drifting in front of a soft, glowing, out-of-focus backdrop. A few
+// large bubbles and some small ones overlap and sway as they wander; each is a
 // clear sphere that bends the backdrop seen through it, with a crisp bright rim and the
-// reflection of a four-paned window curving over its upper side (and a small one low on the
+// reflection of a six-paned sash window curving over its upper side (and a small one low on the
 // other side). Their skins are thin film: the reflections and the rim are tinted by the film's
 // interference colours, worked out from its thickness at three wavelengths, so they run in
 // bands of magenta, gold, green and blue. Gravity drains each film: thin at the top, where it
 // turns to clear black film, and thick, banded colour at the bottom, and slow eddies swirl the
 // bands as the film flows.
 // The feedback buffer keeps a short soft trail of the brightest glints (the rims and window
-// reflections leave a faint streak as the bubbles rise), over the freshly drawn bubbles.
+// reflections leave a faint streak as the bubbles move), over the freshly drawn bubbles.
 // Core controls: Zoom / Rotate pull and turn that trail, Decay sets how long it lasts, Hue Shift
 // turns the backdrop's colours, Input Mix shows the input as the backdrop (bent by every bubble).
-// Macros: 1 drift (how fast the bubbles rise and sway), 2 swirl (eddies in the film), 3 film
+// Macros: 1 drift (how fast the bubbles wander and sway), 2 swirl (eddies in the film), 3 film
 // thickness (thin pastel > thick banded), 4 backdrop palette, 5 bubble size, 6 bubbles (3 to 7),
 // 7 reflections (window and rim), 8 refraction.
 
@@ -98,23 +98,17 @@ vec4 generate(vec2 uv)
 	vec2 p = uv * vec2(asp, 1.0);
 	float t = iTime * (0.15 + 1.7 * sfDrift) + 30.0;
 	float ft = iTime;
-	// pass 1: the refraction offsets of every bubble over this pixel
+	// one pass, front (big) to back (small): each bubble bends the backdrop (the offsets add up),
+	// reflects its film over whatever lies behind it, and lets the rest through
 	vec2 off = vec2(0.0);
+	vec3 acc = vec3(0.0);
+	float trans = 1.0;
 	for (int i = 0; i < 7; i++) {
-		vec4 b = sf_bubble(float(i), t, asp);
-		vec2 l = (p - b.xy) / max(b.z, 0.001);
-		float d2 = dot(l, l);
-		if (d2 < 1.0) {
-			float nz = sqrt(1.0 - d2);
-			off -= l * (1.0 - nz) * b.z * (0.05 + 0.3 * sfRefract);
-		}
-	}
-	vec3 col = sf_backdrop(uv + off / vec2(asp, 1.0));
-	// pass 2: the films, back (small) to front (big)
-	for (int i = 6; i >= 0; i--) {
 		float fi = float(i);
 		vec4 b = sf_bubble(fi, t, asp);
 		vec2 l = (p - b.xy) / max(b.z, 0.001);
+		if (dot(l, l) >= 1.1)
+			continue;
 		// a slow wobble of the outline
 		float ll = dot(l, l) + 0.0001;
 		float c2 = (l.x * l.x - l.y * l.y) / ll;
@@ -126,6 +120,7 @@ vec4 generate(vec2 uv)
 		float r = length(l);
 		float nz = sqrt(1.0 - d2);
 		vec3 n = vec3(l, nz);
+		off -= l * (1.0 - nz) * b.z * (0.05 + 0.3 * sfRefract);
 		// the film's thickness: drained thin at the top, thick at the bottom, swirled by eddies
 		vec2 w = l * 1.6 + b.w;
 		float sw = 0.3 + 1.2 * sfSwirl;
@@ -138,7 +133,7 @@ vec4 generate(vec2 uv)
 		vec3 film = sf_film(th, ct);
 		// the black film at the top lets the backdrop straight through
 		float fres = 0.04 + 0.96 * pow(1.0 - nz, 5.0);
-		// the environment: a soft sky glow, a four-paned window up-left, a small one low right
+		// the environment: a soft sky glow, a sash window up-left, a small one low right
 		vec3 R = vec3(2.0 * nz * n.x, 2.0 * nz * n.y, 2.0 * nz * nz - 1.0);
 		// a tall six-paned sash window, brighter toward its top (sky)
 		vec2 wq = (R.xy - vec2(-0.42, -0.44)) / vec2(0.2, 0.34);
@@ -156,9 +151,10 @@ vec4 generate(vec2 uv)
 		float rim = smoothstep(0.9, 0.985, r) * smoothstep(1.0, 0.985, r);
 		refl += (film * 0.6 + 0.4) * rim * (0.4 + 1.2 * sfReflect);
 		// the body: a touch of absorption, so the bubble reads against bright backdrop too
-		col *= 0.92 - 0.12 * fres;
-		col += refl * smoothstep(1.0, 0.99, r);
+		acc += trans * refl * smoothstep(1.0, 0.99, r);
+		trans *= 0.92 - 0.12 * fres;
 	}
+	vec3 col = sf_backdrop(uv + off / vec2(asp, 1.0)) * trans + acc;
 	return vec4(col, 1.0);
 }
 
