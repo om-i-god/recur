@@ -5,11 +5,11 @@
 // with thin gold-white ionised rims, with a glow spilling off them. Near banks are dark silhouettes
 // and far ones glow with the gas behind them. Young stars sit among the banks, which fly toward you
 // in depth with real parallax, parting round the lane you follow and thinning as you pass.
-// The banks come from radially stretched fbm (so they point at the cluster): their broad octaves
-// are worked out at half resolution (soft content; which way an edge faces is read off them), the fine octaves
-// and ragged edges at full resolution, near to far, stopping once the near banks hide the rest; the
-// soft far gas also comes from a half-resolution state buffer. The distance flown and the camera roll are integrated in a 1x1 state, so changing the
-// speed or roll never jumps.
+// The banks come from radially stretched fbm (so they point at the cluster). Their soft parts
+// (the broad octaves, which way an edge faces, and the warp) and the far gas are worked out in
+// low-resolution state buffers; the fine octave and the ragged edges at full resolution, near to
+// far, stopping once the near banks hide the rest. The distance flown and the camera roll are
+// integrated in a 1x1 state, so changing the speed or roll never jumps.
 // Core controls: Zoom pulls a soft afterglow outward from the centre above its resting 1.01, Rotate
 // rolls the camera, Decay sets how long that afterglow lasts, Hue Shift turns the whole palette over
 // time, Input Mix shows the input as the far glow behind the gas.
@@ -20,9 +20,11 @@
 // @state nbpos 1x1 full
 // @state gas 0.25
 // @state banks 0.35
+// @state bankWarp 0.35
 // @step nbAdvance -> nbpos
 // @step nbGas -> gas
 // @step nbBanks -> banks
+// @step nbBankWarp -> bankWarp
 
 // @group Nebula
 uniform float flight = 0.5; // @range 0 1 @macro 1 @label "Flight Speed"
@@ -142,8 +144,8 @@ vec2 nb_bankAt(float fk, float cz)
 	return vec2(id * span / 4.0 - cz, id);
 }
 
-// a bank's warped, pillar-stretched noise coordinate at s; z = distance from the lane (world)
-vec3 nb_bankQ(vec2 s, float fk, float cz, vec2 cam, vec2 vp)
+// a bank's pillar-stretched noise coordinate at s (before its warp); z = distance from the lane
+vec3 nb_bankV(vec2 s, float fk, float cz, vec2 cam, vec2 vp)
 {
 	vec2 bi = nb_bankAt(fk, cz);
 	vec2 off = vec2(fract(bi.y * 0.6180339) * 97.0, fract(bi.y * 0.3819660) * 89.0);
@@ -151,9 +153,39 @@ vec3 nb_bankQ(vec2 s, float fk, float cz, vec2 cam, vec2 vp)
 	float r = length(pl);
 	vec2 dir = pl / max(r, 0.0001);
 	// the radius is stretched so the shapes point at the cluster, like pillars
-	vec2 v = vp * bi.x / 1.4 + cam + dir * (1.2 + 0.35 * (r - 1.2)) + off;
-	float wn = noise(v * 0.8) - 0.5;
-	return vec3(v * 1.7 + vec2(wn, -wn) * (0.8 + 2.0 * turbulence), r);
+	return vec3(vp * bi.x / 1.4 + cam + dir * (1.2 + 0.35 * (r - 1.2)) + off, r);
+}
+
+// the warped coordinate, from the stretched one and its (soft) warp
+vec2 nb_warpQ(vec2 v, float wn)
+{
+	return v * 1.7 + vec2(wn, -wn) * (0.8 + 2.0 * turbulence);
+}
+
+// a bank's warped, pillar-stretched noise coordinate at s; z = distance from the lane (world)
+vec3 nb_bankQ(vec2 s, float fk, float cz, vec2 cam, vec2 vp)
+{
+	vec3 v = nb_bankV(s, fk, cz, cam, vp);
+	return vec3(nb_warpQ(v.xy, noise(v.xy * 0.8) - 0.5), v.z);
+}
+
+// each bank's warp (soft) at low resolution, one bank per channel
+vec4 nbBankWarp(vec2 uv)
+{
+	vec2 s = nb_screen(uv);
+	float cz = nb_z();
+	vec2 cam = nb_path(cz);
+	vec2 vp = nb_vp(cz);
+	vec4 o = vec4(0.0);
+	for (int k = 0; k < 4; k++) {
+		vec3 v = nb_bankV(s, float(k), cz, cam, vp);
+		float w = noise(v.xy * 0.8) - 0.5;
+		if (k == 0) o.x = w;
+		if (k == 1) o.y = w;
+		if (k == 2) o.z = w;
+		if (k == 3) o.w = w;
+	}
+	return o;
 }
 
 // the banks' broad shapes are soft: they are worked out at half resolution, one bank per channel
@@ -198,6 +230,7 @@ vec4 generate(vec2 uv)
 	vec3 dust = hsv2rgb(vec3(fract(0.04 + ph * 0.3), 0.88, 0.22));
 	vec3 rimC = mix(gold, vec3(1.0, 0.95, 0.85), 0.4);
 	vec4 bnk = banks(uv);
+	vec4 bwp = bankWarp(uv);
 	// which way each bank's edges face: density rising away from the cluster means an edge that
 	// faces it (read off the broad shapes a little way toward the cluster)
 	vec2 toward = -dv / max(rv, 0.0001);
@@ -220,7 +253,8 @@ vec4 generate(vec2 uv)
 		float facing = k == 0 ? bfc.w : (k == 1 ? bfc.z : (k == 2 ? bfc.y : bfc.x));
 		float zf = dist / 7.0;
 		vec2 off = vec2(fract(id * 0.6180339) * 97.0, fract(id * 0.3819660) * 89.0);
-		vec3 q = nb_bankQ(s, fk, cz, cam, vp);
+		vec3 v = nb_bankV(s, fk, cz, cam, vp);
+		vec3 q = vec3(nb_warpQ(v.xy, k == 0 ? bwp.w : (k == 1 ? bwp.z : (k == 2 ? bwp.y : bwp.x))), v.z);
 		float r = q.z;
 		float nf = nb_fine1(q.xy);
 		// crisp ragged edges: a fine full-resolution octave right at the threshold
@@ -244,18 +278,20 @@ vec4 generate(vec2 uv)
 		float halo = smoothstep(th - 0.12, th, n) * (1.0 - alpha);
 		add += mix(hyd, gold, 0.3) * halo * halo * facing * lit * 0.45 * (0.6 + nebGlow);
 		add *= fade;
-		// young stars sitting in front of this bank
+		// young stars sitting in front of this bank (only worked out in cells that hold one)
 		vec2 sp = pw * 1.3;
 		vec2 cell = floor(sp);
-		float hs = nb_hash(cell);
-		vec2 sd = (sp - cell - 0.25 - 0.5 * vec2(hs, nb_hash(cell + 3.7))) / (1.3 * dist / 1.4);
 		float on = step(1.0 - (0.08 + 0.4 * clusters), nb_hash(cell + 1.3)) * smoothstep(th - 0.12, th, n);
-		float sz = 1.0 + 3.0 / dist;
-		float sr2 = dot(sd, sd) / (sz * sz);
-		vec2 ad = abs(sd) / sz;
-		float spike = (exp(-ad.x * 2500.0 - ad.y * 140.0) + exp(-ad.y * 2500.0 - ad.x * 140.0)) * smoothstep(0.75, 0.9, hs);
-		vec3 stc = mix(vec3(0.7, 0.85, 1.0), vec3(1.0, 0.88, 0.7), hs);
-		add += stc * on * fade * (exp(-sr2 * 400000.0) * 3.0 + exp(-sr2 * 20000.0) * 0.3 + spike * 1.2);
+		if (on > 0.0) {
+			float hs = nb_hash(cell);
+			vec2 sd = (sp - cell - 0.25 - 0.5 * vec2(hs, nb_hash(cell + 3.7))) / (1.3 * dist / 1.4);
+			float sz = 1.0 + 3.0 / dist;
+			float sr2 = dot(sd, sd) / (sz * sz);
+			vec2 ad = abs(sd) / sz;
+			float spike = (exp(-ad.x * 2500.0 - ad.y * 140.0) + exp(-ad.y * 2500.0 - ad.x * 140.0)) * smoothstep(0.75, 0.9, hs);
+			vec3 stc = mix(vec3(0.7, 0.85, 1.0), vec3(1.0, 0.88, 0.7), hs);
+			add += stc * on * fade * (exp(-sr2 * 400000.0) * 3.0 + exp(-sr2 * 20000.0) * 0.3 + spike * 1.2);
+		}
 		float a = alpha * fade * mix(0.98, 0.55, farK);
 		acc += T * (body * a + add);
 		T *= 1.0 - a;
@@ -280,16 +316,19 @@ vec4 generate(vec2 uv)
 		float sh = nb_hash(sc);
 		bg += vec3(0.9, 0.95, 1.0) * step(1.0 - 0.006 * fieldStars, sh) * (0.3 + 0.3 * sin(t * 2.0 + sh * 300.0));
 		// the young cluster at the end of the lane: a blazing core in a swarm of blue-white stars
-		vec3 hot = vec3(0.75, 0.88, 1.0);
-		vec3 cl = hot * (exp(-rv * 40.0) * 2.2 + exp(-rv * 9.0) * 0.6);
-		vec2 cs = dv * 80.0;
-		vec2 cc = floor(cs);
-		float ch = nb_hash(cc + 50.0);
-		vec2 cd = (cs - cc - 0.3 - 0.4 * vec2(ch, nb_hash(cc + 61.0))) / 80.0;
-		cl += mix(hot, vec3(1.0, 0.9, 0.75), ch) * step(1.0 - 0.45 * exp(-rv * 12.0), nb_hash(cc + 72.0)) * exp(-dot(cd, cd) * 300000.0) * 2.0;
-		vec2 ad0 = abs(dv);
-		cl += hot * (exp(-ad0.x * 900.0 - ad0.y * 9.0) + exp(-ad0.y * 900.0 - ad0.x * 9.0)) * 0.5;
-		bg += cl * coreLight * 1.4;
+		// (nothing of it reaches past this distance)
+		if (rv < 0.75) {
+			vec3 hot = vec3(0.75, 0.88, 1.0);
+			vec3 cl = hot * (exp(-rv * 40.0) * 2.2 + exp(-rv * 9.0) * 0.6);
+			vec2 cs = dv * 80.0;
+			vec2 cc = floor(cs);
+			float ch = nb_hash(cc + 50.0);
+			vec2 cd = (cs - cc - 0.3 - 0.4 * vec2(ch, nb_hash(cc + 61.0))) / 80.0;
+			cl += mix(hot, vec3(1.0, 0.9, 0.75), ch) * step(1.0 - 0.45 * exp(-rv * 12.0), nb_hash(cc + 72.0)) * exp(-dot(cd, cd) * 300000.0) * 2.0;
+			vec2 ad0 = abs(dv);
+			cl += hot * (exp(-ad0.x * 900.0 - ad0.y * 9.0) + exp(-ad0.y * 900.0 - ad0.x * 9.0)) * 0.5;
+			bg += cl * coreLight * 1.4;
+		}
 		c += T * bg;
 	}
 	c = vec3(1.0) - exp(-c * (0.9 + 0.7 * nebGlow));
