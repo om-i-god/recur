@@ -1,0 +1,24 @@
+{
+  "name": "Kinetic — Grand Swell",
+  "patch": "kinetic.glsl",
+  "values": {
+    "macro1": 0.85,
+    "macro2": 0.3,
+    "macro3": 0.8,
+    "macro4": 0.65,
+    "macro5": 0.2,
+    "macro6": 0.75,
+    "macro7": 0.4,
+    "macro8": 0.7,
+    "u.camHeight": 0.7,
+    "u.discSize": 0.7,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.06,
+    "mod.1.macro1": 0.15
+  },
+  "tags": [
+    "3d",
+    "sculpture",
+    "moving"
+  ]
+}
