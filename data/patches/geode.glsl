@@ -106,9 +106,11 @@ void ge_cell(vec2 c, vec2 g, float cs, float rMean, inout float bestH, inout flo
 	float tw = ge_hash(vec2(floor(tph), k * 91.0));
 	bool twinkle = tw > 0.92 - 0.12 * sparkle;
 	// the highest this point could stand here (its hexagon is at least 0.866 of its radius wide,
-	// squeezed to 0.65 at most): if that cannot beat the second highest so far, it changes nothing
+	// squeezed to 0.65 at most): if that cannot beat the second highest so far, nor come within the
+	// crease width (0.1) of the highest, it changes nothing that is drawn
 	float bound = sz0 - 0.563 * max(length(v) - 0.4 * lean * sz0, 0.0);
-	if (bound <= secH && !twinkle)
+	float skip = max(secH, bestH - 0.1);
+	if (bound <= skip && !twinkle)
 		return;
 	// clusters: big points where the cluster field is high, stubs in the gaps
 	float cl = smoothstep(0.3, 0.6, noise(o * 0.3 + 4.0));
@@ -122,7 +124,7 @@ void ge_cell(vec2 c, vec2 g, float cs, float rMean, inout float bestH, inout flo
 			+ exp(-av.y * 40.0 - av.x * 3.5) + exp(-av.x * 40.0 - av.y * 3.5);
 		stars += st * en * en;
 	}
-	if (bound <= secH)
+	if (bound <= skip)
 		return;
 	// crystal frame: along its lean toward the middle (stretched, so it points) and across;
 	// the tip sits toward the middle: short steep faces in front, long ones back to the wall
@@ -130,7 +132,12 @@ void ge_cell(vec2 c, vec2 g, float cs, float rMean, inout float bestH, inout flo
 	vec2 w = vec2(dot(v, inw), dot(v, sd));
 	w.x -= 0.4 * lean * sz;
 	w.x *= w.x > 0.0 ? 1.0 + 0.9 * lean : 1.0 - 0.35 * lean;
-	w = rot(w, (k - 0.5) * 0.5);
+	// turned a little (|angle| <= 0.25: the series is exact to 1e-4)
+	float ra = (k - 0.5) * 0.5;
+	float ra2 = ra * ra;
+	float rs = ra * (1.0 - ra2 / 6.0);
+	float rc = 1.0 - ra2 * 0.5 + ra2 * ra2 / 24.0;
+	w = vec2(rc * w.x - rs * w.y, rs * w.x + rc * w.y);
 	float hx = max(abs(w.y), max(abs(0.5 * w.y + 0.866 * w.x), abs(-0.5 * w.y + 0.866 * w.x)));
 	float H = sz - hx;
 	if (H > bestH) {
@@ -168,9 +175,12 @@ vec4 ge_crystals(vec2 p, vec3 R, vec3 L)
 	float stars = 0.0;
 	// a 5x5 block of cells (the big leaning points reach past their neighbours): the nearest
 	// 3x3 first, so the outer ring can mostly be skipped
+	ge_cell(cell, g, cs, rMean, bestH, secH, bv, bs, bk, inward, side, stars);
 	for (int j = -1; j <= 1; j++) {
-		for (int i = -1; i <= 1; i++)
-			ge_cell(cell + vec2(float(i), float(j)), g, cs, rMean, bestH, secH, bv, bs, bk, inward, side, stars);
+		for (int i = -1; i <= 1; i++) {
+			if (i != 0 || j != 0)
+				ge_cell(cell + vec2(float(i), float(j)), g, cs, rMean, bestH, secH, bv, bs, bk, inward, side, stars);
+		}
 	}
 	for (int j = -2; j <= 2; j++) {
 		for (int i = -2; i <= 2; i++) {
