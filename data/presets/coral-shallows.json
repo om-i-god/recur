@@ -1,0 +1,23 @@
+{
+  "name": "Coral — Shallows",
+  "patch": "coral.glsl",
+  "values": {
+    "macro1": 0.6,
+    "macro2": 0.5,
+    "macro3": 0.5,
+    "macro4": 0.6,
+    "macro5": 0.9,
+    "macro6": 0.2,
+    "macro7": 0.9,
+    "macro8": 0.5,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.06,
+    "mod.1.macro5": 0.3
+  },
+  "tags": [
+    "nature",
+    "underwater",
+    "bright",
+    "lfo"
+  ]
+}
