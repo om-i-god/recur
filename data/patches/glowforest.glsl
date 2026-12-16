@@ -88,6 +88,26 @@ float gf_ground(float fi, float x)
 	return base + s * (0.13 * n * n + 0.025 * n2);
 }
 
+// the ground lines never move, so each rank's is worked out once across the frame (and a margin)
+// into a 1024-wide buffer and read back with linear filtering
+// @state gfGround 1024x4 full
+// @step gf_ground_fill -> gfGround
+vec4 gf_ground_fill(vec2 uv)
+{
+	vec4 o = gfGround(uv);
+	if (o.w > 0.5)
+		return o;
+	float asp = iResolution.x / iResolution.y;
+	float x = uv.x * (asp + 0.5) - 0.25;
+	return vec4(gf_ground(floor(uv.y * 4.0), x), 0.0, 0.0, 1.0);
+}
+
+float gf_groundAt(float fi, float x)
+{
+	float asp = iResolution.x / iResolution.y;
+	return gfGround(vec2((x + 0.25) / (asp + 0.5), (fi + 0.5) / 4.0)).r;
+}
+
 // how blurred rank fi is (focus on the middle ranks)
 float gf_blur(float fi)
 {
@@ -119,7 +139,7 @@ vec4 gf_mushrooms(float fi, vec2 q, inout vec3 light)
 		float asp = iResolution.x / iResolution.y;
 		if (fi > 2.5 && abs(cx / asp - 0.5) < 0.3)
 			continue;
-		float cy = gf_ground(fi, cx);
+		float cy = gf_groundAt(fi, cx);
 		// the cluster's reach: nothing of it (or its light) gets further than this
 		if (abs(q.x - cx) > W * 1.1 || q.y > cy + s * 0.42 || q.y < cy - W * 0.8)
 			continue;
@@ -238,7 +258,7 @@ vec4 gf_scene(vec2 uv)
 	vec2 q = vec2(uv.x * asp, 1.0 - uv.y);
 	float t = iTime;
 	// the nearest rank whose moss fully covers this pixel: nothing behind it can show
-	vec4 gys = vec4(gf_ground(0.0, q.x), gf_ground(1.0, q.x), gf_ground(2.0, q.x), gf_ground(3.0, q.x));
+	vec4 gys = vec4(gf_groundAt(0.0, q.x), gf_groundAt(1.0, q.x), gf_groundAt(2.0, q.x), gf_groundAt(3.0, q.x));
 	float first = -1.0;
 	for (int i = 0; i < 4; i++) {
 		float fi = float(i);
@@ -375,6 +395,8 @@ vec4 generate(vec2 uv)
 		float r = length(sp - cell - pos) * cs;
 		float rad = mix(0.0016, 0.006, fl / 2.0) + (fl > 1.5 ? 0.005 * gfFocus : 0.0);
 		float tw = 0.6 + 0.4 * sin(t * (2.0 + 3.0 * h) + h * 40.0);
+		if (r > rad * 2.2)
+			continue;
 		vec3 scol = mix(gf_col(fract(h * 7.0)), vec3(1.0, 1.0, 0.85), 0.45);
 		c += scol * tw * (smoothstep(rad, rad * 0.3, r) * 0.9 + pow(smoothstep(rad * 2.2, 0.0, r), 2.0) * 0.3) * (0.6 + 0.5 * gfGlow);
 	}
@@ -387,7 +409,7 @@ vec4 feedback(vec2 uv)
 	vec3 g = gen(uv).rgb;
 	// the echo is softened as it is carried, so trails melt into glow rather than ghost
 	vec2 o = 1.5 / iResolution;
-	vec3 tr = (prev(p + vec2(o.x, o.y)).rgb + prev(p + vec2(-o.x, o.y)).rgb + prev(p + vec2(o.x, -o.y)).rgb + prev(p - o).rgb) * 0.25;
+	vec3 tr = (prev(p + vec2(o.x, o.y)).rgb + prev(p - o).rgb) * 0.5;
 	tr *= decay * (0.6 + 0.38 * gfTrails);
 	if (hueShift != 0.0)
 		tr = hue_rotate(tr, hueShift);
@@ -402,10 +424,10 @@ vec4 output(vec2 uv)
 	// bloom: a soft ring of samples of what glows
 	vec2 px = vec2(iResolution.y / iResolution.x, 1.0) * 0.005;
 	vec3 b = vec3(0.0);
-	for (int k = 0; k < 8; k++) {
-		float a = float(k) * 0.785 + 0.39;
-		vec3 s1 = prev(uv + vec2(cos(a), sin(a)) * px * (fract(float(k) * 0.5) < 0.25 ? 1.0 : 2.4)).rgb;
-		b += max(s1 - 0.35, 0.0) * 1.6;
+	for (int k = 0; k < 4; k++) {
+		float a = float(k) * 1.571 + 0.39;
+		vec3 s1 = prev(uv + vec2(cos(a), sin(a)) * px * (fract(float(k) * 0.5) < 0.25 ? 1.4 : 2.2)).rgb;
+		b += max(s1 - 0.35, 0.0) * 3.2;
 	}
 	c += b * (0.05 + 0.1 * gfBloom) * (0.6 + 0.8 * gfGlow);
 	// filmic shoulder so the glow saturates rather than clips
