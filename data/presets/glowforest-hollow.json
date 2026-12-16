@@ -1,0 +1,23 @@
+{
+  "name": "Glowforest — Violet Hollow",
+  "patch": "glowforest.glsl",
+  "values": {
+    "macro1": 0.5,
+    "macro2": 0.3,
+    "macro3": 0.85,
+    "macro4": 0.8,
+    "macro5": 0.5,
+    "macro6": 0.9,
+    "macro7": 0.85,
+    "macro8": 0.3,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.03,
+    "mod.1.macro4": 0.2
+  },
+  "tags": [
+    "nature",
+    "glow",
+    "calm",
+    "lfo"
+  ]
+}
