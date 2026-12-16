@@ -1,16 +1,18 @@
-// Feathers: a peacock's train in full display, filling the frame. Rows of eye-spot feathers fan out
-// from below the frame, the eyes growing larger toward the top as the fan opens, every row set in
-// the gaps of the row below. Each eye is the real thing: a deep blue-violet heart notched where the
-// shaft meets it, a ring of bright turquoise, a band of bronze, a broad band of green-gold and a pale
-// fringe, all built of fine radial barbs that shimmer. Between the eyes the loose golden-green barbs
-// of the feathers beneath flow out from their shafts in fine chevrons. A breeze sways the whole
-// train in slow waves and the barbs flutter, and the colours are iridescent: as the feathers move,
-// green slides to gold, turquoise to royal blue, and a soft sheen travels across the fan.
+// Feathers: a peacock's train in full display. Long feathers fan up from below the frame in
+// overlapping tiers, the shorter inner feathers lying over the longer outer ones, each eye growing
+// larger as the fan opens toward the top, every feather a little off the grid: its own angle,
+// length and size. Each feather is built of fine individual barbs. Along its pale shaft loose
+// golden-green barbs sweep out and thin away; at its tip the barbs carry the eye: a deep violet-blue
+// heart notched where the shaft comes in, a turquoise ring, a thin bronze ring and a wide
+// green-gold zone, the barbs separating at the eye's edge into fine wisps. Every feather casts a
+// soft shadow on the ones behind it. The colour is iridescent: each barb's hue and gloss depend on
+// the angle it meets the light, so one flank of each eye glints gold while the other runs emerald,
+// and as a breeze sways the feathers the sheen slides across the train.
 // The train is drawn fresh each frame; the feedback only adds a dreamy afterimage when Decay is
 // raised above its rest (0.97): then Zoom / Rotate drift that afterimage. Hue Shift turns the
-// plumage's colours over time, Input Mix shows the input through the eyes' hearts.
-// Macros: 1 breeze, 2 eye size (how many eyes), 3 iridescence, 4 palette, 5 bloom (the fan slowly
-// unfurling outward), 6 barb detail, 7 sheen, 8 fan spread.
+// plumage's colours over time, Input Mix shows the input in the eyes' hearts.
+// Macros: 1 breeze, 2 eye size (how many feathers), 3 iridescence, 4 palette, 5 bloom (the fan
+// slowly unfurling outward), 6 barb detail, 7 sheen, 8 fan spread.
 
 // @group Plumage
 uniform float breeze = 0.5; // @range 0 1 @macro 1 @label "Breeze"
@@ -26,28 +28,12 @@ uniform float fanCentre = 0.5; // @range 0 1 @step 0.01 @label "Fan Centre"
 uniform float depthShade = 0.5; // @range 0 1 @step 0.05 @label "Depth Shading"
 uniform float flutter = 0.5; // @range 0 1 @step 0.05 @label "Barb Flutter"
 
-// iridescent plumage colours; k walks the colour as the feather turns
-vec3 fe_irid(vec3 a, vec3 b, float k)
-{
-	return mix(a, b, 0.5 + 0.5 * sin(k));
-}
 
-// one feather's loose barbs at eye-space point e: strand brightness (x), its barb's own number (y),
-// and how far this feather's barbs reach here (z)
-vec3 fe_barbs(vec2 e, vec2 id, float freq, float fl)
+float fe_hash(vec2 p)
 {
-	float sx = e.x + fl * (0.5 + abs(e.x));
-	float asx = abs(sx);
-	// long silky strands, leaving the shaft at a shallow angle and curving out
-	float bp = (asx - 0.32 * e.y - 0.05 * e.y * e.y) * freq * 1.25;
-	bp += 0.6 * noise(vec2(bp * 0.5, e.y * 1.5 + id.x * 7.0));
-	float aa = clamp(1.0 - fwidth(bp) * 1.2, 0.0, 1.0);
-	float bh = fract(sin(floor(bp) * 17.13 + id.x * 3.7 + id.y * 9.1 + (sx > 0.0 ? 5.0 : 0.0)) * 43758.5453);
-	float strand = 0.5 + 0.5 * cos(fract(bp) * 6.2832);
-	strand = mix(0.45, pow(strand, 2.0), aa);
-	// strands vary in length: the feather's edge is ragged
-	float reach = smoothstep(2.0 + 0.5 * bh, 1.1, length(vec2(e.x, e.y * 0.8)));
-	return vec3(strand * (0.6 + 0.4 * bh), bh, reach);
+	vec3 p3 = fract(vec3(p.x, p.y, p.x) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
 }
 
 // the train's clocks: x = the breeze, y = the bloom; they run at the knobs' speeds, so turning a
@@ -56,117 +42,157 @@ vec3 fe_barbs(vec2 e, vec2 id, float freq, float fl)
 // @step tick -> clock
 vec4 tick(vec2 uv)
 {
-	return clock(vec2(0.5)) + iDelta * vec4(0.35 + 0.6 * breeze, 0.01 + 0.08 * bloom, 0.0, 0.0);
+	return clock(vec2(0.5)) + iDelta * vec4(0.35 + 0.6 * breeze, 0.01 + 0.06 * bloom, 0.0, 0.0);
+}
+
+// a barb line across phase u: 1 on the barb, 0 in the gap; width = the share of each period the
+// barb fills, pu = one pixel in u (lines fade to their average when they get finer than a pixel)
+float fe_line(float u, float width, float pu)
+{
+	float f = 1.0 - abs(fract(u) - 0.5) * 2.0;
+	float l = smoothstep(1.0 - width - pu, 1.0 - width + pu, f);
+	return mix(l, width, smoothstep(0.25, 0.6, pu));
+}
+
+// one feather of tier k, column j, painted over c (with its shadow on what lies behind).
+// lr, th: the point in the fan's log-polar frame; pxl: one pixel in log units here.
+void fe_feather(float lr, float th, float pxl, float k, float j, float cell, float rowSp, vec4 clk,
+                vec3 green, vec3 gold, vec3 turq, vec3 cobalt, vec3 navy, vec3 violet, vec3 bronze,
+                vec3 shaftC, vec4 inp, inout vec3 c)
+{
+	float h1 = fe_hash(vec2(k, j) + 0.17);
+	float h2 = fract(h1 * 37.17 + 0.31);
+	float h3 = fract(h1 * 91.73 + 0.57);
+	float h4 = fract(h1 * 13.37 + 0.11);
+	float size = 0.82 + 0.34 * h3;
+	float lrf = (k + clk.y + 0.32 * (h2 - 0.5)) * rowSp;
+	float thf = (j + 0.5 * mod(k, 2.0) + 0.22 * (fe_hash(vec2(k, 3.7)) - 0.5) + 0.26 * (h1 - 0.5)) * cell;
+	// the breeze sways the feathers, the outer ones more
+	thf += (0.01 + 0.03 * breeze) * sin(clk.x + lrf * 2.5 + h4 * 6.283) * (1.0 + lrf);
+	float sx = 0.42 * cell * size;
+	float sy = 0.6 * cell * size;
+	vec2 e = vec2((th - thf) / sx, (lr - lrf) / sy);
+	if (e.y > 1.5 || e.y < -3.3 || abs(e.x) > 1.45)
+		return;
+	float v = abs(e.x);
+	float de = length(vec2(e.x / (1.0 + 0.12 * clamp(e.y, -1.0, 1.0)), e.y));
+	bool vaneOn = e.y < 0.25 && v < 0.95;
+	bool eyeOn = de < 1.42;
+	if (!vaneOn && !eyeOn)
+		return;
+	float pe = pxl / sx;
+	float nb = mix(14.0, 26.0, barbDetail);
+	// the light: where a barb points relative to it decides its gloss and its hue
+	float lightA = 0.7 + 0.5 * sin(clk.x * 0.31 + 1.0);
+	float irk = 0.4 + 1.4 * iridescence;
+	float vane = 0.65;
+
+	// its shadow on the feathers behind
+	float shE = smoothstep(1.2, 0.8, length(vec2(e.x - 0.1, e.y + 0.16)));
+	float shV = smoothstep(0.85, 0.4, v) * smoothstep(-3.0, -1.0, e.y) * smoothstep(0.3, -0.3, e.y) * 0.5;
+	c *= 1.0 - depthShade * 0.6 * max(shE, shV);
+
+	// --- the lower vane: loose barbs sweeping out and up from the shaft, thinning toward the base
+	if (vaneOn) {
+		float bp = (v - 0.5 * e.y) * nb * 0.55;
+		float bh = fe_hash(vec2(floor(bp) + (e.x > 0.0 ? 50.0 : 0.0), h1 * 97.0));
+		vane = (0.3 + 0.45 * bh) * (0.55 + 0.45 * smoothstep(-3.0, -0.6, e.y));
+		float loose = fe_line(bp + flutter * 0.25 * sin(clk.x * 3.0 + bh * 20.0 + e.y), 0.45, nb * 0.55 * pe * 1.5);
+		loose *= smoothstep(vane + 0.05, vane - 0.05, v) * smoothstep(-3.3, -2.6, e.y) * smoothstep(0.2, -0.4, e.y);
+		loose *= 0.7 + 0.3 * bh;
+		float kL = cos(2.0 * (e.x / (0.2 + v) + thf - lightA));
+		vec3 looseC = mix(mix(bronze, green, 0.5 + 0.5 * kL * irk * 0.6), gold, 0.3 + 0.3 * sin(bh * 6.283));
+		float gl = 0.5 + 0.5 * kL;
+		gl *= gl;
+		looseC *= 0.75 + 0.6 * sheen * gl * gl;
+		c = mix(c, looseC, loose);
+	}
+
+	// --- the eye: the barbs leave the shaft running up its middle and sweep out toward the tip,
+	// the rings painted along them
+	if (eyeOn) {
+		float u = (e.y - 1.15 * v + 0.3 * v * v) * nb * 0.75 + (e.x > 0.0 ? 0.5 : 0.0);
+		float ub = floor(u);
+		float bhe = fe_hash(vec2(ub + (e.x > 0.0 ? 77.0 : 0.0), h1 * 53.0));
+		float pu = nb * 0.75 * pe * 1.6;
+		// each barb ends at its own length; past the eye's edge they part into fine wisps
+		float flu = flutter * 0.04 * sin(clk.x * 2.7 + ub * 1.7);
+		float len = 0.95 + 0.14 * bhe + flu;
+		float solid = smoothstep(len - 0.06, len - 0.16, de);
+		float parted = fe_line(u, 0.55, pu) * smoothstep(len + 0.01, len - 0.02, de);
+		float wisp = fe_line(u, 0.25, pu) * smoothstep(len + 0.1 + 0.22 * bhe, len, de) * smoothstep(-0.9, -0.6, e.y);
+		float eyeA = max(solid, max(parted, wisp * 0.85));
+		// the rings: a heart-shaped core notched at the shaft, turquoise, a thin bronze ring, green-gold
+		float dc = length(vec2(e.x * 1.1, (e.y + 0.22) * 1.15)) + 0.28 * exp(-e.x * e.x * 40.0) * smoothstep(0.0, -0.3, e.y + 0.22);
+		float dt = length(vec2(e.x * 1.08, (e.y + 0.2) * 1.12)) + 0.2 * exp(-e.x * e.x * 22.0) * smoothstep(0.0, -0.3, e.y + 0.2);
+		float phi = 0.9 * e.x / (0.25 + v) + 0.3 * e.y + thf;
+		float cph = cos(2.0 * (phi - lightA));
+		float kk = cph * irk * 0.7 + 0.8 * sin(h4 * 6.283 + clk.x * 0.2);
+		float aa = pe * 1.5;
+		vec3 zone = mix(green, gold, 0.5 + 0.45 * sin(kk + 0.3));
+		zone *= 0.6 + 0.5 * smoothstep(0.95, 0.5, de);
+		vec3 fringe = mix(bronze, gold, 0.35);
+		vec3 ec = mix(zone, fringe, smoothstep(0.86 - aa, 0.92 + aa, de));
+		ec = mix(ec, bronze * 0.8, smoothstep(0.6 + aa, 0.57 - aa, dt));
+		ec = mix(ec, mix(turq, cobalt, 0.5 + 0.5 * sin(kk)) * (0.8 + 0.3 * smoothstep(0.5, 0.38, dt)), smoothstep(0.52 + aa, 0.49 - aa, dt));
+		vec3 coreC = mix(navy, violet, 0.5 + 0.5 * sin(kk + 1.5)) * (0.65 + 0.7 * smoothstep(0.32, 0.0, length(vec2(e.x + 0.07, e.y + 0.12))));
+		coreC = mix(coreC, inp.rgb, inputMix * inp.a);
+		ec = mix(ec, coreC, smoothstep(0.38 + aa, 0.35 - aa, dc));
+		// the barbs show through the colour, and each catches the light at its own angle
+		float lineSoft = fe_line(u, 0.6, pu);
+		float gloss = 0.5 + 0.5 * cph;
+		gloss *= gloss;
+		gloss *= gloss * (0.5 + 0.5 * cph);
+		ec *= 0.68 + 0.34 * lineSoft + 0.5 * sheen * gloss;
+		vec3 wispC = mix(fringe, mix(bronze, green, 0.5), 0.5);
+		ec = mix(wispC, ec, max(solid, parted));
+		c = mix(c, ec, eyeA);
+	}
+
+	// --- the shaft, a pale quill running up into the eye's notch
+	float shaft = smoothstep(0.025 + pe, 0.025 - pe, v) * smoothstep(-0.45, -0.6, e.y) * smoothstep(-3.3, -2.8, e.y);
+	c = mix(c, shaftC, shaft * 0.6);
 }
 
 vec4 generate(vec2 uv)
 {
 	float asp = iResolution.x / iResolution.y;
 	vec2 q = vec2((uv.x - 0.5) * asp, 0.5 - uv.y);
-	float t = iTime;
 	vec4 clk = clock(vec2(0.5));
 	float hp = (plumePalette - 0.5) * 0.25 + iHuePhase;
-	// the fan's centre sits below the frame
-	vec2 cen = vec2((fanCentre - 0.5) * asp, -1.25);
-	vec2 p = q - cen;
+	vec3 green = hsv2rgb(vec3(fract(0.36 + hp), 0.9, 0.62));
+	vec3 gold = hsv2rgb(vec3(fract(0.14 + hp), 0.8, 0.8));
+	vec3 turq = hsv2rgb(vec3(fract(0.49 + hp), 0.85, 1.0));
+	vec3 cobalt = hsv2rgb(vec3(fract(0.59 + hp), 0.9, 1.0));
+	vec3 navy = hsv2rgb(vec3(fract(0.66 + hp), 0.95, 0.35));
+	vec3 violet = hsv2rgb(vec3(fract(0.74 + hp), 0.85, 0.45));
+	vec3 bronze = hsv2rgb(vec3(fract(0.07 + hp), 0.85, 0.65));
+	vec3 shaftC = hsv2rgb(vec3(fract(0.11 + hp), 0.45, 0.75));
+	vec4 inp = input(uv);
+	// the fan's root sits below the frame
+	vec2 p = q - vec2((fanCentre - 0.5) * asp, -1.4);
 	float r = length(p);
 	float lr = log(r);
 	float th = atan(p.x, p.y) / mix(1.3, 0.75, spread);
-	// the breeze: slow waves run out along the fan
-	float wave = sin(clk.x - lr * 5.0 + th * 2.0) + 0.5 * sin(clk.x * 2.4 - lr * 9.0 + 1.3);
-	th += wave * (0.006 + 0.02 * breeze);
-	// log-polar lattice: eyes keep their shape as they grow outward
 	float cell = mix(0.24, 0.13, 1.0 - eyeSize);
-	float a = th / cell;
-	float b = (lr / cell - clk.y) / 0.8;
-	// the two feathers around this point (each row sits in the gaps of the last); the nearer owns the eye
-	float k0 = floor(b);
-	float offA = 0.5 * mod(k0, 2.0);
-	float offB = 0.5 * mod(k0 + 1.0, 2.0);
-	vec2 idA = vec2(floor(a - offA + 0.5) + offA, k0);
-	vec2 idB = vec2(floor(a - offB + 0.5) + offB, k0 + 1.0);
-	// eye space: x across the feather, y along it toward the tip (eye radius ~1)
-	vec2 eA = vec2((a - idA.x) / 0.34, (b - idA.y) * 0.8 / 0.46);
-	vec2 eB = vec2((a - idB.x) / 0.34, (b - idB.y) * 0.8 / 0.46);
-	bool nearA = dot(eA, eA) < dot(eB, eB);
-	vec2 e = nearA ? eA : eB;
-	vec2 id = nearA ? idA : idB;
-	float eh = fract(sin(dot(id, vec2(12.9898, 78.233))) * 43758.5453);
-	// each feather catches the light at its own angle as it sways
-	float turn = clk.x * 0.6 + eh * 6.283 + wave * 1.4;
-	float irk = 0.3 + 1.6 * iridescence;
-	float kk = turn * irk;
-	vec3 green = hsv2rgb(vec3(fract(0.3 + hp), 0.9, 0.85));
-	vec3 gold = hsv2rgb(vec3(fract(0.14 + hp), 0.85, 0.95));
-	vec3 teal = hsv2rgb(vec3(fract(0.46 + hp), 0.9, 0.75));
-	vec3 bronzeC = hsv2rgb(vec3(fract(0.08 + hp), 0.85, 0.7));
-	float freq = mix(8.0, 16.0, barbDetail);
-	float flA = flutter * 0.04 * sin(t * 2.1 + eA.y * 3.0 + idA.x * 5.0 + idA.y * 2.0) * (0.3 + breeze);
-	float flB = flutter * 0.04 * sin(t * 2.1 + eB.y * 3.0 + idB.x * 5.0 + idB.y * 2.0) * (0.3 + breeze);
-
-	// the deeper plumage, glimpsed between the strands
-	vec3 c = hsv2rgb(vec3(fract(0.43 + hp), 0.85, 0.1 + 0.08 * noise(vec2(a, b) * 3.0 + t * 0.1)));
-	// loose barbs of both feathers, crossing where they overlap
-	vec3 sA = fe_barbs(eA, idA, freq, flA);
-	vec3 sB = fe_barbs(eB, idB, freq, flB);
-	float lA = sA.x * sA.z;
-	float lB = sB.x * sB.z;
-	float lv = max(lA, lB);
-	float lh = lA > lB ? sA.y : sB.y;
-	float ky = lA > lB ? eA.y : eB.y;
-	float k = sin(lh * 6.283 + kk * 0.8) * 0.8 + ky * 0.35 + wave * 0.5;
-	vec3 barbCol = fe_irid(green, gold, k * irk);
-	barbCol = mix(barbCol, bronzeC, 0.15 + 0.15 * sin(k * 1.3 + 2.0));
-	barbCol = mix(barbCol, teal, 0.2 + 0.2 * sin(k * 0.9 + 4.0));
-	barbCol = mix(barbCol, teal, 0.3 * smoothstep(-0.8, -1.8, ky));
-	c = mix(c, barbCol, lv);
-
-	// the eye: rings painted along the strands, sitting lower toward the shaft the deeper they go;
-	// each feather tilts a little its own way, and the eye is a teardrop, broad at the top
-	e = rot(e, (eh - 0.5) * 0.25 + wave * 0.06);
-	e.x /= 1.0 + 0.16 * clamp(e.y, -1.0, 1.0);
-	float d0 = length(e);
-	vec2 ee = vec2(e.x, e.y + 0.24 * (1.0 - min(d0, 1.0)));
-	float de = length(ee);
-	vec3 so = nearA ? sA : sB;
-	float bp = (e.y * 0.6 - 0.8 * abs(e.x) + 0.1 * e.x * e.x) * freq * 1.8;
-	float aa = clamp(1.0 - fwidth(bp) * 1.2, 0.0, 1.0);
-	float full = mix(0.92, 0.86 + 0.14 * cos(fract(bp) * 6.2832), aa);
-	// each strand's coloured part ends at its own length: a soft, hairy fringe
-	float fringe = 0.98 + 0.14 * so.y;
-	float inEye = smoothstep(fringe, fringe - 0.04, de);
-	vec3 core = mix(hsv2rgb(vec3(fract(0.7 + hp), 0.95, 0.2)), hsv2rgb(vec3(fract(0.66 + hp), 0.95, 0.55)), smoothstep(0.34, 0.0, length(ee - vec2(-0.06, 0.12))));
-	vec3 blue = fe_irid(hsv2rgb(vec3(fract(0.5 + hp), 0.85, 1.0)), hsv2rgb(vec3(fract(0.58 + hp), 0.9, 1.0)), kk);
-	vec3 bronze = fe_irid(hsv2rgb(vec3(fract(0.075 + hp), 0.9, 0.62)), hsv2rgb(vec3(fract(0.03 + hp), 0.8, 0.42)), kk + 1.0);
-	vec3 ring = fe_irid(green, gold, kk + 2.0 + 0.8 * ee.y + 1.2 * ee.x * irk);
-	vec3 rim = hsv2rgb(vec3(fract(0.1 + hp), 0.6, 0.85));
-	// heart-shaped core, notched where the shaft comes in
-	float dc = length(vec2(ee.x * 1.1, ee.y * 1.05)) + 0.2 * exp(-ee.x * ee.x * 30.0) * smoothstep(0.0, -0.3, ee.y);
-	float dr = de + 0.03 * (so.y - 0.5);
-	vec3 ec = mix(bronzeC, rim, smoothstep(1.02, 0.97, dr));
-	ec = mix(ec, ring * (0.75 + 0.4 * smoothstep(0.92, 0.66, dr)), smoothstep(0.965, 0.935, dr));
-	ec = mix(ec, bronze, smoothstep(0.67, 0.6, dr));
-	ec = mix(ec, blue * (1.2 - 0.45 * smoothstep(0.36, 0.56, dr)), smoothstep(0.56, 0.5, dr));
-	ec = mix(ec, core, smoothstep(0.42, 0.36, dc));
-	vec4 inp = input(uv);
-	ec = mix(ec, inp.rgb, inputMix * inp.a * smoothstep(0.42, 0.36, dc));
-	// each eye domes a little: lit toward the top, a touch darker at the foot
-	ec *= 0.85 + 0.3 * smoothstep(0.9, -0.2, length(ee - vec2(-0.25, 0.5)));
-	// a soft shadow of the eye on the barbs around it
-	c *= 1.0 - depthShade * 0.45 * smoothstep(1.5, 1.0, de) * (1.0 - inEye);
-	// the shaft, a pale golden quill, running from below up into the eye's notch
-	float shaft = smoothstep(0.03 + fwidth(a) * 4.5, 0.0, abs(e.x)) * smoothstep(-0.3, -0.45, ee.y);
-	c = mix(c, hsv2rgb(vec3(fract(0.12 + hp), 0.35, 1.0)), shaft * 0.75);
-	// past the rim the eye's colour runs out along its strands and fades into the loose barbs
-	float bleed = smoothstep(1.45, 1.0, de) * (1.0 - inEye) * so.x * so.z;
-	c = mix(c, mix(ring, bronzeC, 0.3) * 1.1, bleed * 0.7);
-	c = mix(c, ec * full, inEye);
-	// the sheen: a soft band of light sweeping over the fan as it sways, glinting on the strands
-	float sh = 0.5 + 0.5 * sin(th * 4.0 - lr * 3.0 + t * 0.3 + wave * 0.8);
-	c *= 0.85 + sheen * 0.5 * sh * sh;
-	// where the light catches, the iridescence slides: green toward turquoise, gold toward green
-	c = hue_rotate(c, 0.06 * irk * (sh * sh - 0.3));
-	c += vec3(1.0, 0.95, 0.75) * sheen * 0.25 * pow(sh, 6.0) * mix(lv, full - 0.6, inEye);
+	float rowSp = 0.95 * cell;
+	float pxl = 1.0 / (iResolution.y * r) / mix(1.3, 0.75, spread);
+	// the deepest plumage, glimpsed between the feathers
+	vec3 c = hsv2rgb(vec3(fract(0.4 + hp), 0.85, 0.1 + 0.06 * noise(vec2(th * 30.0, lr * 4.0))));
+	// tiers from the outermost (longest feathers, at the back) to the innermost (on top)
+	float kp = floor(lr / rowSp - clk.y);
+	for (int i = 0; i < 4; i++) {
+		float k = kp + 2.0 - float(i);
+		float a = th / cell - 0.5 * mod(k, 2.0) - 0.22 * (fe_hash(vec2(k, 3.7)) - 0.5);
+		float j0 = floor(a);
+		fe_feather(lr, th, pxl, k, j0, cell, rowSp, clk, green, gold, turq, cobalt, navy, violet, bronze, shaftC, inp, c);
+		fe_feather(lr, th, pxl, k, j0 + 1.0, cell, rowSp, clk, green, gold, turq, cobalt, navy, violet, bronze, shaftC, inp, c);
+	}
+	// a broad sheen drifting over the train as it sways
+	float sh = 0.5 + 0.5 * sin(th * 3.0 - lr * 2.0 + clk.x * 0.4);
+	c *= 0.82 + 0.55 * sheen * sh * sh * sh;
+	// and where it falls the colours slide: green toward turquoise, gold toward green
+	c = hue_rotate(c, (0.02 + 0.06 * iridescence) * (sh * sh - 0.35));
 	return vec4(c, 1.0);
 }
 
