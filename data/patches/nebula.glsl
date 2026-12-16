@@ -1,14 +1,14 @@
-// Nebula: a slow flight forward through a vast emission nebula. Towering clouds of glowing gas
-// fill the frame (magenta hydrogen, teal oxygen and hot gold) with soft luminous outskirts, fine
-// wisps and dense dark hearts, threaded by dark dust lanes. The flight follows a clear lane that
-// winds through the clouds toward a blazing young star cluster far ahead (a white-hot core in a
-// swarm of blue-white stars with diffraction spikes); young stars sit in the gas around you. The
-// clouds open around the camera and slide past with real depth and parallax, near banks sweeping
-// by and thinning as you pass through them, far ones hazing into the deep violet behind.
-// The gas is a short raymarch through 3D noise into a low-resolution state buffer (glowing skins,
-// absorbing hearts and dust); the stars are drawn crisp over it at full resolution, hidden where
-// the gas in front is thick. The distance flown and the camera roll are integrated in a 1x1 state,
-// so changing the speed or roll never jumps.
+// Nebula: a slow flight through a vast emission nebula, toward a blazing young star cluster.
+// Around the cluster, veils of magenta hydrogen and teal oxygen interleave, laced with fine bright
+// wisps. Between you and it stand banks of dust: dark rust-brown pillars and cliffs sculpted by the
+// cluster's light, all pointing at it, with crisp ragged edges. The edges facing the cluster burn
+// with thin gold-white ionised rims, with a glow spilling off them. Near banks are dark silhouettes
+// and far ones glow with the gas behind them. Young stars sit among the banks, which fly toward you
+// in depth with real parallax, parting round the lane you follow and thinning as you pass.
+// The banks are drawn at full resolution, far to near, from radially stretched fbm (so they point
+// at the cluster) plus a fine edge octave; the soft far gas comes from a half-resolution state
+// buffer. The distance flown and the camera roll are integrated in a 1x1 state, so changing the
+// speed or roll never jumps.
 // Core controls: Zoom pulls a soft afterglow outward from the centre above its resting 1.01, Rotate
 // rolls the camera, Decay sets how long that afterglow lasts, Hue Shift turns the whole palette over
 // time, Input Mix shows the input as the far glow behind the gas.
@@ -17,9 +17,9 @@
 // 7 turbulence (wispiness), 8 clear path (how wide the lane through the clouds is).
 
 // @state nbpos 1x1 full
-// @state neb 0.3
+// @state gas 0.5
 // @step nbAdvance -> nbpos
-// @step nbClouds -> neb
+// @step nbGas -> gas
 
 // @group Nebula
 uniform float flight = 0.5; // @range 0 1 @macro 1 @label "Flight Speed"
@@ -41,25 +41,6 @@ float nb_hash(vec2 p)
 	vec3 p3 = fract(vec3(p.x, p.y, p.x) * 0.1031);
 	p3 += dot(p3, p3.yzx + 33.33);
 	return fract((p3.x + p3.y) * p3.z);
-}
-
-float nb_hash3(vec3 p)
-{
-	vec3 p3 = fract(p * 0.1031);
-	p3 += dot(p3, p3.zyx + 31.32);
-	return fract((p3.x + p3.y) * p3.z);
-}
-
-float nb_noise3(vec3 p)
-{
-	vec3 i = floor(p);
-	vec3 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	float a = mix(nb_hash3(i), nb_hash3(i + vec3(1.0, 0.0, 0.0)), f.x);
-	float b = mix(nb_hash3(i + vec3(0.0, 1.0, 0.0)), nb_hash3(i + vec3(1.0, 1.0, 0.0)), f.x);
-	float c = mix(nb_hash3(i + vec3(0.0, 0.0, 1.0)), nb_hash3(i + vec3(1.0, 0.0, 1.0)), f.x);
-	float d = mix(nb_hash3(i + vec3(0.0, 1.0, 1.0)), nb_hash3(i + vec3(1.0, 1.0, 1.0)), f.x);
-	return mix(mix(a, b, f.y), mix(c, d, f.y), f.z);
 }
 
 // the palette: hydrogen, oxygen, dust gold, deep space
@@ -106,76 +87,40 @@ vec2 nb_vp(float cz)
 	return (nb_path(cz + 16.0) - o) / 16.0 * 1.4 - (nb_path(cz + 6.0) - o) * 0.04;
 }
 
-// gas density at p (positive = inside a cloud), carved open along the lane; y = dust
-vec2 nb_density(vec3 p)
+// the two broad octaves of the banks' fbm (normalised to 0..1)
+float nb_broad(vec2 p)
 {
-	vec3 q = p * 0.4;
-	float w = nb_noise3(q * 0.45 + 19.0);
-	q.xy += (vec2(w, 1.0 - w) - 0.5) * (0.6 + 2.2 * turbulence);
-	q.z += w * 0.8;
-	float f = nb_noise3(q) * 0.55 + nb_noise3(q * 2.13 + 5.0) * 0.28 + nb_noise3(q * 4.7 + 11.0) * 0.17;
-	float lane = length(p.xy - nb_path(p.z));
-	float R = 0.8 + 2.6 * clearPath;
-	float g = f - (0.65 - 0.2 * gasDensity) + 0.12 * smoothstep(R, R * 3.0, lane) - 0.6 * smoothstep(R, 0.0, lane);
-	// dust: thin dark sheets winding through the gas
-	float sheet = 1.0 - abs(2.0 * nb_noise3(q * vec3(1.1, 1.1, 0.5) + 31.0 + f * 0.7) - 1.0);
-	float dust = smoothstep(0.6 - 0.2 * dustLanes, 1.0, sheet) * (0.5 + 0.5 * dustLanes) * step(0.02, dustLanes) * smoothstep(R * 0.5, R * 1.3, lane) * smoothstep(-0.04, 0.1, g);
-	return vec2(g, dust);
+	vec2 q = vec2(1.6 * p.x - 1.2 * p.y, 1.2 * p.x + 1.6 * p.y) + vec2(3.1, 1.7);
+	return (noise(p) * 0.5 + noise(q) * 0.25) / 0.75;
 }
 
-// the gas, at half resolution: a short raymarch down the lane, glowing and absorbing
-vec4 nbClouds(vec2 uv)
+// the two fine octaves, continuing from the broad ones (0..1)
+float nb_fine(vec2 p)
+{
+	vec2 q = vec2(1.6 * p.x - 1.2 * p.y, 1.2 * p.x + 1.6 * p.y) + vec2(3.1, 1.7);
+	q = vec2(1.6 * q.x - 1.2 * q.y, 1.2 * q.x + 1.6 * q.y) + vec2(3.1, 1.7);
+	vec2 r = vec2(1.6 * q.x - 1.2 * q.y, 1.2 * q.x + 1.6 * q.y) + vec2(3.1, 1.7);
+	return (noise(q) * 0.5 + noise(r) * 0.25) / 0.75;
+}
+
+float nb_wisp(vec2 p)
+{
+	float n = 1.0 - abs(2.0 * noise(p) - 1.0);
+	return n * n * n;
+}
+
+// the far gas, at half resolution (it is all broad, soft structure): hydrogen and oxygen veils
+// interleaved, brightest round the cluster
+vec4 nbGas(vec2 uv)
 {
 	vec2 s = nb_screen(uv);
 	float cz = nb_z();
-	vec3 ro = vec3(nb_path(cz), cz);
-	vec2 ahead = nb_path(cz + 6.0) - ro.xy;
-	vec3 rd = normalize(vec3(s + ahead * 0.04, 1.4));
-	vec3 hyd = nb_col(0.0);
-	vec3 oxy = nb_col(1.0);
-	vec3 gold = nb_col(2.0);
-	vec3 deep = nb_col(3.0);
-	// far background: deep violet haze and the cluster at the far end of the lane
+	vec2 cam = nb_path(cz);
 	vec2 vp = nb_vp(cz);
-	float rv = length(s - vp);
-	float bgn = noise(s * 2.3 + 11.0) * 0.6 + noise(s * 5.1 - 4.0) * 0.4;
-	vec3 bg = deep * (0.4 + 1.4 * bgn * bgn) + mix(hyd, oxy, bgn) * 0.12 * bgn;
-	vec4 inp = input(uv);
-	bg = mix(bg, inp.rgb * 0.8, inputMix * inp.a * 0.8);
-	bg += mix(oxy, vec3(0.7, 0.85, 1.0), 0.5) * exp(-rv * 3.5) * 0.6 * coreLight;
-	vec3 acc = vec3(0.0);
-	float tr = 1.0;
-	float t = 0.3;
-	float gain = 0.32 + 0.6 * nebGlow;
-	for (int i = 0; i < 16; i++) {
-		vec3 p = ro + rd * t;
-		float dt = 0.34 + t * 0.115;
-		vec2 dd = nb_density(p);
-		// thin out right at the camera, so nothing smears across the lens
-		float nearFade = smoothstep(0.3, 2.5, t);
-		dd.y *= smoothstep(1.5, 4.0, t);
-		dd.x = mix(-0.2, dd.x, nearFade);
-		float d = dd.x;
-		float lane = length(p.xy - nb_path(p.z));
-		float lit = 0.45 + 1.8 * coreLight * exp(-lane * 0.3);
-		if (d > -0.1) {
-			// a cloud glows softly from its thin outskirts into its skin, then darkens into its dense heart
-			float skin = smoothstep(-0.1, 0.06, d) * exp(-max(d, 0.0) * 4.5);
-			float m = smoothstep(0.42, 0.58, noise(p.xz * 0.16 + vec2(p.y * 0.1, 3.0)));
-			float mg = smoothstep(0.55, 0.7, noise(p.yz * 0.21 + vec2(p.x * 0.1, 17.0)));
-			vec3 gc = mix(mix(hyd, gold, mg * 0.8), oxy, m);
-			// fine wisps in the glow
-			skin *= 0.55 + 0.9 * nb_noise3(p * 2.6 + 7.0);
-			acc += tr * gc * skin * lit * dt * gain * (1.0 - 0.8 * dd.y);
-			tr *= exp(-max(d, 0.0) * dt * 2.4);
-		}
-		// dust sheets: dark, their edges lit gold
-		tr *= exp(-dd.y * dt * 9.0);
-		t += dt;
-		if (tr < 0.02)
-			break;
-	}
-	return vec4(acc + bg * tr, tr);
+	vec2 b = s * 1.2 + cam * 0.05 + vec2(cz * 0.004, 0.0);
+	float h = nb_broad(b * 1.5 + 4.0) * 0.75 + nb_fine(b * 1.5 + 4.0) * 0.25;
+	float o = nb_broad(rot(b, 1.1) * 1.8 + 17.0) * 0.75 + nb_fine(rot(b, 1.1) * 1.8 + 17.0) * 0.25;
+	return vec4(h, o, 0.0, 1.0);
 }
 
 vec4 generate(vec2 uv)
@@ -184,55 +129,114 @@ vec4 generate(vec2 uv)
 	vec2 s = nb_screen(uv);
 	float cz = nb_z();
 	vec2 cam = nb_path(cz);
-	vec4 nbv = neb(uv);
-	vec3 c = nbv.rgb;
-	float clear = nbv.a;
+	vec2 vp = nb_vp(cz);
+	vec3 hyd = nb_col(0.0);
+	vec3 oxy = nb_col(1.0);
+	vec3 gold = nb_col(2.0);
+	vec3 deep = nb_col(3.0);
+	vec2 dv = s - vp;
+	float rv = length(dv);
+	// how strongly the cluster lights things at this point of the screen
+	float lightFall = 1.0 / (1.0 + rv * rv * 9.0);
+	// far gas: soft veils from the half-resolution buffer, laced here with crisp fine wisps
+	vec4 g = gas(uv);
+	vec2 b = s * 1.2 + cam * 0.05 + vec2(cz * 0.004, 0.0);
+	float wh = nb_wisp(b * 8.0 + g.x * 4.0);
+	float wo = nb_wisp(rot(b, 0.6) * 10.0 + g.y * 4.0 + 5.0);
+	vec3 c = deep * (0.7 + 1.0 * g.x);
+	c += hyd * smoothstep(0.35, 0.8, g.x) * (0.55 + 0.6 * wh);
+	c += oxy * smoothstep(0.38, 0.8, g.y) * (0.5 + 0.6 * wo);
+	c *= 0.55 + 1.5 * lightFall * (0.5 + coreLight);
+	vec4 inp = input(uv);
+	c = mix(c, inp.rgb * 0.8, inputMix * inp.a * 0.8);
 	// field stars far behind
 	vec2 sc = floor(uv * iResolution / 2.0);
 	float sh = nb_hash(sc);
-	c += vec3(0.9, 0.95, 1.0) * step(1.0 - 0.006 * fieldStars, sh) * (0.3 + 0.3 * sin(t * 2.0 + sh * 300.0)) * clear;
+	c += vec3(0.9, 0.95, 1.0) * step(1.0 - 0.006 * fieldStars, sh) * (0.3 + 0.3 * sin(t * 2.0 + sh * 300.0));
 	// the young cluster at the end of the lane: a blazing core in a swarm of blue-white stars
-	vec2 vp = nb_vp(cz);
-	vec2 dv = s - vp;
-	float rv = length(dv);
 	vec3 hot = vec3(0.75, 0.88, 1.0);
-	vec3 cl = hot * (exp(-rv * 40.0) * 2.2 + exp(-rv * 11.0) * 0.7);
-	vec2 cs = dv * 70.0;
+	vec3 cl = hot * (exp(-rv * 40.0) * 2.2 + exp(-rv * 9.0) * 0.6);
+	vec2 cs = dv * 80.0;
 	vec2 cc = floor(cs);
 	float ch = nb_hash(cc + 50.0);
-	vec2 cd = (cs - cc - 0.3 - 0.4 * vec2(ch, nb_hash(cc + 61.0))) / 70.0;
-	float dens = exp(-rv * 9.0);
-	cl += mix(hot, vec3(1.0, 0.9, 0.75), ch) * step(1.0 - 0.55 * dens, nb_hash(cc + 72.0)) * exp(-dot(cd, cd) * 250000.0) * 2.0;
+	vec2 cd = (cs - cc - 0.3 - 0.4 * vec2(ch, nb_hash(cc + 61.0))) / 80.0;
+	cl += mix(hot, vec3(1.0, 0.9, 0.75), ch) * step(1.0 - 0.45 * exp(-rv * 12.0), nb_hash(cc + 72.0)) * exp(-dot(cd, cd) * 300000.0) * 2.0;
 	vec2 ad0 = abs(dv);
 	cl += hot * (exp(-ad0.x * 900.0 - ad0.y * 9.0) + exp(-ad0.y * 900.0 - ad0.x * 9.0)) * 0.5;
-	c += cl * coreLight * 1.4 * clear;
-	// young stars in the gas, on sheets that fly past at the camera's speed, crisp at full resolution
-	float span = 9.0;
-	float base = floor(cz / span * 6.0);
-	for (int k = 0; k < 6; k++) {
+	c += cl * coreLight * 1.4;
+	// dust banks, far to near, flying toward you: pillars sculpted by the cluster's light, their
+	// edges facing it lit into bright ionised rims; far banks glow, near ones are dark silhouettes
+	float span = 7.0;
+	float base = floor(cz / span * 4.0);
+	float th = 0.56 - 0.14 * gasDensity;
+	float Rh = 0.35 + 1.2 * clearPath;
+	float ph = nebPalette - 0.5 + iHuePhase;
+	vec3 dust = hsv2rgb(vec3(fract(0.04 + ph * 0.3), 0.88, 0.22));
+	vec3 rimC = mix(gold, vec3(1.0, 0.95, 0.85), 0.4);
+	for (int k = 0; k < 4; k++) {
 		float fk = float(k);
-		float id = base + 6.0 - fk;
-		float dist = id * span / 6.0 - cz;
-		float fade = smoothstep(span, span * 0.75, dist) * smoothstep(0.2, 1.0, dist);
-		vec2 p = s * dist / 1.4 + cam;
+		float id = base + 4.0 - fk;
+		float dist = id * span / 4.0 - cz;
+		float fade = smoothstep(span, span * 0.72, dist) * smoothstep(0.25, 1.1, dist);
+		float zf = dist / span;
 		vec2 off = vec2(fract(id * 0.6180339) * 97.0, fract(id * 0.3819660) * 89.0);
-		vec2 sp = p * 1.3 + off;
+		vec2 pl = dv * dist / 1.4;
+		float r = length(pl);
+		vec2 dir = pl / max(r, 0.0001);
+		// the radius is stretched so the shapes point at the cluster, like pillars
+		vec2 lw = vp * dist / 1.4 + cam;
+		vec2 v = lw + dir * (1.2 + 0.35 * (r - 1.2)) + off;
+		float wn = noise(v * 0.8) - 0.5;
+		vec2 q = v * 1.7 + vec2(wn, -wn) * (0.8 + 2.0 * turbulence);
+		// the lane the flight follows is kept clear
+		float clearing = 0.7 * smoothstep(Rh * 1.4, Rh * 0.5, r);
+		float nb = nb_broad(q) - clearing;
+		// nothing can reach the edge here: only the far gas shows
+		if (nb * 0.8 + 0.2 < th - 0.16 || fade <= 0.0)
+			continue;
+		float nf = nb_fine(q);
+		// crisp ragged edges: a fine full-resolution octave right at the threshold
+		vec2 pw = (s * dist / 1.4 + cam) + off;
+		float edgeN = noise(pw * 14.0 + 3.0) - 0.5;
+		float n = nb * 0.8 + nf * 0.2 + edgeN * 0.07;
+		// the edge facing the cluster: density rises away from it
+		// (the first octave alone is enough to tell which way the edge faces)
+		float facing = clamp((noise(q) - noise(q - dir * 0.15)) * 5.0 + 0.1, 0.0, 1.0);
+		// a fixed, narrow edge (no screen derivatives: this runs inside a branch)
+		float aa = 0.008;
+		float alpha = smoothstep(th - aa, th + aa, n);
+		float depthIn = max(n - th, 0.0);
+		float lit = (0.4 + 1.4 * coreLight) / (1.0 + r * r * 0.2);
+		// body: dark textured dust near, glowing gas far (aerial depth)
+		float iso = noise(pw * 4.5 + 9.0);
+		float tex = 0.3 + 0.6 * nf + 0.8 * iso + 0.15 * edgeN;
+		vec3 body = dust * tex * (1.0 + 2.5 * exp(-depthIn / 0.06) * facing * lit);
+		body += gold * 0.12 * exp(-depthIn / 0.05) * facing * lit;
+		vec3 gasc = mix(hyd, oxy, smoothstep(0.4, 0.6, nb + 0.3 * (fract(id * 0.37) - 0.5)));
+		float farK = smoothstep(0.68, 1.0, zf) * (1.0 - 0.5 * dustLanes);
+		body = mix(body, gasc * (0.1 + 0.6 * tex * tex) * (0.6 + lit), farK);
+		// the ionised rim: a hot thin skin just inside the edge, and a glow spilling off it
+		float skin = alpha * exp(-depthIn / 0.02);
+		vec3 rimL = rimC * skin * facing * lit * (0.9 + 1.6 * nebGlow);
+		float halo = smoothstep(th - 0.12, th, n) * (1.0 - alpha);
+		vec3 haloL = mix(hyd, gold, 0.3) * halo * halo * facing * lit * 0.45 * (0.6 + nebGlow);
+		float a = alpha * fade * mix(0.98, 0.55, farK);
+		c = mix(c, body, a) + (rimL + haloL) * fade;
+		// young stars sitting in front of this bank
+		vec2 sp = pw * 1.3;
 		vec2 cell = floor(sp);
 		float hs = nb_hash(cell);
 		vec2 sd = (sp - cell - 0.25 - 0.5 * vec2(hs, nb_hash(cell + 3.7))) / (1.3 * dist / 1.4);
-		float mask = smoothstep(0.4, 0.75, noise(p * 0.3 + off + 9.0));
-		float on = step(1.0 - (0.08 + 0.5 * clusters) * mask, nb_hash(cell + 1.3));
+		float on = step(1.0 - (0.08 + 0.4 * clusters), nb_hash(cell + 1.3)) * smoothstep(th - 0.12, th, n);
 		float sz = 1.0 + 3.0 / dist;
 		float sr2 = dot(sd, sd) / (sz * sz);
 		vec2 ad = abs(sd) / sz;
-		// the brightest carry four-point diffraction spikes, like a telescope's
 		float spike = (exp(-ad.x * 2500.0 - ad.y * 140.0) + exp(-ad.y * 2500.0 - ad.x * 140.0)) * smoothstep(0.75, 0.9, hs);
 		vec3 stc = mix(vec3(0.7, 0.85, 1.0), vec3(1.0, 0.88, 0.7), hs);
 		c += stc * on * fade * (exp(-sr2 * 400000.0) * 3.0 + exp(-sr2 * 20000.0) * 0.3 + spike * 1.2);
 	}
 	c = vec3(1.0) - exp(-c * (0.9 + 0.7 * nebGlow));
-	// a gentle S-curve: deep gaps, saturated gas
-	c = mix(c, c * c * (3.0 - 2.0 * c), 0.6);
+	c = mix(c, c * c * (3.0 - 2.0 * c), 0.5);
 	return vec4(c, 1.0);
 }
 
