@@ -17,7 +17,11 @@
 // @state clock 1x1 full
 // @state field 23x23 full
 // @step tick -> clock
+// @state cols 23x1 full
+// @state span 1x1 full
 // @step shape -> field
+// @step measureCols -> cols
+// @step measure -> span
 
 // @group Sculpture
 uniform float waveHeight = 0.5; // @range 0 1 @macro 1 @label "Wave Height"
@@ -102,6 +106,33 @@ vec4 shape(vec2 uv)
 	return vec4(kn_height(cell, kn_weights(), kn_time()), 1.0);
 }
 
+// the field's lowest and highest disc this frame, so rays only walk the planes they can meet:
+// first each column of the table, then the columns
+vec4 measureCols(vec2 uv)
+{
+	float i = floor(uv.x * 23.0);
+	float lo = 1e4;
+	float hi = -1e4;
+	for (int j = 0; j < 23; j++) {
+		float h = fieldAt(vec2(i, float(j))).x;
+		lo = min(lo, h);
+		hi = max(hi, h);
+	}
+	return vec4(lo, hi, 0.0, 1.0);
+}
+
+vec4 measure(vec2 uv)
+{
+	float lo = 1e4;
+	float hi = -1e4;
+	for (int i = 0; i < 23; i++) {
+		vec4 c = colsAt(vec2(float(i), 0.0));
+		lo = min(lo, c.x);
+		hi = max(hi, c.y);
+	}
+	return vec4(lo, hi, 0.0, 1.0);
+}
+
 // the studio, as seen in a mirror: dark gallery, a warm key light bar, two coloured gel bars,
 // coloured washes low on the walls
 vec3 kn_env(vec3 d, vec3 gelA, vec3 gelB, vec3 gelC)
@@ -157,37 +188,12 @@ vec4 generate(vec2 uv)
 	float N = 11.0;
 	vec3 brass = mix(vec3(1.0, 0.66, 0.24), vec3(0.93, 0.94, 0.97), metal * metal);
 
-	// the gallery behind: gel-washed walls round the room and a dark polished floor below
-	vec3 bg;
-	float floorY = -9.0;
-	float tw = 1e5;
-	if (abs(rd.x) > 0.001)
-		tw = min(tw, ((rd.x > 0.0 ? 34.0 : -34.0) - ro.x) / rd.x);
-	if (abs(rd.z) > 0.001)
-		tw = min(tw, ((rd.z > 0.0 ? 34.0 : -34.0) - ro.z) / rd.z);
-	float tf = rd.y < -0.001 ? (floorY - ro.y) / rd.y : 1e5;
 	vec3 gA = hsv2rgb(vec3(fract(0.88 + pal), 0.9, 1.0));
 	vec3 gB = hsv2rgb(vec3(fract(0.58 + pal), 0.85, 1.0));
 	vec3 gC = hsv2rgb(vec3(fract(0.07 + pal), 0.9, 1.0));
-	if (tw < tf) {
-		vec3 wp = ro + rd * tw;
-		float along = wp.x + wp.z;
-		// uplights at the foot of the wall throw tall coloured pools
-		// each uplight throws a tall soft scallop up the wall, alternating gels
-		float cellw = along / 9.0;
-		float fc = fract(cellw) - 0.5;
-		vec3 wc = mix(gA, gB, step(0.5, fract(floor(cellw) * 0.5)));
-		float hgt = (wp.y - floorY) / 20.0;
-		float scallop = exp(-fc * fc / (0.015 + 0.12 * hgt)) * exp(-hgt * 2.4);
-		bg = wc * (0.05 + 0.5 * scallop) * (0.35 + 1.0 * gelLight);
-	} else {
-		vec3 fp = ro + rd * tf;
-		// the floor mirrors the coloured walls and gets a warm pool of light under the sculpture
-		vec3 fr = mix(gA, gB, 0.5 + 0.5 * sin((fp.x + fp.z) * 0.08));
-		bg = fr * 0.1 * (0.35 + 1.0 * gelLight) + vec3(1.0, 0.72, 0.45) * 0.12 * exp(-dot(fp.xz, fp.xz) * 0.008);
-	}
 	vec4 inp = input(uv);
-	bg = mix(bg, inp.rgb * 0.8, inputMix * inp.a);
+	// what the discs pick up from the room and the input, faintly
+	vec3 amb = mix((gA + gB) * 0.03, inp.rgb, inputMix * inp.a) * 0.08 * brass;
 
 	// walk the grid front to back, one plane of cells at a time along the ray's main axis
 	bool useX = abs(rd.x) > abs(rd.z);
@@ -202,37 +208,84 @@ vec4 generate(vec2 uv)
 	float tk = 0.4 + 1.4 * tilt;
 	// how far from a disc's centre height a ray can cross its plane and still meet the disc
 	float reach = R * (1.0 + abs(rd.y / da)) + 0.1;
-	for (int k = 0; k < 23; k++) {
-		float ia = -sg * N + sg * float(k);
-		float tp = (ia - ra) / da;
-		float yp = ro.y + rd.y * tp;
-		// past the field's lowest reach: nothing further along can be hit
-		if ((rd.y < 0.0 && yp < -hmax - 1.5) || A > 0.96)
+	float axw = abs(da) / length(rd.xz);
+	vec3 wcol = mix(vec3(1.0, 0.8, 0.6), brass, 0.4) * 0.7;
+	float ida = 1.0 / da;
+	float thr1 = 1.0 - R * (1.0 + abs(db * ida)) - 0.02;
+	// only the planes where the ray is inside the field's slab (discs, and the lit lower wires
+	// above them) can show anything: work out that run of planes up front
+	vec4 sp4 = spanAt(vec2(0.0, 0.0));
+	float ylo = sp4.x - reach;
+	float yhi = hmax + 3.0;
+	float t0 = 0.0;
+	float t1 = 1e4;
+	if (abs(rd.y) > 1e-4) {
+		float ta = (ylo - ro.y) / rd.y;
+		float tb = (yhi - ro.y) / rd.y;
+		t0 = max(min(ta, tb), 0.0);
+		t1 = max(ta, tb);
+	}
+	// and only while it is over the grid across its heading
+	float bw = N + 0.5 + R;
+	if (abs(db) > 1e-5) {
+		float tc = (-bw - rb) / db;
+		float td = (bw - rb) / db;
+		t0 = max(t0, min(tc, td));
+		t1 = min(t1, max(tc, td));
+	} else if (abs(rb) > bw) {
+		t1 = -1.0;
+	}
+	float k0 = max(ceil(sg * (ra + da * t0) + N) - 1.0, 0.0);
+	float k1 = min(floor(sg * (ra + da * t1) + N) + 1.0, 2.0 * N);
+	for (int j = 0; j < 23; j++) {
+		float kf = k0 + float(j);
+		if (kf > k1 || A > 0.96 || t1 < t0)
 			break;
-		if (tp < 0.0 || yp > hmax + 5.0)
+		float ia = -sg * N + sg * kf;
+		float tp = (ia - ra) * ida;
+		float yp = ro.y + rd.y * tp;
+		if (tp < 0.0)
 			continue;
 		float bp = rb + db * tp;
 		float ib0 = floor(bp + 0.5);
+		// above every disc only the nearest wire can show, lit all the way: no table, no discs
+		if (yp > sp4.y + 0.5 && yp > sp4.y + reach) {
+			float wd0 = abs(bp - ib0) * axw;
+			float wpx0 = pa * tp;
+			if (wd0 < wpx0 * 1.2 && abs(ib0) <= N) {
+				float wire0 = wires * smoothstep(wpx0 * 1.2, 0.0, wd0) * min(0.012 / max(wpx0, 0.001), 1.0);
+				wire0 *= exp(-max(yp - 0.5 * hmax, 0.0) * 0.6) * 0.9;
+				acc += (1.0 - A) * wire0 * wcol;
+				A += (1.0 - A) * wire0 * 0.6;
+			}
+			continue;
+		}
 		float ib1 = ib0 + (bp > ib0 ? 1.0 : -1.0);
 		// the neighbouring cell only matters when the ray crosses into its disc within this plane
-		float need1 = step(1.0 - R * (1.0 + abs(db / da)) - 0.02, abs(bp - ib0));
+		float need1 = step(thr1, abs(bp - ib0));
 		for (int m = 0; m < 2; m++) {
 			float ib = m == 0 ? ib0 : ib1;
 			if (abs(ib) > N || (m == 1 && need1 < 0.5))
 				continue;
+			// the wire, from the disc up to the ceiling: drawn behind its disc. The ray crosses this
+			// plane at bp, so its distance from the wire is |bp - ib| across the ray's heading.
+			float wd = abs(bp - ib) * axw;
+			float wpx = pa * tp;
+			bool nearWire = wd < wpx * 1.2;
+			// the disc can only be met where the ray passes within reach of the field's heights
+			bool discBand = yp > sp4.x - reach && yp < sp4.y + reach;
+			if (!discBand && !(nearWire && yp > sp4.x))
+				continue;
 			vec2 cell = useX ? vec2(ia, ib) : vec2(ib, ia);
 			// rays passing above the field's reach can only meet wires: skip the wave there
-			vec3 hh = yp < hmax + 1.0 ? fieldAt(cell + 11.0).xyz : vec3(-50.0, 0.0, 0.0);
+			vec3 hh = (discBand || yp < sp4.y + 0.5) ? fieldAt(cell + 11.0).xyz : vec3(-50.0, 0.0, 0.0);
 			vec3 C = vec3(cell.x, hh.x, cell.y);
-			// the wire, from the disc up to the ceiling: drawn behind its disc
-			vec2 o2 = ro.xz - C.xz;
-			vec2 d2 = rd.xz;
-			float tl = -dot(o2, d2) / dot(d2, d2);
-			float wd = length(o2 + d2 * tl);
-			float wy = ro.y + rd.y * tl;
-			float wpx = pa * tl;
-			float wire = wires * smoothstep(wpx * 1.2, 0.0, wd) * min(0.012 / max(wpx, 0.001), 1.0) * step(C.y, wy);
-			wire *= smoothstep(C.y, C.y + 0.4, wy) * exp(-max(wy - 0.5 * hmax, 0.0) * 0.6) * 0.9;
+			float wire = 0.0;
+			if (nearWire) {
+				float wy = yp;
+				wire = wires * smoothstep(wpx * 1.2, 0.0, wd) * min(0.012 / max(wpx, 0.001), 1.0) * step(C.y, wy);
+				wire *= smoothstep(C.y, C.y + 0.4, wy) * exp(-max(wy - 0.5 * hmax, 0.0) * 0.6) * 0.9;
+			}
 			// the disc: a plane through C tilted with the wave's slope, cut to radius R; only worth
 			// solving when the ray passes this plane near the disc's height
 			float cov = 0.0;
@@ -251,7 +304,10 @@ vec4 generate(vec2 uv)
 				edge = pa * th / max(abs(dn), 0.25);
 				cov = smoothstep(R + edge, R - edge, rr) * step(0.0, th);
 			}
-			if (cov < 0.002 && wire < 0.002)
+			// the wire glints in the key light
+			acc += (1.0 - A) * wire * wcol;
+			A += (1.0 - A) * wire * 0.6;
+			if (cov < 0.002)
 				continue;
 			// domed face: the normal leans out toward the rim, so every disc carries a gradient
 			vec3 nf = n * (dn > 0.0 ? -1.0 : 1.0);
@@ -262,17 +318,42 @@ vec4 generate(vec2 uv)
 			vec3 col = kn_env(rf, gA, gB, gC) * F;
 			// a soft machined rim
 			col += brass * 0.18 * smoothstep(R - edge * 1.5 - 0.02, R - edge * 0.5, rr);
-			col += mix(bg, inp.rgb, inputMix * inp.a) * 0.08 * brass;
-			// the wire glints in the key light
-			vec3 wcol = mix(vec3(1.0, 0.8, 0.6), brass, 0.4) * 0.7;
-			acc += (1.0 - A) * wire * wcol;
-			A += (1.0 - A) * wire * 0.6;
+			col += amb;
 			acc += (1.0 - A) * cov * col;
 			A += (1.0 - A) * cov;
 		}
 	}
 	// a soft haze over the far field
-	vec3 c = A > 0.96 ? acc / A : acc + (1.0 - A) * bg;
+	if (A > 0.96)
+		return vec4(acc / A, 1.0);
+	// the gallery behind: gel-washed walls round the room and a dark polished floor below
+	vec3 bg;
+	float floorY = -9.0;
+	float tw = 1e5;
+	if (abs(rd.x) > 0.001)
+		tw = min(tw, ((rd.x > 0.0 ? 34.0 : -34.0) - ro.x) / rd.x);
+	if (abs(rd.z) > 0.001)
+		tw = min(tw, ((rd.z > 0.0 ? 34.0 : -34.0) - ro.z) / rd.z);
+	float tf = rd.y < -0.001 ? (floorY - ro.y) / rd.y : 1e5;
+	if (tw < tf) {
+		vec3 wp = ro + rd * tw;
+		float along = wp.x + wp.z;
+		// uplights at the foot of the wall throw tall coloured pools
+		// each uplight throws a tall soft scallop up the wall, alternating gels
+		float cellw = along / 9.0;
+		float fc = fract(cellw) - 0.5;
+		vec3 wc = mix(gA, gB, step(0.5, fract(floor(cellw) * 0.5)));
+		float hgt = (wp.y - floorY) / 20.0;
+		float scallop = exp(-fc * fc / (0.015 + 0.12 * hgt)) * exp(-hgt * 2.4);
+		bg = wc * (0.05 + 0.5 * scallop) * (0.35 + 1.0 * gelLight);
+	} else {
+		vec3 fp = ro + rd * tf;
+		// the floor mirrors the coloured walls and gets a warm pool of light under the sculpture
+		vec3 fr = mix(gA, gB, 0.5 + 0.5 * sin((fp.x + fp.z) * 0.08));
+		bg = fr * 0.1 * (0.35 + 1.0 * gelLight) + vec3(1.0, 0.72, 0.45) * 0.12 * exp(-dot(fp.xz, fp.xz) * 0.008);
+	}
+	bg = mix(bg, inp.rgb * 0.8, inputMix * inp.a);
+	vec3 c = acc + (1.0 - A) * bg;
 	return vec4(c, 1.0);
 }
 
