@@ -1,0 +1,23 @@
+{
+  "name": "Nebula — Pillars",
+  "patch": "nebula.glsl",
+  "values": {
+    "macro1": 0.25,
+    "macro2": 0.8,
+    "macro3": 0.9,
+    "macro4": 0.62,
+    "macro5": 0.75,
+    "macro6": 0.6,
+    "macro7": 0.3,
+    "macro8": 0.35,
+    "u.coreLight": 0.85,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.03,
+    "mod.1.macro4": 0.15
+  },
+  "tags": [
+    "space",
+    "calm",
+    "lfo"
+  ]
+}

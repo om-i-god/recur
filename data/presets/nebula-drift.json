@@ -1,0 +1,29 @@
+{
+  "name": "Nebula — Warm Drift",
+  "patch": "nebula.glsl",
+  "values": {
+    "macro1": 0.8,
+    "macro2": 0.35,
+    "macro3": 0.25,
+    "macro4": 0.3,
+    "macro5": 0.4,
+    "macro6": 0.7,
+    "macro7": 0.85,
+    "macro8": 0.7,
+    "u.drift": 0.8,
+    "u.afterglow": 0.5,
+    "rotate": 0.01,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.05,
+    "mod.1.macro8": 0.3,
+    "lfo2.shape": 0,
+    "lfo2.rate": 0.02,
+    "mod.2.macro7": 0.25
+  },
+  "tags": [
+    "space",
+    "flight",
+    "moving",
+    "lfo"
+  ]
+}
