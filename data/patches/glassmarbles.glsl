@@ -45,7 +45,7 @@ float gm_lane(float fi) { return -2.2 + fi * 2.45; }
 float gm_home(float fi) { return (gm_h1(fi * 1.7) - 0.5) * 3.0; }
 
 // marble i: centre (xyz) and radius (w)
-vec4 gm_ball(float fi)
+vec4 gm_ballCalc(float fi)
 {
 	float t = gm_time();
 	float r = 0.82 + 0.3 * gm_h1(fi * 3.1);
@@ -56,16 +56,39 @@ vec4 gm_ball(float fi)
 	return vec4(x, r, z, r);
 }
 
-// the rolling turn of marble i: angle about z (from its x travel) and about x (from z travel)
-vec2 gm_spin(float fi, vec4 b)
-{
-	return vec2((b.x - gm_home(fi)) / b.w + fi * 1.3, -(b.z - gm_lane(fi)) / b.w + fi * 0.7);
-}
-
-vec3 gm_vaneCol(float fi, float k)
+vec3 gm_vaneColCalc(float fi, float k)
 {
 	float h = fract(gmPalette * 0.6 + 0.7 + fi * 0.37 + k * (0.08 + 0.12 * gm_h1(fi)) + iHuePhase);
 	return hsv2rgb(vec3(h, 0.85, 1.0));
+}
+
+// the marbles, worked out once per tick rather than at every pixel: column i is marble i;
+// row 0 its centre and radius, row 1 its rolling turn, rows 2 and 3 its two main vane colours
+// @state gmBall 8x4 full
+// @step gm_ballStep -> gmBall
+vec4 gm_ballStep(vec2 uv)
+{
+	vec2 px = floor(uv * gmBallSize);
+	float fi = px.x;
+	vec4 b = gm_ballCalc(fi);
+	if (px.y < 0.5)
+		return b;
+	if (px.y < 1.5)
+		return vec4((b.x - gm_home(fi)) / b.w + fi * 1.3, -(b.z - gm_lane(fi)) / b.w + fi * 0.7, 0.0, 0.0);
+	return vec4(gm_vaneColCalc(fi, px.y - 2.0), 1.0);
+}
+
+// marble i: centre (xyz) and radius (w)
+vec4 gm_ball(float fi) { return gmBallAt(vec2(fi, 0.0)); }
+
+// the rolling turn of marble i: angle about z (from its x travel) and about x (from z travel)
+vec2 gm_spin(float fi) { return gmBallAt(vec2(fi, 1.0)).xy; }
+
+vec3 gm_vaneCol(float fi, float k)
+{
+	if (k < 1.5)
+		return gmBallAt(vec2(fi, 2.0 + k)).rgb;
+	return gm_vaneColCalc(fi, k);
 }
 
 float gm_isect(vec3 ro, vec3 rd, vec4 b)
@@ -234,7 +257,7 @@ vec3 gm_marble(vec3 ro, vec3 rd, float th, float fi, vec4 b, float n)
 	// refraction into the glass, through the vanes, and out
 	vec3 r1 = refract(rd, N, 1.0 / 1.5);
 	float len = -2.0 * dot(P - b.xyz, r1);
-	vec2 sp = gm_spin(fi, b);
+	vec2 sp = gm_spin(fi);
 	// cat's eyes: four petals (two planes) or six (three), turned by the roll
 	float six = step(0.5, fract(fi * 0.5 + 0.25));
 	vec3 q0 = (P - b.xyz) / b.w;
