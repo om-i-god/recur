@@ -211,11 +211,13 @@ vec4 lv_smoothStep(vec2 uv)
 	qf += wo;
 	vec2 bq = qf * 0.3 + vec2(3.0, t * 0.2);
 	float bo = lv_noise(bq) * 0.62 + lv_noise(bq * 2.3 + 3.7) * 0.3 + 0.08 * lv_noise(qf * 2.0);
-	return vec4(wo, bo, 1.0);
+	// and the heat shimmer's sideways wobble (screen space)
+	vec2 sp = uv * vec2(18.0, 10.0) + vec2(0.0, iTime * 2.5);
+	return vec4(wo, bo, lv_noise(sp) - 0.5);
 }
 
-// the glow of the hot lava, half size, gathered from last frame's picture
-// @state lvBloom 0.5
+// the glow of the hot lava, a quarter size, gathered from last frame's picture
+// @state lvBloom 0.25
 // @step lv_bloomStep -> lvBloom
 vec4 lv_bloomStep(vec2 uv)
 {
@@ -226,7 +228,9 @@ vec4 lv_bloomStep(vec2 uv)
 		vec2 o = vec2(cos(an), sin(an)) * px * (10.0 + 8.0 * (float(i) - 2.0 * floor(float(i) * 0.5)));
 		bl += max(lv_dec(gen(uv + o).rgb) - vec3(0.6), vec3(0.0));
 	}
-	return vec4(bl * 0.06, 1.0);
+	// and the heat shimmer's upward wobble
+	vec2 sp = uv * vec2(18.0, 10.0) + vec2(0.0, iTime * 2.5);
+	return vec4(bl * 0.06, lv_noise(sp + 7.7) - 0.5);
 }
 
 // the night above: glowing fume low over the field, deep blue night higher up, a few stars
@@ -298,8 +302,7 @@ vec4 output(vec2 uv)
 	vec2 px = 1.0 / iResolution;
 	float t = iTime;
 	// heat shimmer: the air wobbles, more over the hot ground near the camera
-	vec2 sp = uv * vec2(18.0, 10.0) + vec2(0.0, t * 2.5);
-	vec2 sh = vec2(lv_noise(sp), lv_noise(sp + 7.7)) - 0.5;
+	vec2 sh = vec2(lvSmooth(uv).w, lvBloom(uv).a);
 	uv += sh * px * (1.0 + 6.0 * shimmer) * smoothstep(0.1, 0.9, uv.y);
 	vec3 c = lv_dec(gen(uv).rgb);
 	// glow: the hot lava blooms into the air around it
