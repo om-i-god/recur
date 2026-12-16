@@ -6,7 +6,10 @@
 // near towers sweeping by faster than far ones.
 // The clouds are a short raymarch through a cloud deck (a height field of towers and puffs,
 // roughened by 3D noise) into a low-resolution state buffer, lit by the sun through the height
-// field's own shadow; the sky and sun are drawn at full resolution. The distance flown is
+// field's own shadow; the sky and sun are drawn at full resolution. The buffer keeps each texel's
+// hit distance, or for a gap how near it passed a cloud, so outlines are rebuilt smooth at full
+// resolution against gaps from that interpolated edge measure (like a distance-field font); clouds
+// over clouds are softly filtered. The distance flown is
 // integrated in a 1x1 state, so changing the speed never jumps.
 // Core controls: Zoom pulls a soft glow outward from the sun above its resting 1.01, Rotate banks
 // the camera, Decay sets how long that glow lasts, Hue Shift turns the light's colour over time,
@@ -150,27 +153,41 @@ vec3 cl_ray(vec2 uv)
 	return rd;
 }
 
+// the highest a tower (plus its billows) can reach; the camera always flies above it
+float cl_ymax()
+{
+	return 6.4 * (0.2 + 0.6 * towers) + 1.2;
+}
+
+vec3 cl_cam()
+{
+	float cz = cl_z();
+	return vec3(sin(cz * 0.05) * 3.0, cl_ymax() + 0.4 + 2.4 * altitude, cz);
+}
+
+// the clouds at low resolution: rgb = colour, a = a signed edge measure: for a ray that met a cloud,
+// how deep it got (0 to 1, against its footprint); for one that met none, -1 minus how near it
+// passed a cloud (-2 = nowhere near)
 vec4 clMarch(vec2 uv)
 {
 	vec3 rd = cl_ray(uv);
-	float cz = cl_z();
-	// the highest a tower (plus its billows) can reach; the camera always flies above it
-	float ymax = 6.4 * (0.2 + 0.6 * towers) + 1.2;
-	float camY = ymax + 0.4 + 2.4 * altitude;
-	vec3 ro = vec3(sin(cz * 0.05) * 3.0, camY, cz);
+	float ymax = cl_ymax();
+	vec3 ro = cl_cam();
+	float camY = ro.y;
 	vec3 sun = cl_sun();
 	vec3 sunC = cl_sunCol();
 	vec3 horizon = cl_sky(normalize(vec3(rd.x, 0.0, rd.z)));
 	vec3 shadeC = hsv2rgb(vec3(fract(0.8 + (dusk - 0.5) * 0.1 + iHuePhase), 0.6, 0.6));
 	// only rays heading down can meet the deck below
 	if (rd.y > -0.002)
-		return vec4(cl_sky(rd), 0.0);
+		return vec4(cl_sky(rd), -2.0);
 	float t = max((camY - ymax) / -rd.y, 0.0);
 	float tEnd = min((camY + 1.2) / -rd.y, 140.0);
 	float hz = 0.004 + 0.016 * haze;
 	// 1: stride through the clear air to the first cloud surface
 	float tPrev = t;
 	float hit = 0.0;
+	float closest = -1.0;
 	for (int i = 0; i < 30; i++) {
 		vec3 p = ro + rd * t;
 		// far above the deck the billows cannot reach: the height field alone will do
@@ -183,12 +200,13 @@ vec4 clMarch(vec2 uv)
 		}
 		if (t > tEnd)
 			break;
+		closest = max(closest, d / (0.03 + t * 0.012));
 		tPrev = t;
 		t += max(0.08 + t * 0.016, -d * 0.6);
 	}
 	if (hit < 0.5) {
 		// a gap all the way down: haze over the shadowed lower deck far below
-		return vec4(mix(shadeC * 0.3, horizon, 0.35 + 0.6 * smoothstep(0.0, 80.0, t)), 0.0);
+		return vec4(mix(shadeC * 0.3, horizon, 0.35 + 0.6 * smoothstep(0.0, 80.0, t)), -1.0 + clamp(closest, -1.0, 0.0));
 	}
 	// 2: pin the surface down
 	float ta = tPrev;
@@ -201,6 +219,8 @@ vec4 clMarch(vec2 uv)
 			ta = tm;
 	}
 	t = ta;
+	float tHit0 = ta;
+	float dmax = 0.0;
 	// 3: a few short steps into the cloud's skin, lit by the sun through its own shadow
 	vec3 acc = vec3(0.0);
 	float tr = 1.0;
@@ -215,6 +235,7 @@ vec4 clMarch(vec2 uv)
 	for (int i = 0; i < 4; i++) {
 		vec3 p = ro + rd * t;
 		float d = cl_d(p);
+		dmax = max(dmax, d);
 		float dens = smoothstep(0.0, 0.25, d) * 5.0;
 		float occl = max(cl_d(p + vec3(sdir.x, slope, sdir.y) * 1.2), 0.0) + max(cl_top(p.xz + sdir * 4.0) - p.y - slope * 4.0, 0.0);
 		float lit = exp(-occl * 1.6);
@@ -231,7 +252,7 @@ vec4 clMarch(vec2 uv)
 	}
 	// the rest of the way in looks like the skin above it
 	acc += tr * last;
-	return vec4(acc, 1.0 - tr);
+	return vec4(acc, clamp(dmax / (0.03 + tHit0 * 0.012), 0.001, 1.0));
 }
 
 vec4 generate(vec2 uv)
@@ -245,10 +266,40 @@ vec4 generate(vec2 uv)
 	c += vec3(1.0, 0.95, 0.85) * smoothstep(0.9998, 0.9999, sd);
 	vec4 inp = input(uv);
 	c = mix(c, inp.rgb, inputMix * inp.a * smoothstep(-0.02, 0.1, rd.y));
-	// four taps a half texel apart soften the low-resolution clouds' edges
-	vec2 ht = cloudTexel * 0.5;
-	vec4 cl = 0.25 * (cloud(uv + ht) + cloud(uv - ht) + cloud(uv + vec2(ht.x, -ht.y)) + cloud(uv - vec2(ht.x, -ht.y)));
-	c = mix(c, cl.rgb, smoothstep(0.01, -0.01, rd.y));
+	// the clouds come up from low resolution: inside a cloud plain filtering does, but where an
+	// outline crosses (the four nearest texels see surfaces at very different depths, or none) the
+	// edge is found again at full resolution with a short march round the front surface's depth
+	vec2 px = uv * cloudSize - 0.5;
+	vec2 i0 = floor(px);
+	vec2 fr = px - i0;
+	vec4 c00 = cloud((i0 + vec2(0.5, 0.5)) * cloudTexel);
+	vec4 c10 = cloud((i0 + vec2(1.5, 0.5)) * cloudTexel);
+	vec4 c01 = cloud((i0 + vec2(0.5, 1.5)) * cloudTexel);
+	vec4 c11 = cloud((i0 + vec2(1.5, 1.5)) * cloudTexel);
+	float w00 = (1.0 - fr.x) * (1.0 - fr.y);
+	float w10 = fr.x * (1.0 - fr.y);
+	float w01 = (1.0 - fr.x) * fr.y;
+	float w11 = fr.x * fr.y;
+	vec3 cc = c00.rgb * w00 + c10.rgb * w10 + c01.rgb * w01 + c11.rgb * w11;
+	vec4 aq = vec4(c00.a, c10.a, c01.a, c11.a);
+	vec4 wq = vec4(w00, w10, w01, w11);
+	vec4 hq = step(0.0, aq);
+	float wh = dot(hq, wq);
+	if (wh > 0.0001 && wh < 0.9999) {
+		// a cloud against a gap or the far haze: the gaps remember how near they passed a cloud, so
+		// an interpolated edge measure draws the outline smoothly between the texels
+		vec3 front = (c00.rgb * hq.x * w00 + c10.rgb * hq.y * w10 + c01.rgb * hq.z * w01 + c11.rgb * hq.w * w11) / wh;
+		vec3 back = (cc - front * wh) / (1.0 - wh);
+		vec4 eq = mix(aq + 1.0, aq, hq);
+		float e = dot(eq, wq);
+		cc = mix(back, front, smoothstep(-0.2, 0.2, e));
+	} else if (wh > 0.9999) {
+		// clouds behind clouds: a soft four-tap filter, so a nearer outline over a farther cloud
+		// shows no texel steps
+		vec2 ht = cloudTexel * 0.5;
+		cc = 0.25 * (cloud(uv + ht).rgb + cloud(uv - ht).rgb + cloud(uv + vec2(ht.x, -ht.y)).rgb + cloud(uv - vec2(ht.x, -ht.y)).rgb);
+	}
+	c = mix(c, cc, smoothstep(0.01, -0.01, rd.y));
 	c = vec3(1.0) - exp(-c * exposure * 1.3);
 	// a touch of extra colour, like a sunset photograph
 	c = max(mix(vec3(luma(c)), c, 1.25), vec3(0.0));
