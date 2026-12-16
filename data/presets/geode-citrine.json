@@ -1,0 +1,25 @@
+{
+  "name": "Geode — Citrine",
+  "patch": "geode.glsl",
+  "values": {
+    "macro1": 0.4,
+    "macro2": 0.7,
+    "macro3": 0.65,
+    "macro4": 0.3,
+    "macro5": 0.7,
+    "macro6": 0.35,
+    "macro7": 0.6,
+    "macro8": 0.65,
+    "u.crystalHue": 0.09,
+    "u.clothHue": 0.72,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.04,
+    "mod.1.macro4": 0.12
+  },
+  "tags": [
+    "object",
+    "crystal",
+    "warm",
+    "lfo"
+  ]
+}
