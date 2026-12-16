@@ -91,16 +91,37 @@ vec3 ge_bandCol(float id)
 
 // one crystal point (the one grown from cell c) against the pixel at g: it may become the highest
 // point here (best) or the second highest (sec), and it may add its twinkling star
-void ge_cell(vec2 c, vec2 g, float cs, float rMean, inout float bestH, inout float secH, inout vec2 bv,
-	inout float bs, inout float bk, inout vec2 inward, inout vec2 side, inout float stars)
+// the crystal grown from cell c: xy = where it stands (in cells), z = its size, w = its seed
+vec4 ge_cellCalc(vec2 c)
 {
 	vec2 hh = ge_hash2(c);
 	float k = ge_hash(c + 5.0);
 	vec2 o = c + 0.15 + 0.7 * hh;
+	// clusters: big points where the cluster field is high, stubs in the gaps
+	float cl = smoothstep(0.3, 0.6, noise(o * 0.3 + 4.0));
+	float sz = (0.75 + 0.75 * k * k * k) * (0.5 + 0.5 * cl);
+	return vec4(o, sz, k);
+}
+
+// every cell's crystal, worked out once per tick: texel (x, y) is cell (x - 24, y - 24)
+// @state geCells 48x48 full
+// @step ge_cellStep -> geCells
+vec4 ge_cellStep(vec2 uv)
+{
+	return ge_cellCalc(floor(uv * geCellsSize) - 24.0);
+}
+
+void ge_cell(vec2 c, vec2 g, float cs, float rMean, inout float bestH, inout float secH, inout vec2 bv,
+	inout float bs, inout float bk, inout vec2 inward, inout vec2 side, inout float stars)
+{
+	vec4 cd = max(abs(c.x), abs(c.y)) < 23.5 ? geCellsAt(c + 24.0) : ge_cellCalc(c);
+	vec2 o = cd.xy;
+	float sz = cd.z;
+	float k = cd.w;
 	vec2 v = g - o;
 	float dc = clamp(1.0 - length(o) * cs / rMean, 0.0, 1.0);
 	float lean = 1.0 - dc;
-	float sz0 = 0.75 + 0.75 * k * k * k;
+	float sz0 = sz;
 	// a few tips twinkle, each in its own rhythm: a four-pointed star at the tip
 	float tph = iTime * (0.4 + 0.8 * k) + k * 37.0;
 	float tw = ge_hash(vec2(floor(tph), k * 91.0));
@@ -112,9 +133,6 @@ void ge_cell(vec2 c, vec2 g, float cs, float rMean, inout float bestH, inout flo
 	float skip = max(secH, bestH - 0.1);
 	if (bound <= skip && !twinkle)
 		return;
-	// clusters: big points where the cluster field is high, stubs in the gaps
-	float cl = smoothstep(0.3, 0.6, noise(o * 0.3 + 4.0));
-	float sz = sz0 * (0.5 + 0.5 * cl);
 	vec2 inw = -normalize(o + vec2(1e-3, 0.0));
 	if (twinkle && sz > 0.5) {
 		float en = sin(fract(tph) * 3.14159);
