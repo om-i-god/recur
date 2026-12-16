@@ -1,0 +1,24 @@
+{
+  "name": "Clouds — Towering Dusk",
+  "patch": "clouds.glsl",
+  "values": {
+    "macro1": 0.3,
+    "macro2": 0.4,
+    "macro3": 0.9,
+    "macro4": 0.85,
+    "macro5": 0.25,
+    "macro6": 0.8,
+    "macro7": 0.6,
+    "macro8": 0.7,
+    "u.sunX": 0.6,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.02,
+    "mod.1.macro4": 0.12
+  },
+  "tags": [
+    "nature",
+    "sky",
+    "calm",
+    "lfo"
+  ]
+}

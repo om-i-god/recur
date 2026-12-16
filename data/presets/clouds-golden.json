@@ -1,0 +1,29 @@
+{
+  "name": "Clouds — Golden Glide",
+  "patch": "clouds.glsl",
+  "values": {
+    "macro1": 0.8,
+    "macro2": 0.75,
+    "macro3": 0.3,
+    "macro4": 0.32,
+    "macro5": 0.7,
+    "macro6": 0.6,
+    "macro7": 0.35,
+    "macro8": 0.4,
+    "u.altitude": 0.3,
+    "rotate": 0.004,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.03,
+    "mod.1.macro5": 0.2,
+    "lfo2.shape": 0,
+    "lfo2.rate": 0.05,
+    "mod.2.macro1": 0.2
+  },
+  "tags": [
+    "nature",
+    "sky",
+    "flight",
+    "moving",
+    "lfo"
+  ]
+}
