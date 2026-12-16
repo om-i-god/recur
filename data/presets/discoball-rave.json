@@ -1,0 +1,27 @@
+{
+  "name": "Discoball — Strobe Room",
+  "patch": "discoball.glsl",
+  "values": {
+    "macro1": 0.8,
+    "macro2": 0.85,
+    "macro3": 0.35,
+    "macro4": 0.2,
+    "macro5": 0.25,
+    "macro6": 0.9,
+    "macro7": 0.25,
+    "macro8": 0.3,
+    "u.jitter": 0.7,
+    "lfo1.shape": 4,
+    "lfo1.rate": 0.5,
+    "mod.1.macro1": 0.2,
+    "lfo2.shape": 1,
+    "lfo2.rate": 0.06,
+    "mod.2.macro4": 0.25
+  },
+  "tags": [
+    "3d",
+    "club",
+    "moving",
+    "lfo"
+  ]
+}
