@@ -1,17 +1,19 @@
-// Coral: a sunlit coral reef, framed like a reef photograph. Corals crowd the floor in three ranks
-// that rise toward the sides of the frame and open in the middle onto blue water: brain corals
-// with meandering grooves, branching corals with pale growing tips, lacy sea fans and swaying
-// anemones, all in vivid colour, lit from above with rippling caustic light. Small schools of
-// fish flit through the open water in formation, turning together; shafts of sunlight slant down
-// from the bright surface and the water fades through turquoise into deep blue toward the
-// distance, where the far reef melts into the blue. Everything sways in the surge.
+// Coral: a sunlit coral reef, framed like a reef photograph. One continuous reef rises in three
+// ranks of mounds and ledges, higher toward the sides of the frame and open in the middle onto blue
+// water and pale sand: a big domed brain coral ploughed with meandering grooves, table corals
+// standing out as shelves with sunlit tops and blue shadow beneath, dense staghorn thickets with
+// pale growing tips, fluffy soft corals, a lacy sea fan and anemones, and the reef top crowded with
+// smaller colonies. Tops catch the sun and the rippling caustics, faces fall into blue shade, and
+// with distance the colour drains into the blue. Small schools of fish flit through the open water
+// in formation, turning together; shafts of sunlight fan down from the bright surface. Everything
+// sways in the surge.
 // The reef sways slowly, so it is worked out into two buffers (the far ranks, the near rank) a third
 // at a time; Generate draws the water, shafts and fish and lays the moving caustics over the reef as
 // it reads it. The feedback keeps a faint, soft echo of the light, so glints and shafts shimmer, and
 // the output grades it with a soft bloom.
 // Core controls: Zoom / Rotate pull and turn the light's echo, Decay sets how long it lingers,
 // Hue Shift turns the coral palette, Input Mix shows the input on the water's surface above.
-// Macros: 1 surge (how the reef sways), 2 fish, 3 coral (density), 4 palette, 5 sun shafts,
+// Macros: 1 surge (how the reef sways), 2 fish, 3 coral (how crowded the reef top is), 4 palette, 5 sun shafts,
 // 6 depth (how fast the water fades to blue), 7 caustics, 8 growth (how far the corals reach).
 
 // @group Reef
@@ -90,17 +92,7 @@ float cr_caustic(vec2 p)
 
 float cr_scale(float fi)
 {
-	return mix(0.5, 1.6, fi / 2.0);
-}
-
-// the reef floor for rank fi: higher toward the sides of the frame
-float cr_floor(float fi, float x)
-{
-	float asp = iResolution.x / iResolution.y;
-	float s = cr_scale(fi);
-	float side = abs(x / asp - 0.5) * 2.0;
-	float base = mix(0.4, 0.02, fi / 2.0);
-	return base + 0.14 * s * side * side + 0.015 * s * (sin(x * 3.0 / s + fi * 5.0) + sin(x * 7.3 / s - fi * 2.0) * 0.5);
+	return fi < 0.5 ? 0.45 : (fi < 1.5 ? 0.85 : 1.5);
 }
 
 float cr_seg(vec2 p, vec2 a, vec2 b)
@@ -111,105 +103,241 @@ float cr_seg(vec2 p, vec2 a, vec2 b)
 	return length(pa - ba * h);
 }
 
-// brain coral: a dome carved with meandering grooves
-vec4 cr_brain(vec2 p, float hue, float aa, float seed)
+// the top of rank fi's reef: one continuous mass rising in rounded mounds and flat ledges, higher
+// toward the frame's sides so the middle opens onto blue water
+float cr_top(float fi, float x)
 {
-	float e = length(vec2(p.x, p.y / 0.72));
-	float a = smoothstep(1.0 + aa, 1.0 - aa, e) * smoothstep(-0.12, -0.05, p.y);
+	float asp = iResolution.x / iResolution.y;
+	float s = cr_scale(fi);
+	float side = abs(x / asp - 0.5) * 2.0;
+	float base = fi < 0.5 ? 0.36 : (fi < 1.5 ? 0.25 : 0.02);
+	float m = cr_noise(vec2(x * 1.4 / s + fi * 7.0, fi * 3.0)) * 0.7 + cr_noise(vec2(x * 3.1 / s - fi * 2.0, fi * 5.0)) * 0.3;
+	// ledges: the mound height steps in terraces with rounded lips
+	float tt = m * 3.0;
+	float terr = floor(tt) + smoothstep(0.3, 1.0, fract(tt));
+	float h = mix(tt, terr, 0.25) / 3.0;
+	float rise = fi > 1.5 ? (0.25 + 0.75 * side * side) : (0.55 + 0.45 * side);
+	return base + s * (0.16 * h * rise + 0.12 * side * side * side) + 0.004 * s * cr_noise(vec2(x * 40.0 / s, fi));
+}
+
+// the reef mass: merged colonies with dark crevices, lit from above, falling into blue shadow below
+// its top; rgb, and how far below the lit top it is (for the caller's shadows)
+vec3 cr_mass(float fi, vec2 q, float top)
+{
+	float s = cr_scale(fi);
+	float below = top - q.y;
+	vec2 p = q / s;
+	vec2 w = p * 22.0 + vec2(cr_noise(p * 8.0 + fi), cr_noise(p * 8.0 + 5.0 + fi)) * 1.4;
+	float h0 = cr_noise(w) * 0.65 + cr_noise(w * 2.3 + 3.0) * 0.35;
+	float hx = cr_noise(w + vec2(0.08, 0.0)) * 0.65 + cr_noise((w + vec2(0.08, 0.0)) * 2.3 + 3.0) * 0.35;
+	float hy = cr_noise(w + vec2(0.0, 0.08)) * 0.65 + cr_noise((w + vec2(0.0, 0.08)) * 2.3 + 3.0) * 0.35;
+	vec3 nrm = normalize(vec3((h0 - hx) * 10.0, (h0 - hy) * 10.0, 1.0));
+	float diff = clamp(dot(nrm, normalize(vec3(-0.25, 0.85, 0.45))), 0.0, 1.0);
+	// crevices between the colonies
+	float crev = 0.25 + 0.75 * smoothstep(0.15, 0.65, h0);
+	// colour: encrusting coral in broad soft patches over a coralline rose-ochre
+	float pv = cr_noise(p * 4.0 + fi * 3.0);
+	vec3 crust = cr_colAt(fract(cr_noise(p * 2.5 + 7.0 + fi) * 1.3 + fi * 0.2), 0.55, 0.0);
+	vec3 rock = mix(vec3(0.55, 0.38, 0.42), vec3(0.6, 0.5, 0.34), cr_noise(p * 3.0));
+	vec3 c = mix(rock, crust, smoothstep(0.3, 0.7, pv) * 0.55);
+	// polyp grain
+	c *= 0.85 + 0.25 * cr_noise(p * 120.0);
+	c *= (0.25 + 0.95 * diff) * crev;
+	// the sunlit top, then blue shadow deeper down the face
+	float lit = exp(-below / (0.18 * s));
+	c *= 0.55 + 0.9 * lit;
+	c = mix(c, c * vec3(0.35, 0.55, 0.9), smoothstep(0.03, 0.25, below / s) * 0.7);
+	// a soft rim of light along the lip
+	c += vec3(0.5, 0.75, 0.8) * 0.18 * smoothstep(0.012 * s, 0.0, below);
+	return c;
+}
+
+// brain coral: a big dome ploughed with long meandering grooves
+vec4 cr_brain(vec2 p, float hue, float aa, float seed, inout float shade)
+{
+	float e = length(vec2(p.x, p.y / 0.78));
+	// a contact shadow on whatever it sits on
+	shade = max(shade, 0.55 * smoothstep(1.25, 0.8, length(vec2(p.x, (p.y + 0.05) / 0.35))) * step(p.y, 0.1));
+	float a = smoothstep(1.0 + aa, 1.0 - aa, e) * smoothstep(-0.3, -0.2, p.y);
 	if (a <= 0.0)
 		return vec4(0.0);
 	float nz = sqrt(max(1.0 - e * e, 0.0));
-	vec3 nrm = normalize(vec3(p.x, p.y / 0.72, nz + 0.2));
-	float diff = max(dot(nrm, normalize(vec3(-0.35, 0.85, 0.45))), 0.0);
-	vec2 w = p * 4.0 + vec2(cr_noise(p * 3.0 + seed), cr_noise(p * 3.0 - seed)) * 1.6;
-	float n = cr_noise(w + seed * 17.0) * 0.75 + cr_noise(w * 2.3 + seed * 9.0) * 0.25;
-	float g = abs(fract(n * 9.0) - 0.5) * 2.0;
-	float ridge = smoothstep(0.1, 0.7, g);
-	vec3 c = cr_colAt(hue, 0.6, 0.0);
-	vec3 col = mix(c * 0.25, mix(c, vec3(1.0), 0.15), ridge) * (0.3 + 0.9 * diff);
-	col += mix(c, vec3(1.0), 0.6) * 0.3 * smoothstep(0.75, 1.0, g) * pow(diff, 3.0);
+	vec3 nrm = normalize(vec3(p.x, p.y / 0.78, nz + 0.1));
+	// the grooves: parallel ridges bent into meanders, kept fine however big it is drawn
+	float f = clamp(0.9 / aa, 14.0, 150.0);
+	// maze-like: the contours of a warped noise field, packed tight
+	vec2 wq = p + vec2(cr_noise(p * 4.0 + seed), cr_noise(p * 4.0 - seed)) * 0.25;
+	// the grooves: contours of a warped noise field, each drawn as a narrow valley of even width
+	// (distance to the contour, not the field), between rounded ridges of varying breadth
+	float g0 = cr_noise(wq * 3.0 + seed * 3.0) * 0.7 + cr_noise(wq * 6.5 + seed) * 0.3;
+	float gx = cr_noise((wq + vec2(0.01, 0.0)) * 3.0 + seed * 3.0) * 0.7 + cr_noise((wq + vec2(0.01, 0.0)) * 6.5 + seed) * 0.3;
+	float gy = cr_noise((wq + vec2(0.0, 0.01)) * 3.0 + seed * 3.0) * 0.7 + cr_noise((wq + vec2(0.0, 0.01)) * 6.5 + seed) * 0.3;
+	float gl = max(length(vec2(gx - g0, gy - g0)) / 0.01, 0.2);
+	float N = f * 0.3;
+	float fr = fract(g0 * N);
+	float spacing = 1.0 / (N * gl);
+	float dist = min(fr, 1.0 - fr) * spacing;
+	float across = min(fr, 1.0 - fr) * 2.0;
+	float vw = 0.016;
+	float groove = smoothstep(vw, vw * 0.3, dist) * smoothstep(1.2, 3.0, spacing / aa);
+	float v = sqrt(across);
+	float ridge = 1.0 - groove;
+	vec3 c = cr_colAt(hue, 0.45, 0.0);
+	float diff = clamp(dot(nrm, normalize(vec3(-0.3, 0.85, 0.45))), 0.0, 1.0);
+	vec3 col = mix(c * 0.3, c * (0.65 + 0.35 * v), ridge) * (0.25 + 0.95 * diff);
+	col += mix(c, vec3(1.0), 0.6) * 0.25 * pow(diff, 5.0) * ridge;
+	col *= 0.55 + 0.45 * smoothstep(-0.25, 0.3, p.y);
 	return vec4(col, a);
 }
 
-// branching coral (staghorn): a short trunk forking into many thin, irregular arms with pale tips
-vec4 cr_branch(vec2 p, float hue, float aa, float seed, float sway)
+// table coral: flat plates on a stout stalk, seen a little from above: the top face catches the
+// sun, the lip glows pale, and a blue shadow falls beneath
+vec4 cr_table(vec2 p, float hue, float aa, float seed, float sway, inout float shade)
 {
-	float t = iTime;
-	float d = 10.0;
-	float tipness = 0.0;
-	float wid = 0.04;
-	float ga = 0.6 + 0.5 * crGrowth;
-	vec2 b0 = vec2(0.0, -0.1);
-	vec2 b1 = vec2(0.03 * sin(t * 0.7 + seed * 6.0) * sway, 0.18);
-	float d0 = cr_seg(p, b0, b1) - 0.055;
-	if (d0 < d) {
-		d = d0;
-		wid = 0.055;
+	vec3 c = mix(cr_colAt(hue, 0.55, 0.0), vec3(0.75, 0.68, 0.55), 0.2);
+	vec4 res = vec4(0.0);
+	// the stalk
+	float sd = max(abs(p.x + 0.04 * p.y) - 0.13 - 0.08 * max(0.3 - p.y, 0.0), max(-0.3 - p.y, p.y - 0.34));
+	float sa = smoothstep(aa, -aa, sd);
+	res = vec4(c * vec3(0.25, 0.35, 0.55), sa);
+	// up to two tiers of plate
+	for (int k = 0; k < 2; k++) {
+		float fk = float(k);
+		if (fk > 0.5 && cr_hash(vec2(seed, 3.0)) < 0.45)
+			continue;
+		float py = (fk < 0.5 ? 0.32 : 0.52) + 0.015 * sway * sin(iTime * 0.5 + seed * 4.0 + fk);
+		float wdt = (fk < 0.5 ? 1.0 : 0.62) * (0.85 + 0.25 * crGrowth);
+		float px = p.x - (fk < 0.5 ? 0.0 : 0.15);
+		float u = px / wdt;
+		float th = 0.17 * wdt;
+		// a ragged growing edge
+		wdt *= 0.92 + 0.1 * cr_noise(vec2(p.x * 9.0 + seed, fk * 3.0));
+		u = px / wdt;
+		// the top face is a flat ellipse; the front lip a thin band under its near edge
+		float ey = (p.y - py) / th;
+		float face = length(vec2(u, ey));
+		float lipY = py - th * sqrt(max(1.0 - u * u, 0.0));
+		float lip = max(abs(u) - 1.0, max(lipY - 0.07 * (1.0 - 0.5 * u * u) - p.y, p.y - lipY));
+		float fa = smoothstep(1.0 + aa * 4.0, 1.0 - aa * 4.0, face);
+		float la = smoothstep(aa, -aa, lip);
+		// the shadow under the plate, deepest just beneath it
+		float under = py - p.y;
+		shade = max(shade, 0.75 * smoothstep(1.05, 0.7, abs(u)) * smoothstep(0.0, 0.05, under) * smoothstep(0.9, 0.1, under));
+		res.rgb *= 1.0 - 0.7 * smoothstep(1.05, 0.7, abs(u)) * smoothstep(0.0, 0.05, under) * smoothstep(0.6, 0.0, under);
+		vec3 lipCol = mix(c * vec3(0.35, 0.45, 0.7), mix(c, vec3(1.0), 0.6), 0.4);
+		res.rgb = mix(res.rgb, lipCol, la);
+		res.a = max(res.a, la);
+		// the top: fine radial growth lines, brighter toward the growing edge
+		float rad = cr_noise(vec2(u * 14.0, ey * 3.0) + seed) * 0.6 + cr_noise(vec2(u * 40.0, ey * 9.0) + seed) * 0.4;
+		vec3 top = c * (0.8 + 0.25 * rad) * (0.8 + 0.4 * smoothstep(0.5, 1.0, face));
+		top = mix(top, mix(c, vec3(1.0), 0.65), smoothstep(0.85, 1.0, face) * 0.7);
+		res.rgb = mix(res.rgb, top * 1.15, fa);
+		res.a = max(res.a, fa);
 	}
-	for (int i = 0; i < 4; i++) {
-		float fi = float(i);
-		float hr = cr_hash(vec2(seed, fi));
-		float ang = (fi - 1.5) * 0.48 + (hr - 0.5) * 0.35 + 0.07 * sway * sin(t * 0.8 + seed * 5.0 + fi);
-		float len = (0.3 + 0.2 * cr_hash(vec2(fi, seed + 2.0))) * ga;
-		vec2 mid = b1 + vec2(sin(ang), cos(ang)) * len * 0.5 + vec2(0.04 * (hr - 0.5), 0.0);
-		vec2 e1 = b1 + vec2(sin(ang * 1.2), cos(ang * 1.2)) * len;
-		float d1 = min(cr_seg(p, b1, mid), cr_seg(p, mid, e1)) - 0.04;
-		if (d1 < d) {
-			d = d1;
-			wid = 0.04;
-			tipness = 0.2;
-		}
-		for (int j = 0; j < 2; j++) {
-			float fj = float(j);
-			float a2 = ang * 1.2 + (fj - 0.5) * (0.5 + 0.4 * cr_hash(vec2(fi, seed + fj))) + 0.1 * sway * sin(t * 1.1 + seed * 3.0 + fi * 2.0 + fj);
-			float l2 = (0.16 + 0.16 * cr_hash(vec2(fi + fj * 3.0, seed + 5.0))) * ga;
-			vec2 e2 = e1 + vec2(sin(a2), cos(a2)) * l2;
-			vec2 ba = e2 - e1;
-			float h = clamp(dot(p - e1, ba) / dot(ba, ba), 0.0, 1.0);
-			float w2 = mix(0.034, 0.022, h);
-			float d2 = length(p - e1 - ba * h) - w2;
-			if (d2 < d) {
-				d = d2;
+	return res;
+}
+
+// a staghorn thicket: dozens of upright branching arms crowded into a dome, pale growing tips,
+// the back rows darker and bluer
+vec4 cr_thicket(vec2 p, float hue, float aa, float seed, float sway)
+{
+	vec4 res = vec4(0.0);
+	if (abs(p.x) > 1.1 || p.y > 1.1 || p.y < -0.15)
+		return res;
+	float t = iTime;
+	vec3 c = cr_colAt(hue, 0.5, 0.0);
+	for (int l = 0; l < 3; l++) {
+		float fl = float(l);
+		float sp = 0.13;
+		vec2 lp = p + vec2(fl * 0.045, 0.0);
+		float cell0 = floor(lp.x / sp);
+		float d = 10.0;
+		float tip = 0.0;
+		float wid = 0.02;
+		for (int ci = -1; ci <= 1; ci++) {
+			float cc = cell0 + float(ci);
+			float h1 = cr_hash(vec2(cc + fl * 17.0, seed));
+			float bx = (cc + 0.5 + (h1 - 0.5) * 0.6) * sp;
+			float env = sqrt(max(1.0 - bx * bx, 0.0));
+			if (env <= 0.05)
+				continue;
+			float len = env * (0.6 + 0.4 * fract(h1 * 7.3)) * (0.8 - 0.12 * fl) * (0.8 + 0.3 * crGrowth);
+			float ang = (fract(h1 * 3.1) - 0.5) * 0.5 + bx * 0.45 + 0.06 * sway * sin(t * 0.9 + cc + seed);
+			vec2 b0 = vec2(bx, -0.1);
+			vec2 e0 = b0 + vec2(sin(ang), cos(ang)) * len;
+			float h = clamp(dot(lp - b0, e0 - b0) / dot(e0 - b0, e0 - b0), 0.0, 1.0);
+			float w = mix(0.03, 0.017, h);
+			float d0 = length(lp - b0 - (e0 - b0) * h) - w;
+			if (d0 < d) {
+				d = d0;
+				tip = h;
+				wid = w;
+			}
+			// one fork off each arm
+			vec2 f0 = mix(b0, e0, 0.5 + 0.2 * fract(h1 * 5.7));
+			float a2 = ang + (fract(h1 * 9.1) < 0.5 ? -0.6 : 0.6);
+			vec2 f1 = f0 + vec2(sin(a2), cos(a2)) * len * 0.4;
+			float h2 = clamp(dot(lp - f0, f1 - f0) / dot(f1 - f0, f1 - f0), 0.0, 1.0);
+			float w2 = mix(0.02, 0.014, h2);
+			float d1 = length(lp - f0 - (f1 - f0) * h2) - w2;
+			if (d1 < d) {
+				d = d1;
+				tip = 0.5 + 0.5 * h2;
 				wid = w2;
-				tipness = 0.4 + 0.6 * h;
 			}
 		}
+		float a = smoothstep(aa, -aa, d);
+		if (a > 0.0) {
+			float across = sqrt(clamp(-d / wid, 0.0, 1.0));
+			float depthTone = 0.45 + 0.28 * fl;
+			vec3 col = c * (0.3 + 0.8 * across) * depthTone * (0.5 + 0.5 * smoothstep(-0.1, 0.6, lp.y));
+			col = mix(col, mix(c, vec3(1.0), 0.7) * (0.7 + 0.5 * across), smoothstep(0.85, 1.0, tip));
+			col = mix(col, col * vec3(0.45, 0.6, 1.0), (2.0 - fl) * 0.25);
+			res.rgb = mix(res.rgb, col, a);
+			res.a = max(res.a, a);
+		}
 	}
-	float a = smoothstep(aa, -aa, d);
-	if (a <= 0.0)
-		return vec4(0.0);
-	float across = clamp(-d / wid, 0.0, 1.0);
-	float sh = sqrt(across);
-	vec3 c = cr_colAt(hue, 0.55, 0.0);
-	vec3 col = c * (0.3 + 0.75 * sh) * (0.55 + 0.45 * smoothstep(-0.1, 0.5, p.y));
-	col = mix(col, mix(c, vec3(1.0), 0.7) * (0.8 + 0.5 * sh), smoothstep(0.8, 1.0, tipness));
-	// corallites: little cups all along each arm
-	col *= 0.8 + 0.25 * smoothstep(0.4, 0.7, cr_noise(p * 70.0));
-	return vec4(col, a);
+	return res;
 }
 
-// table coral: a wide flat plate on a short stalk, sunlit on top and shaded beneath
-vec4 cr_table(vec2 p, float hue, float aa, float seed, float sway)
+// soft coral: a translucent stem branching into clusters of fluffy polyps, swaying in the surge
+vec4 cr_soft(vec2 p, float hue, float aa, float seed, float sway)
 {
-	vec3 c = cr_colAt(hue, 0.5, 0.0);
-	float py = 0.42 + 0.02 * sway * sin(iTime * 0.6 + seed * 4.0);
-	float wdt = 0.75 * (0.85 + 0.3 * crGrowth);
-	// the plate: a thin lens, its top surface tilted toward us
-	float u = p.x / wdt;
-	float th = 0.16 * sqrt(max(1.0 - u * u, 0.0)) + 0.03;
-	float topY = py + th * 0.6 * (1.0 - u * u);
-	float botY = py - th * 0.5;
-	float pd = max(abs(p.x) - wdt, max(p.y - topY, botY - p.y));
-	float pa = smoothstep(aa, -aa, pd);
-	// the stalk
-	float sd = max(abs(p.x + 0.03 * p.y) - 0.07 - 0.04 * (0.4 - p.y), max(-0.1 - p.y, p.y - py));
-	float sa = smoothstep(aa, -aa, sd);
-	vec3 stalk = c * 0.3;
-	float onTop = smoothstep(py - 0.01, py + 0.02, p.y);
-	vec3 plate = mix(c * 0.22, c * (0.75 + 0.35 * abs(sin(u * 40.0 + cr_noise(p * 8.0) * 4.0))), onTop);
-	plate += mix(c, vec3(1.0), 0.6) * 0.3 * smoothstep(0.85, 1.0, abs(u)) * onTop;
-	vec3 col = mix(stalk, plate, pa);
-	return vec4(col, max(pa, sa));
+	if (abs(p.x) > 1.0 || p.y > 1.15 || p.y < -0.15)
+		return vec4(0.0);
+	float t = iTime;
+	vec3 c = cr_colAt(hue, 0.7, 0.0);
+	float bend = 0.07 * sway * sin(t * 0.8 + seed * 4.0);
+	float d = cr_seg(p, vec2(0.0, -0.1), vec2(bend * 0.5, 0.18)) - 0.08;
+	float stem = smoothstep(aa, -aa, d);
+	vec4 res = vec4(mix(c, vec3(1.0, 0.95, 0.9), 0.5) * 0.55, stem);
+	float blob = 10.0;
+	float br = 0.0;
+	for (int i = 0; i < 7; i++) {
+		float fi = float(i);
+		float h = cr_hash(vec2(seed, fi * 3.0));
+		float ang = (fi - 3.0) * 0.38 + (h - 0.5) * 0.25;
+		float len = (0.3 + 0.35 * fract(h * 7.0)) * (0.8 + 0.3 * crGrowth);
+		vec2 b = vec2(bend * 0.5, 0.18);
+		vec2 e = b + vec2(sin(ang), cos(ang)) * len + vec2(bend * len, 0.0);
+		float ds = cr_seg(p, b, e) - 0.035;
+		res.rgb = mix(res.rgb, mix(c, vec3(1.0, 0.95, 0.9), 0.5) * 0.6, smoothstep(aa, -aa, ds));
+		res.a = max(res.a, smoothstep(aa, -aa, ds));
+		// a fluffy cluster of polyps at the end
+		float r = 0.22 + 0.08 * fract(h * 13.0);
+		float bd = length(p - e) - r * (0.85 + 0.25 * cr_noise((p - e) * 25.0 + seed));
+		if (bd < blob) {
+			blob = bd;
+			br = length(p - e) / r;
+		}
+	}
+	float ba = smoothstep(aa * 2.0, -aa * 2.0, blob);
+	float fluff = 0.7 + 0.3 * cr_noise(p * 45.0 + seed);
+	vec3 bc = c * (0.55 + 0.55 * (1.0 - br * 0.6)) * fluff;
+	bc += mix(c, vec3(1.0), 0.7) * 0.35 * smoothstep(0.6, 0.9, cr_noise(p * 70.0));
+	res.rgb = mix(res.rgb, bc, ba);
+	res.a = max(res.a, ba);
+	return res;
 }
 
 // sea fan: a flat lacy net on a few thick veins, bending in the surge
@@ -239,7 +367,7 @@ vec4 cr_fan(vec2 p, float hue, float aa, float seed, float sway)
 	// far fans read as a soft solid
 	lace = mix(lace, 0.4 + 0.4 * lace, smoothstep(0.01, 0.04, aa));
 	vec3 c = cr_colAt(hue, 0.8, 0.0);
-	vec3 col = c * (0.55 + 0.5 * smoothstep(edge, 0.2, r)) + c * veins * 0.3;
+	vec3 col = c * (0.5 + 0.4 * smoothstep(edge, 0.2, r)) * (1.0 - 0.3 * veins);
 	col += mix(c, vec3(1.0), 0.5) * 0.3 * smoothstep(edge - 0.1, edge, r);
 	return vec4(col, m * max(lace, 0.25 * smoothstep(edge, edge - 0.08, r) * 0.0 + lace));
 }
@@ -283,143 +411,122 @@ vec4 cr_anemone(vec2 p, float hue, float aa, float seed, float sway)
 	return res;
 }
 
-// the reef bank: a pile of rounded coral heads, each with its own colour and surface (brain grooves,
-// polyp-dotted, or ridged cups), the dark rock showing in the crevices between them
-vec4 cr_bank(float fi, vec2 q, float top)
+// rank fi's k-th feature, composed like a photograph: x = place across the frame (0..1),
+// y = kind (0 brain, 1 table, 2 thicket, 3 fan, 4 soft coral, 5 anemone), z = size, w = hue.
+// Listed back to front.
+vec4 cr_feature(float fi, float k)
 {
-	float s = cr_scale(fi);
-	float bestY = 1e5;
-	vec4 best = vec4(0.0);
-	float bestR = 1.0;
-	float bestA = 0.0;
-	vec2 bestC = vec2(0.0);
-	// two sizes of heads: big boulders and smaller ones packed between
-	for (int l = 0; l < 2; l++) {
-		float fl = float(l);
-		// the far ranks are only the smaller heads
-		if (fl < 0.5 && fi < 1.5)
-			continue;
-		float G = (fl < 0.5 ? 0.24 : 0.1) * s;
-		vec2 g = q / G;
-		vec2 cell0 = floor(g);
-		for (int j = -1; j <= 1; j++) {
-			for (int i = -1; i <= 1; i++) {
-				vec2 cell = cell0 + vec2(float(i), float(j));
-				float h1 = cr_hash(cell + fi * 31.0 + fl * 50.0);
-				float h2 = fract(h1 * 13.71 + 0.3);
-				if (fl < 0.5 && h1 > 0.7)
-					continue;
-				vec2 ctr = (cell + 0.5 + (vec2(h1, h2) - 0.5) * 0.8) * G;
-				float R = G * (0.45 + 0.4 * fract(h1 * 7.37 + 0.6));
-				// heads only grow under the bank's top line
-				if (ctr.y + R * 0.3 > cr_floor(fi, ctr.x) + 0.035 * s)
-					continue;
-				vec2 d = (q - ctr) / R;
-				d.y /= 0.75;
-				// lumpy outlines, flattened where they sit
-				float rr = 1.0 + 0.12 * sin(d.x * 4.0 + h1 * 20.0) + 0.08 * sin(d.y * 6.0 + d.x * 5.0 + h2 * 9.0);
-				d /= rr;
-				float e = dot(d, d);
-				if (e > 1.0)
-					continue;
-				if (ctr.y < bestY) {
-					bestY = ctr.y;
-					best = vec4(d, h1, h2);
-					bestR = R;
-					bestC = cell + fl * 100.0;
-					bestA = smoothstep(1.0, 1.0 - 3.0 / (R * iResolution.y) - 0.03, sqrt(e));
-				}
-			}
-		}
+	if (fi > 1.5) {
+		return k < 0.5 ? vec4(0.8, 2.0, 0.3, 0.62)
+		     : (k < 1.5 ? vec4(0.97, 3.0, 0.4, 0.7)
+		     : (k < 2.5 ? vec4(0.06, 1.0, 0.22, 0.25)
+		     : (k < 3.5 ? vec4(0.63, 4.0, 0.15, 0.78)
+		     : (k < 4.5 ? vec4(0.22, 0.0, 0.2, 0.42)
+		     : vec4(0.43, 5.0, 0.1, 0.02)))));
 	}
-	float below = top - q.y;
-	vec3 rock = vec3(0.12, 0.1, 0.16) * (0.6 + 0.6 * cr_noise(q * 80.0 / s));
-	if (bestA <= 0.0)
-		return vec4(rock, step(q.y, top));
-	vec2 d = best.xy;
-	float nz = sqrt(max(1.0 - dot(d, d), 0.0));
-	vec3 nrm = normalize(vec3(d, nz + 0.15));
-	float diff = clamp(dot(nrm, normalize(vec3(-0.35, 0.8, 0.5))), 0.0, 1.0);
-	float typ = best.z;
-	// most heads are earthy, some burst with colour
-	vec3 vivid = cr_colAt(fract(best.w * 3.7 + fi * 0.2), 0.65, 0.0);
-	vec3 earthy = mix(vec3(0.55, 0.42, 0.3), vec3(0.45, 0.48, 0.3), fract(best.w * 7.0));
-	vec3 c = mix(earthy, vivid, step(0.3, fract(best.w * 5.3)) * 0.85 + 0.15);
-	float tex = 1.0;
-	vec2 tp = d * (bestR / (0.025 * s)) + bestC * 3.1;
-	if (typ < 0.33) {
-		// brain grooves
-		float n = cr_noise(tp * 1.3 + vec2(cr_noise(tp), 0.0));
-		tex = 0.45 + 0.55 * smoothstep(0.1, 0.6, abs(fract(n * 6.0) - 0.5) * 2.0);
-	} else if (typ < 0.66) {
-		// polyps in a dotted mesh
-		vec2 pc = fract(tp * 4.0 + vec2(cr_noise(tp * 2.0), 0.0)) - 0.5;
-		tex = 0.75 + 0.3 * smoothstep(0.35, 0.1, length(pc)) - 0.15 * cr_noise(tp * 3.0);
-	} else {
-		// ridged cups
-		tex = 0.55 + 0.45 * abs(sin(length(tp) * 9.0 + cr_noise(tp * 2.0) * 3.0));
+	if (fi > 0.5) {
+		return k < 0.5 ? vec4(0.1, 2.0, 0.2, 0.15)
+		     : (k < 1.5 ? vec4(0.86, 3.0, 0.22, 0.9)
+		     : (k < 2.5 ? vec4(0.33, 1.0, 0.17, 0.3)
+		     : (k < 3.5 ? vec4(0.7, 1.0, 0.13, 0.55)
+		     : (k < 4.5 ? vec4(0.47, 4.0, 0.1, 0.05)
+		     : vec4(0.57, 0.0, 0.1, 0.38)))));
 	}
-	vec3 col = c * tex * (0.25 + 0.95 * diff);
-	col += mix(c, vec3(1.0), 0.6) * 0.25 * pow(diff, 6.0);
-	// crevices: heads darken toward their rim
-	col *= 0.72 + 0.28 * smoothstep(0.0, 0.45, nz);
-	col *= 0.55 + 0.45 * smoothstep(0.35 * s, 0.0, below);
-	return vec4(mix(rock, col, bestA), max(bestA, step(q.y, top)));
+	return k < 0.5 ? vec4(0.53, 2.0, 0.1, 0.62)
+	     : (k < 1.5 ? vec4(0.37, 3.0, 0.11, 0.85)
+	     : (k < 2.5 ? vec4(0.16, 1.0, 0.08, 0.3)
+	     : (k < 3.5 ? vec4(0.72, 1.0, 0.08, 0.1)
+	     : (k < 4.5 ? vec4(0.26, 4.0, 0.06, 0.95)
+	     : vec4(0.9, 0.0, 0.06, 0.4)))));
 }
 
-// the top of rank fi's reef bank: lumpy, piled higher toward the frame's sides
-float cr_top(float fi, float x)
+// one rank of reef over its mass: rgb, a
+vec4 cr_rank(float fi, vec2 q, float top)
 {
-	float s = cr_scale(fi);
 	float asp = iResolution.x / iResolution.y;
-	float side = abs(x / asp - 0.5) * 2.0;
-	float n = cr_noise(vec2(x * 9.0 / s + fi * 3.0, fi * 7.0));
-	return cr_floor(fi, x) + s * (0.005 + 0.015 * n * (0.5 + side));
-}
-
-// one rank of reef: rgb, a. Back pieces (fans, branches) first, then mid, then the small front ones.
-vec4 cr_rank(float fi, vec2 q)
-{
 	float s = cr_scale(fi);
-	float W = 0.3 * s;
-	float asp = iResolution.x / iResolution.y;
-	float aa = (1.5 / iResolution.y) + (fi < 0.5 ? 0.002 : 0.0);
+	float aa = 1.5 / iResolution.y + (fi < 0.5 ? 0.0015 : 0.0);
 	float sway = 0.3 + 1.4 * crSurge;
 	vec4 res = vec4(0.0);
-	float cell0 = floor(q.x / W);
-	float prob = mix(0.5, 1.0, crDensity);
-	for (int k = 0; k < 3; k++) {
-		float fk = float(k);
-		for (int ci = -1; ci <= 1; ci++) {
-			float c = cell0 + float(ci);
-			float h = cr_hash(vec2(c * 1.3 + fk * 7.0, fi * 11.0 + 3.0));
-			float side = abs((c + 0.5) * W / asp - 0.5) * 2.0;
-			// the reef frames open water: fewer and smaller pieces in the middle
-			if (h > prob * (0.75 + 0.5 * side))
-				continue;
-			float cx = (c + 0.5 + (cr_hash(vec2(c, fi + fk * 5.0)) - 0.5) * 0.6) * W;
-			float sz = s * (k == 0 ? 0.26 : (k == 1 ? 0.16 : 0.1)) * (0.65 + 0.5 * cr_hash(vec2(c, fk + fi * 2.0)))
-				   * (0.6 + 0.7 * side * side) * (0.8 + 0.4 * crGrowth);
-			sz = min(sz, 0.3 * s);
-			float by = cr_floor(fi, cx);
-			vec2 p = (q - vec2(cx, by)) / sz;
-			// a piece reaches at most 1.2 sizes sideways: inside the cells we look at
-			if (p.y < -0.2 || p.y > 1.4 || abs(p.x) > 1.2)
-				continue;
-			float typ = cr_hash(vec2(c * 2.9, fi + fk * 13.0 + 1.0));
-			float hue = cr_hash(vec2(c * 0.7 + fk, fi * 3.0 + 9.0));
-			float paa = aa / sz;
-			float seed = c + fi * 7.0 + fk * 3.0;
-			vec4 r;
-			if (k == 0)
-				r = (typ < 0.45 && fi < 1.5) ? cr_fan(p, hue, paa, seed, sway) : cr_branch(p, hue, paa, seed, sway);
-			else if (k == 1)
-				r = typ < 0.55 ? cr_branch(p * 1.1, hue, paa, seed, sway) : cr_anemone(p, hue, paa, seed, sway);
-			else
-				r = typ < 0.6 ? cr_brain(p, hue, paa, seed) : cr_anemone(p * 1.2, hue, paa, seed, sway);
-			res.rgb = mix(res.rgb, r.rgb, r.a);
-			res.a = max(res.a, r.a);
+	if (q.y < top + 0.004) {
+		res = vec4(cr_mass(fi, q, top), smoothstep(-0.0025, 0.0025, top - q.y));
+		if (fi > 1.5) {
+			// pale sand in the open middle of the near rank
+			float below = top - q.y;
+			float sandM = smoothstep(0.32, 0.18, abs(q.x / asp - 0.5) * 2.0 + 0.2 * cr_noise(q * 5.0));
+			vec3 sand = vec3(0.92, 0.84, 0.66) * (0.6 + 0.2 * cr_noise(q * 90.0)) * (0.7 + 0.4 * smoothstep(0.15, 0.0, below));
+			res.rgb = mix(res.rgb, hue_rotate(sand, -cr_base()), sandM);
 		}
+	}
+	// small colonies crowding the skyline of the mass: tufts of staghorn, soft coral, little fans
+	// and brain heads, so the reef top is a thicket, not a hill
+	for (int row = 0; row < 2; row++) {
+	float frow = float(row);
+	float cw = 0.075 * s;
+	float cc0 = floor((q.x + frow * cw * 0.5) / cw);
+	for (int ci = -1; ci <= 1; ci++) {
+		float cc = cc0 + float(ci);
+		float h = cr_hash(vec2(cc + frow * 57.0, fi * 13.0 + 2.0));
+		if (h > 0.45 + 0.55 * crDensity)
+			continue;
+		float cx = (cc + 0.5 + (fract(h * 7.7) - 0.5) * 0.5) * cw - frow * cw * 0.5;
+		float sz = cw * (0.9 + 0.8 * fract(h * 3.3));
+		if (abs(q.x - cx) > sz * 1.2)
+			continue;
+		float kind = fract(h * 11.1);
+		// the second row grows out of the face, lower down and in front
+		float by = cr_top(fi, cx) - 0.15 * sz - frow * 0.1 * s;
+		vec2 p = (q - vec2(cx, by)) / sz;
+		if (p.y < -0.4 || p.y > 1.2)
+			continue;
+		float hue = fract(h * 5.3);
+		float paa = aa / sz;
+		float shade = 0.0;
+		vec4 r = kind < 0.45 ? cr_thicket(p * 1.1, hue, paa, cc, sway)
+		       : (kind < 0.65 ? cr_soft(p * 1.2, hue, paa, cc, sway)
+		       : (kind < 0.8 ? cr_fan(p * 1.1, hue, paa, cc, sway) : cr_brain(p * vec2(1.3, 1.6), hue, paa * 1.4, cc, shade)));
+		res.rgb *= 1.0 - shade * 0.5;
+		// the lower row is in the face's blue shade
+		r.rgb *= mix(vec3(1.0), vec3(0.55, 0.7, 1.0), frow * 0.5);
+		res.rgb = mix(res.rgb, r.rgb, r.a);
+		res.a = max(res.a, r.a);
+	}
+	}
+	// density thins the list from the middle out
+	float keep = 2.0 + 4.0 * crDensity;
+	for (int k = 0; k < 6; k++) {
+		float fk = float(k);
+		vec4 ft = cr_feature(fi, fk);
+		if (fk > keep && abs(ft.x - 0.5) < 0.3)
+			continue;
+		float sz = ft.z * s / 1.5 * (0.85 + 0.3 * crGrowth);
+		float cx = ft.x * asp;
+		if (abs(q.x - cx) > sz * 1.3)
+			continue;
+		float kind = ft.y;
+		float by = cr_top(fi, cx) - (kind < 0.5 ? 0.25 : (kind < 1.5 ? 0.22 : 0.08)) * sz;
+		vec2 p = (q - vec2(cx, by)) / sz;
+		if (p.y < -0.6 || p.y > 1.25)
+			continue;
+		float paa = aa / sz;
+		float seed = fi * 7.0 + fk * 3.0 + 1.0;
+		float shade = 0.0;
+		vec4 r;
+		if (kind < 0.5)
+			r = cr_brain(p, ft.w, paa, seed, shade);
+		else if (kind < 1.5)
+			r = cr_table(p, ft.w, paa, seed, sway, shade);
+		else if (kind < 2.5)
+			r = cr_thicket(p, ft.w, paa, seed, sway);
+		else if (kind < 3.5)
+			r = cr_fan(p * 0.95, ft.w, paa, seed, sway);
+		else if (kind < 4.5)
+			r = cr_soft(p, ft.w, paa, seed, sway);
+		else
+			r = cr_anemone(p, ft.w, paa, seed, sway);
+		res.rgb *= 1.0 - shade * 0.7;
+		res.rgb = mix(res.rgb, r.rgb, r.a);
+		res.a = max(res.a, r.a);
 	}
 	return res;
 }
@@ -497,6 +604,7 @@ vec4 cr_layers(vec2 uv, float i0, float i1, inout float fogOut)
 	vec2 q = vec2(uv.x * asp, 1.0 - uv.y);
 	float fade = 0.4 + 0.9 * crDepth;
 	vec3 tops = vec3(cr_top(0.0, q.x), cr_top(1.0, q.x), cr_top(2.0, q.x));
+	// the nearest rank whose mass fully covers this pixel: nothing behind it can show
 	float first = -1.0;
 	for (int i = 0; i < 3; i++) {
 		if (q.y < (i == 0 ? tops.x : (i == 1 ? tops.y : tops.z)) - 0.01)
@@ -513,32 +621,19 @@ vec4 cr_layers(vec2 uv, float i0, float i1, inout float fogOut)
 			continue;
 		float s = cr_scale(fi);
 		float top = i == 0 ? tops.x : (i == 1 ? tops.y : tops.z);
-		if (q.y > top + s * 0.4)
+		if (q.y > top + s * 0.45)
+			continue;
+		vec4 r = cr_rank(fi, q, top);
+		if (r.a <= 0.0)
 			continue;
 		float far = 1.0 - fi / 2.0;
-		float rf = clamp(far * 0.7 * fade, 0.0, 0.92);
-		// the water drinks the reds with distance
-		vec3 absorb = mix(vec3(1.0), vec3(0.6, 0.9, 1.15), far * 0.6 + 0.15);
-		if (q.y < top + 0.09 * s) {
-			vec4 bk = cr_bank(fi, q, top);
-			if (fi > 1.5) {
-				// sand showing through in the open middle of the near rank
-				float below = top - q.y;
-				float sandM = smoothstep(0.45, 0.25, abs(q.x / asp - 0.5) * 2.0 + 0.3 * cr_noise(q * 6.0)) * step(q.y, top);
-				vec3 sand = vec3(0.9, 0.82, 0.62) * (0.55 + 0.25 * cr_noise(q * 90.0)) * (0.6 + 0.5 * smoothstep(0.2, 0.0, below));
-				bk.rgb = mix(bk.rgb, hue_rotate(sand, -cr_base()), sandM);
-			}
-			bk.rgb *= absorb;
-			pre = pre * (1.0 - bk.a) + bk.rgb * bk.a;
-			fog = mix(fog, rf, bk.a);
-			a = a + bk.a * (1.0 - a);
-		}
-		vec4 r = cr_rank(fi, q);
-		if (r.a > 0.0) {
-			pre = pre * (1.0 - r.a) + r.rgb * absorb * r.a;
-			fog = mix(fog, rf, r.a);
-			a = a + r.a * (1.0 - a);
-		}
+		// underwater aerial perspective: the water drinks the reds and the colour with distance
+		vec3 col = r.rgb * mix(vec3(1.0), vec3(0.55, 0.85, 1.15), far * 0.65 + 0.12);
+		col = mix(col, vec3(luma(col)), far * 0.45);
+		float rf = clamp(far * 0.72 * fade, 0.0, 0.92);
+		pre = pre * (1.0 - r.a) + col * r.a;
+		fog = mix(fog, rf, r.a);
+		a = a + r.a * (1.0 - a);
 	}
 	fogOut = fog;
 	return vec4(pre / max(a, 0.0001), a);
