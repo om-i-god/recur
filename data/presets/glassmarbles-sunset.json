@@ -1,0 +1,26 @@
+{
+  "name": "Glass Marbles — Sunset Table",
+  "patch": "glassmarbles.glsl",
+  "values": {
+    "macro1": 0.75,
+    "macro2": 0.85,
+    "macro3": 0.35,
+    "macro4": 0.85,
+    "macro5": 0.4,
+    "macro6": 0.9,
+    "macro7": 0.8,
+    "macro8": 0.3,
+    "u.tableHue": 0.72,
+    "u.lightAngle": 0.75,
+    "u.marbleCount": 7,
+    "lfo1.shape": 1,
+    "lfo1.rate": 0.03,
+    "mod.1.macro4": 0.15
+  },
+  "tags": [
+    "object",
+    "glass",
+    "warm",
+    "lfo"
+  ]
+}
