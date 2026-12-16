@@ -1,10 +1,13 @@
-// Glass Marbles: a macro shot of glass marbles rolling on a glossy table. Each marble is a clear
-// sphere with a cat's eye inside, four or six slim coloured petals meeting along its axis, that
-// tumbles as the marble rolls. The glass bends the table and the backdrop behind it upside down,
-// mirrors a softbox in a crisp window highlight with a hot specular point, and casts a long
-// shadow toward the camera, tinted by its vanes, with a bright caustic focus burning in it where
-// the ball lens gathers the backlight. The lens has a shallow depth of field: the near marble and
-// the far ones melt into soft blur while the middle row stays sharp.
+// Glass Marbles: a macro shot of glass marbles rolling on a glossy table in a studio, where the
+// table sweeps up into a backdrop that turns from the table's colour through blue and violet to
+// magenta. Each marble is a clear sphere with a cat's eye inside: four or six slim ribbons of
+// translucent coloured glass meeting along its axis, glowing where the light comes through and
+// along a soft core, tumbling as the marble rolls. The glass shows the table and the backdrop
+// flipped and squeezed, with the softbox behind focused to a bright caustic near its foot; it
+// mirrors the softbox in a crisp window highlight with a hot specular point, and casts a long
+// shadow toward the camera, tinted by its ribbons, with a bright caustic focus burning in it. The
+// lens has a shallow depth of field: the near marble and the far ones melt into soft blur while
+// the middle row stays sharp.
 // The picture is ray-traced in Generate; the feedback buffer holds the depth of field's blur size
 // (worked out once per pixel) and a glow that gathers round the highlights and caustics and
 // trails them as the marbles roll; Output gathers the blur from a disc of taps.
@@ -61,8 +64,8 @@ vec2 gm_spin(float fi, vec4 b)
 
 vec3 gm_vaneCol(float fi, float k)
 {
-	float h = fract(gmPalette * 0.6 + 0.7 + fi * 0.37 + k * (0.2 + 0.2 * gm_h1(fi)) + iHuePhase);
-	return hsv2rgb(vec3(h, 0.92, 1.0));
+	float h = fract(gmPalette * 0.6 + 0.7 + fi * 0.37 + k * (0.08 + 0.12 * gm_h1(fi)) + iHuePhase);
+	return hsv2rgb(vec3(h, 0.85, 1.0));
 }
 
 float gm_isect(vec3 ro, vec3 rd, vec4 b)
@@ -90,21 +93,26 @@ void gm_cam(vec2 uv, out vec3 ro, out vec3 rd)
 	rd = normalize(fw * 2.0 + rt * p.x + up * p.y);
 }
 
-// the far room behind the table: a warm wash with soft out-of-focus lamps
+// the studio behind the table: the table sweeps up into a backdrop that lightens and warms as it
+// rises, then deepens toward the top; soft out-of-focus lamps hang in front of it
 vec3 gm_room(vec3 rd, float lamps)
 {
 	float ph = gmPalette - 0.5;
 	float y = rd.y;
-	vec3 low = hsv2rgb(vec3(fract(0.93 + ph * 0.3), 0.75, 1.0));
-	vec3 high = hsv2rgb(vec3(fract(0.78 + ph * 0.3), 0.8, 0.6));
-	vec3 c = mix(low, high, smoothstep(-0.02, 0.2, y));
+	// the hue walks from the table's colour round through blue and violet to magenta as it rises
+	float th0 = fract(tableHue + ph * 0.2);
+	float u = smoothstep(-0.04, 0.4, y);
+	float hue = fract(th0 + u * fract(0.92 + ph * 0.3 - th0));
+	vec3 c = hsv2rgb(vec3(hue, 0.8 - 0.15 * sin(u * 3.14159), 0.72 + 0.35 * sin(u * 3.14159)));
 	// round bokeh from lamps far behind
 	vec2 bp = vec2(rd.x / max(rd.z, 0.2), y) * 3.5;
 	vec2 cell = floor(bp);
 	vec2 f = fract(bp) - 0.5;
 	float hh = rc_hash(cell + 7.0);
 	vec2 off = (vec2(rc_hash(cell + 1.3), rc_hash(cell + 4.1)) - 0.5) * 0.4;
-	float disc = smoothstep(0.3, 0.2, length(f - off)) * step(0.55, hh) * lamps;
+	// sharp-edged in the camera's blur, soft glows when seen bent through the glass
+	float edge = lamps > 0.75 ? 0.2 : 0.0;
+	float disc = smoothstep(0.32, edge, length(f - off)) * step(0.55, hh) * min(lamps, 1.0);
 	c += hsv2rgb(vec3(fract(0.08 + ph * 0.3 + 0.1 * hh), 0.8, 1.0)) * disc * 1.4;
 	return c;
 }
@@ -174,7 +182,9 @@ vec3 gm_table(vec3 P, vec3 rd, float n, float lamps)
 	// glossy lacquer: the room and softbox mirrored, strongest at grazing angles
 	vec3 rr = reflect(rd, vec3(0.0, 1.0, 0.0));
 	float fr = 0.04 + 0.96 * pow(1.0 - max(-rd.y, 0.0), 5.0);
-	c += gm_env(rr, lamps) * fr * sheen * (0.35 + 0.65 * sh);
+	// (seen bent through the glass, the cheaper room alone stands in for it)
+	vec3 env = lamps > 0.5 ? gm_env(rr, lamps) : gm_room(rr, 0.0);
+	c += env * fr * sheen * (0.35 + 0.65 * sh);
 	return c;
 }
 
@@ -196,17 +206,18 @@ vec4 gm_petal(vec3 o, vec3 d, float th, float fi, float k, vec3 Ll, out float s)
 	vec3 q = o + d * s;
 	float size = 0.6 + 0.25 * vanes;
 	float zz = q.z / size;
-	float petal = size * 0.5 * (1.0 - zz * zz);
+	// a slim ribbon of coloured glass, fading out toward its edges
+	float petal = size * 0.42 * (1.0 - zz * zz);
 	float rho = length(q.xy);
-	float m = smoothstep(petal, petal - 0.035, rho) * smoothstep(0.0, 0.012, rho);
+	float m = smoothstep(petal, petal * 0.55, rho);
 	m *= step(0.0, s) * step(s, 1.0) * step(0.0, petal);
 	if (s < 0.0 || s > 1.0)
 		s = 2.0;
-	float a = m * 0.85;
+	float a = m * (0.5 + 0.35 * (1.0 - rho / max(petal, 0.02)));
 	vec3 vc = gm_vaneCol(fi, k);
-	// lit through from behind, glowing toward the core, darker at the petal's edge
-	float lit = 0.55 + 0.8 * max(dot(q, Ll), 0.0) + 0.6 * (1.0 - rho / max(petal, 0.05));
-	lit *= 0.6 + 0.4 * smoothstep(0.0, 0.12, petal - rho);
+	// light passing through it: it glows where it faces the light, and along its spine
+	float through = max(dot(normalize(q + vec3(0.0, 0.0, 1e-3)), Ll), 0.0);
+	float lit = 0.7 + 1.1 * through + 0.5 * (1.0 - rho / max(petal, 0.02));
 	return vec4(vc * lit * a, a);
 }
 
@@ -247,12 +258,20 @@ vec3 gm_marble(vec3 ro, vec3 rd, float th, float fi, vec4 b, float n)
 	if (sA > sB) { tc = cA; cA = cB; cB = tc; ts = sA; sA = sB; sB = ts; }
 	if (sB > sC) { tc = cB; cB = cC; cC = tc; ts = sB; sB = sC; sC = ts; }
 	if (sA > sB) { tc = cA; cA = cB; cB = tc; ts = sA; sA = sB; sB = ts; }
+	// a soft glow where the ribbons meet along the axis, deep inside the glass
+	vec2 dxy = dq.xy;
+	float sc = clamp(-dot(q0.xy, dxy) / max(dot(dxy, dxy), 1e-5), 0.0, 1.0);
+	vec3 qc = q0 + dq * sc;
+	float zc = qc.z / (0.6 + 0.25 * vanes);
+	float core = exp(-dot(qc.xy, qc.xy) * 90.0) * max(1.0 - zc * zc, 0.0);
+	vec3 coreCol = mix(gm_vaneCol(fi, 0.0), gm_vaneCol(fi, 1.0), 0.5) * core * 0.9;
 	vec3 acc = cA.rgb;
 	float tr = 1.0 - cA.w;
 	acc += tr * cB.rgb;
 	tr *= 1.0 - cB.w;
 	acc += tr * cC.rgb;
 	tr *= 1.0 - cC.w;
+	acc += coreCol * (0.4 + 0.6 * tr);
 	vec3 X = P + r1 * len;
 	vec3 Nx = (X - b.xyz) / b.w;
 	vec3 r2 = refract(r1, -Nx, 1.5);
@@ -350,9 +369,9 @@ vec4 output(vec2 uv)
 	vec3 acc = gm_dec(gen(uv).rgb);
 	float wsum = 1.0;
 	// gather the out-of-focus blur from a golden-angle disc of taps
-	for (int i = 1; i < 17; i++) {
+	for (int i = 1; i < 13; i++) {
 		float fi = float(i);
-		float rr = sqrt(fi / 16.0);
+		float rr = sqrt(fi / 12.0);
 		float an = fi * 2.39996;
 		vec2 o = (vec2(cos(an), sin(an)) * rr * maxR) * px;
 		float st = prev(uv + o).r;
