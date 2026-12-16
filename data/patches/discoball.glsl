@@ -8,8 +8,9 @@
 // flecks. The spotlights' own beams cut through the smoke toward the ball.
 // The scene is ray-traced in Generate: each wall point finds the one tile that could reflect each
 // light onto it (the half-vector, snapped to the tile grid), so the flecks are exact. A one-texel
-// clock keeps the spin so Spin Speed glides; a 24-texel table holds the haze beams' ends. The
-// feedback buffer adds a soft bloom.
+// clock keeps the spin so Spin Speed glides; small tables hold the four gel colours and the haze
+// beams' ends, the beams sorted by angle round the ball so each pixel only tests the few near it.
+// The feedback buffer adds a soft bloom.
 // Core controls: Zoom / Rotate drift the bloom, Decay sets how far the glow spreads, Hue Shift
 // turns the gel colours, Input Mix shows the input on the back wall.
 // Macros: 1 spot power, 2 spin speed, 3 haze, 4 gel palette, 5 tile size, 6 beams in the haze,
@@ -17,8 +18,12 @@
 
 // @state clock 1x1 full
 // @state beams 24x1 full
+// @state gels 4x1 full
 // @step tick -> clock
+// @step tint -> gels
+// @state bins 96x8 full
 // @step aim -> beams
+// @step sortBeams -> bins
 
 // @group Club
 uniform float spotPower = 0.5; // @range 0 1 @macro 1 @label "Spot Power"
@@ -136,20 +141,61 @@ vec3 db_tilenormal(vec2 id)
 // tile whose normal is the half-vector, if the half-vector lands on that tile's centre
 float db_fleck(vec3 d, vec3 L, vec4 rq)
 {
+	// the ball's own shadow: nothing reaches straight on past it, where the tiles only graze
+	float shade = smoothstep(0.92, 0.6, dot(d, L));
+	if (shade <= 0.0)
+		return 0.0;
 	vec3 h = normalize(d - L);
 	vec3 hl = db_tolocal(h, rq);
-	vec4 t = db_tile(hl);
-	vec3 nc = db_tilenormal(t.zw);
+	// the tile under the half-vector, as in db_tile and db_tilenormal, but turning the half-vector
+	// onto the tile's centre by its small offsets rather than rebuilding the centre from angles
+	float rows = db_rows();
+	float rowH = 3.14159265 / rows;
+	float sl = clamp(hl.y, -1.0, 1.0);
+	float cl = max(length(hl.xz), 1e-6);
+	float lat = asin(sl);
+	float lon = atan(hl.z, hl.x);
+	float r = floor((lat + 1.5707963) / rowH);
+	float latc = -1.5707963 + (r + 0.5) * rowH;
+	float e0 = lat - latc;
+	// the row's tile count, from its centre exactly as db_tile has it, so every pixel agrees
+	float cnt = max(floor(6.2831853 * cos(latc) / rowH), 3.0);
+	float lw = 6.2831853 / cnt;
+	float c = floor((lon + 3.14159265) / lw);
+	vec2 id = vec2(r, c);
+	float lonc = -3.14159265 + (c + 0.5) * lw;
+	// the tile's wobbled centre, as offsets from the half-vector
+	float e1 = e0 - (db_hash(id * 1.7 + 3.1) - 0.5) * rowH * 0.35 * jitter;
+	float e2 = lon - lonc - (db_hash(id * 2.3 + 7.7) - 0.5) * rowH * 0.35 * jitter;
+	// far off the tile's centre the fleck is dark: the reflection moves at least 2 cos(incidence)
+	// times as far as the normal does, so skip the rest once even its faint halo is gone
+	float w = 0.12 + 0.14 * fleckSize;
+	float off = sqrt(e1 * e1 + e2 * e2 * cl * cl);
+	if (2.0 * dot(h, -L) * off > 3.3 * w * rowH)
+		return 0.0;
+	float e12 = e1 * e1;
+	float c1 = 1.0 - e12 * 0.5 + e12 * e12 / 24.0;
+	float s1 = e1 - e1 * e12 / 6.0;
+	float cLat = cl * c1 + sl * s1;
+	float sLat = sl * c1 - cl * s1;
+	float co = hl.x / cl;
+	float so = hl.z / cl;
+	float c2 = cos(e2);
+	float s2 = sin(e2);
+	vec3 nc = vec3(cLat * (co * c2 + so * s2), sLat, cLat * (so * c2 - co * s2));
 	// the fleck is the light this tile really sends out: a round spot about its reflection direction
 	vec3 dc = reflect(L, db_toworld(nc, rq));
-	float rowH = 3.14159265 / db_rows();
 	float ang = length(d - dc) / rowH;
-	float w = 0.12 + 0.14 * fleckSize;
 	float b = smoothstep(w, w * 0.55, ang) + 0.18 * exp(-ang * ang / (w * w * 2.5));
 	// some tiles are dull or missing, most are bright
-	float tb = 0.45 + 0.75 * db_hash(t.zw + 11.0);
-	// the ball's own shadow: nothing reaches straight on past it, where the tiles only graze
-	return b * tb * smoothstep(0.92, 0.6, dot(d, L));
+	float tb = 0.45 + 0.75 * db_hash(id + 11.0);
+	return b * tb * shade;
+}
+
+// the four gel colours, worked out once per frame
+vec4 tint(vec2 uv)
+{
+	return vec4(db_lightcol(floor(uv.x * 4.0)), 1.0);
 }
 
 vec4 tick(vec2 uv)
@@ -217,6 +263,42 @@ vec4 aim(vec2 uv)
 	return vec4(s, e);
 }
 
+// the beams sorted by their angle round the ball on screen (every beam is a radial line from
+// the ball's centre): texel (b, slot) holds the slot-th beam that can light angle bin b, as
+// (angle, start radius, end radius, beam number + 1); 0 when the bin has no more
+vec4 sortBeams(vec2 uv)
+{
+	float b = floor(uv.x * 96.0);
+	float slot = floor(uv.y * 8.0);
+	vec3 C = db_center();
+	vec2 bs = db_project(C);
+	float sR = db_radius() * db_fl() / C.z;
+	float th = (b + 0.5) / 96.0 * 6.2831853 - 3.14159265;
+	// how far off its line a beam's glow still shows, as an angle, for pixels outside the ball
+	float px = 1.0 / iResolution.y;
+	float margin = asin(min(30.0 * px / (sR * 0.97), 1.0)) + 3.14159265 / 96.0;
+	float n = 0.0;
+	vec4 found = vec4(0.0);
+	for (int i = 0; i < 24; i++) {
+		vec4 bm = beamsAt(vec2(float(i), 0.0));
+		vec2 ab = bm.zw - bm.xy;
+		if (dot(ab, ab) < 0.0001)
+			continue;
+		vec2 qs = bm.xy - bs;
+		vec2 qe = bm.zw - bs;
+		vec2 qd = dot(qe, qe) > dot(qs, qs) ? qe : qs;
+		float phi = atan(qd.y, qd.x);
+		float dp = phi - th;
+		dp -= 6.2831853 * floor((dp + 3.14159265) / 6.2831853);
+		if (abs(dp) > margin)
+			continue;
+		if (abs(n - slot) < 0.5)
+			found = vec4(phi, length(qs), length(qe), float(i) + 1.0);
+		n += 1.0;
+	}
+	return found;
+}
+
 vec4 generate(vec2 uv)
 {
 	float asp = iResolution.x / iResolution.y;
@@ -232,10 +314,10 @@ vec4 generate(vec2 uv)
 	vec3 L1 = normalize(C - db_lightpos(1.0));
 	vec3 L2 = normalize(C - db_lightpos(2.0));
 	vec3 L3 = normalize(C - db_lightpos(3.0));
-	vec3 c0 = db_lightcol(0.0) * pw;
-	vec3 c1 = db_lightcol(1.0) * pw;
-	vec3 c2 = db_lightcol(2.0) * pw;
-	vec3 c3 = db_lightcol(3.0) * pw;
+	vec3 c0 = gelsAt(vec2(0.0, 0.0)).rgb * pw;
+	vec3 c1 = gelsAt(vec2(1.0, 0.0)).rgb * pw;
+	vec3 c2 = gelsAt(vec2(2.0, 0.0)).rgb * pw;
+	vec3 c3 = gelsAt(vec2(3.0, 0.0)).rgb * pw;
 	vec3 mixc = (c0 + c1 + c2 + c3) * 0.25;
 
 	// haze density drifting slowly through the room
@@ -243,95 +325,105 @@ vec4 generate(vec2 uv)
 	float hz = 0.55 * noise(hq * 2.2 + vec2(t * 0.05, -t * 0.03)) + 0.45 * noise(hq * 5.0 - vec2(t * 0.08, t * 0.02));
 	hz = (0.35 + 0.9 * haze) * (0.45 + 0.8 * hz);
 
-	// the room: where the view ray lands, and the flecks there
-	float tr = db_roomhit(vec3(0.0), rd);
-	vec3 P = rd * tr;
-	vec3 N = vec3(0.0);
-	vec3 lo = vec3(-11.0, -3.2, -2.0);
-	vec3 hi = vec3(11.0, 7.5, 17.0);
-	if (abs(P.x - lo.x) < 0.01)
-		N = vec3(1.0, 0.0, 0.0);
-	else if (abs(P.x - hi.x) < 0.01)
-		N = vec3(-1.0, 0.0, 0.0);
-	else if (abs(P.y - lo.y) < 0.01)
-		N = vec3(0.0, 1.0, 0.0);
-	else if (abs(P.y - hi.y) < 0.01)
-		N = vec3(0.0, -1.0, 0.0);
-	else
-		N = vec3(0.0, 0.0, -1.0);
-	vec3 dP = P - C;
-	float dist = length(dP);
-	vec3 d = dP / dist;
-	float fall = 30.0 / (dist * dist + 12.0);
-	float facing = sqrt(max(dot(-d, N), 0.0));
-	vec4 rq = db_turn(spin);
-	vec3 fl = c0 * db_fleck(d, L0, rq) + c1 * db_fleck(d, L1, rq) + c2 * db_fleck(d, L2, rq) + c3 * db_fleck(d, L3, rq);
-	fl *= fall * facing * 3.0;
-	// the room's own light: gel washes spilling across the walls, a darker floor
-	float side = smoothstep(-8.0, 8.0, P.x);
-	vec3 washc = mix(c0, c1, side);
-	washc = mix(washc, c3, smoothstep(10.0, 17.0, P.z) * 0.5);
-	float wl = (0.06 + 0.22 * wash) * (0.55 + 0.45 * sin(P.x * 0.35 + P.y * 0.5 + 1.0));
-	vec3 room = washc * wl * (N.y > 0.5 ? 0.55 : 1.0);
-	vec4 inp = input(uv);
-	room = mix(room, inp.rgb * 0.6, inputMix * inp.a * step(0.5, -N.z));
-	vec3 col = room + fl;
-
-	// haze: light scattered round the ball and along the spotlights' beams
-	vec2 bs = db_project(C);
-	vec2 q = sp - bs;
-	float sR = R * db_fl() / C.z;
-	float glow = exp(-max(length(q) - sR, 0.0) * 2.2);
-	vec3 fog = mixc * glow * 0.35 * hz;
-	for (int k = 0; k < 4; k++) {
-		float fk = float(k);
-		vec3 lp = db_lightpos(fk);
-		vec3 lc = k == 0 ? c0 : (k == 1 ? c1 : (k == 2 ? c2 : c3));
-		// the beam from the lamp to the ball, a soft cone in the smoke
-		vec3 lpc = lp.z < 0.6 ? C + (lp - C) * ((0.6 - C.z) / (lp.z - C.z)) : lp;
-		vec2 a = db_project(lpc);
-		vec2 ab = bs - a;
-		float h = clamp(dot(sp - a, ab) / dot(ab, ab), 0.0, 1.0);
-		float dd = length(sp - a - ab * h);
-		float wdt = mix(0.02, sR * 1.05, h);
-		float cone = smoothstep(wdt, wdt * 0.3, dd) * (0.4 + 0.6 * h);
-		fog += lc * cone * 0.32 * hz;
-		// the lamp itself, where it is in frame
-		if (lp.z > 0.6)
-			fog += lc * exp(-length(sp - a) * 40.0) * 2.0 + vec3(1.0) * exp(-length(sp - a) * 120.0);
-	}
-	col += fog;
-
-	// the reflected beams: thin bright lines from the ball out to their flecks
-	vec3 bm = vec3(0.0);
-	for (int i = 0; i < 24; i++) {
-		vec4 b = beamsAt(vec2(float(i), 0.0));
-		vec2 ab = b.zw - b.xy;
-		float l2 = dot(ab, ab);
-		if (l2 < 0.0001)
-			continue;
-		float h = clamp(dot(sp - b.xy, ab) / l2, 0.0, 1.0);
-		float dd = length(sp - b.xy - ab * h);
-		float core = smoothstep(px * 1.6, px * 0.3, dd);
-		float soft = exp(-dd / (px * 6.0)) * 0.35;
-		float k = rc_mod(float(i), 4.0);
-		vec3 lc = k < 0.5 ? c0 : (k < 1.5 ? c1 : (k < 2.5 ? c2 : c3));
-		bm += lc * (core * 0.6 + soft) * (1.0 - h * 0.7);
-	}
-	col += bm * (0.35 + 2.3 * beamAmt) * hz;
-
-	// the hanging rod
-	float rodX = abs(sp.x - bs.x);
-	float rod = smoothstep(px * 2.5, px * 0.8, rodX) * step(sp.y, 0.6) * step(bs.y + sR * 0.9, sp.y);
-	col = mix(col, vec3(0.08, 0.08, 0.1) + mixc * 0.25 * smoothstep(px * 2.0, 0.0, rodX - px * 0.6), rod);
-
-	// the ball
+	// the ball's coverage first: where it hides the room completely, the room is not drawn
 	vec3 oc = -C;
 	float bb = dot(oc, rd);
 	float cc = dot(oc, oc) - R * R;
 	float disc = bb * bb - cc;
 	float dl = sqrt(max(dot(oc, oc) - bb * bb, 0.0));
 	float bcov = smoothstep(R + px * C.z * 1.2, R - px * C.z * 1.2, dl);
+	vec4 rq = db_turn(spin);
+	vec2 bs = db_project(C);
+	float sR = R * db_fl() / C.z;
+	vec3 col = vec3(0.0);
+	if (bcov < 0.999) {
+		// the room: where the view ray lands, and the flecks there
+		float tr = db_roomhit(vec3(0.0), rd);
+		vec3 P = rd * tr;
+		vec3 N = vec3(0.0);
+		vec3 lo = vec3(-11.0, -3.2, -2.0);
+		vec3 hi = vec3(11.0, 7.5, 17.0);
+		if (abs(P.x - lo.x) < 0.01)
+			N = vec3(1.0, 0.0, 0.0);
+		else if (abs(P.x - hi.x) < 0.01)
+			N = vec3(-1.0, 0.0, 0.0);
+		else if (abs(P.y - lo.y) < 0.01)
+			N = vec3(0.0, 1.0, 0.0);
+		else if (abs(P.y - hi.y) < 0.01)
+			N = vec3(0.0, -1.0, 0.0);
+		else
+			N = vec3(0.0, 0.0, -1.0);
+		vec3 dP = P - C;
+		float dist = length(dP);
+		vec3 d = dP / dist;
+		float fall = 30.0 / (dist * dist + 12.0);
+		float facing = sqrt(max(dot(-d, N), 0.0));
+		vec3 fl = c0 * db_fleck(d, L0, rq) + c1 * db_fleck(d, L1, rq) + c2 * db_fleck(d, L2, rq) + c3 * db_fleck(d, L3, rq);
+		fl *= fall * facing * 3.0;
+		// the room's own light: gel washes spilling across the walls, a darker floor
+		float side = smoothstep(-8.0, 8.0, P.x);
+		vec3 washc = mix(c0, c1, side);
+		washc = mix(washc, c3, smoothstep(10.0, 17.0, P.z) * 0.5);
+		float wl = (0.06 + 0.22 * wash) * (0.55 + 0.45 * sin(P.x * 0.35 + P.y * 0.5 + 1.0));
+		vec3 room = washc * wl * (N.y > 0.5 ? 0.55 : 1.0);
+		vec4 inp = input(uv);
+		room = mix(room, inp.rgb * 0.6, inputMix * inp.a * step(0.5, -N.z));
+		col = room + fl;
+
+		// haze: light scattered round the ball and along the spotlights' beams
+		vec2 q = sp - bs;
+		float glow = exp(-max(length(q) - sR, 0.0) * 2.2);
+		vec3 fog = mixc * glow * 0.35 * hz;
+		for (int k = 0; k < 4; k++) {
+			float fk = float(k);
+			vec3 lp = db_lightpos(fk);
+			vec3 lc = k == 0 ? c0 : (k == 1 ? c1 : (k == 2 ? c2 : c3));
+			// the beam from the lamp to the ball, a soft cone in the smoke
+			vec3 lpc = lp.z < 0.6 ? C + (lp - C) * ((0.6 - C.z) / (lp.z - C.z)) : lp;
+			vec2 a = db_project(lpc);
+			vec2 ab = bs - a;
+			float h = clamp(dot(sp - a, ab) / dot(ab, ab), 0.0, 1.0);
+			float dd = length(sp - a - ab * h);
+			float wdt = mix(0.02, sR * 1.05, h);
+			float cone = smoothstep(wdt, wdt * 0.3, dd) * (0.4 + 0.6 * h);
+			fog += lc * cone * 0.32 * hz;
+			// the lamp itself, where it is in frame
+			if (lp.z > 0.6)
+				fog += lc * exp(-length(sp - a) * 40.0) * 2.0 + vec3(1.0) * exp(-length(sp - a) * 120.0);
+		}
+		col += fog;
+
+		// the reflected beams: thin bright lines from the ball out to their flecks
+		vec3 bm = vec3(0.0);
+		// only the few beams listed for this pixel's angle round the ball can reach it
+		float pth = atan(q.y, q.x);
+		float pr = length(q);
+		float bin = min(floor((pth + 3.14159265) / 6.2831853 * 96.0), 95.0);
+		for (int i = 0; i < 8; i++) {
+			vec4 b = binsAt(vec2(bin, float(i)));
+			if (b.w < 0.5)
+				break;
+			float ang = pth - b.x;
+			float a = pr * cos(ang);
+			float perp = pr * abs(sin(ang));
+			float ac = clamp(a, min(b.y, b.z), max(b.y, b.z));
+			float dd = length(vec2(a - ac, perp));
+			float h = clamp((a - b.y) / (b.z - b.y), 0.0, 1.0);
+			float core = smoothstep(px * 1.6, px * 0.3, dd);
+			float soft = exp(-dd / (px * 6.0)) * 0.35;
+			float k = rc_mod(b.w - 1.0, 4.0);
+			vec3 lc = k < 0.5 ? c0 : (k < 1.5 ? c1 : (k < 2.5 ? c2 : c3));
+			bm += lc * (core * 0.6 + soft) * (1.0 - h * 0.7);
+		}
+		col += bm * (0.35 + 2.3 * beamAmt) * hz;
+
+		// the hanging rod
+		float rodX = abs(sp.x - bs.x);
+		float rod = smoothstep(px * 2.5, px * 0.8, rodX) * step(sp.y, 0.6) * step(bs.y + sR * 0.9, sp.y);
+		col = mix(col, vec3(0.08, 0.08, 0.1) + mixc * 0.25 * smoothstep(px * 2.0, 0.0, rodX - px * 0.6), rod);
+
+	}
+	// the ball
 	if (bcov > 0.0) {
 		float th = -bb - sqrt(max(disc, 0.0));
 		vec3 hp = rd * th;
@@ -349,7 +441,16 @@ vec4 generate(vec2 uv)
 			vec3 Lk = k == 0 ? L0 : (k == 1 ? L1 : (k == 2 ? L2 : L3));
 			vec3 lc = k == 0 ? c0 : (k == 1 ? c1 : (k == 2 ? c2 : c3));
 			float al = max(dot(rv, -Lk), 0.0);
-			bc += lc * (pow(al, 6.0) * 0.55 + pow(al, 60.0) * 2.0) + (lc + 1.2) * pow(al, 900.0) * 6.0;
+			// al^6, al^60 and al^900 by squaring
+			float a3 = al * al * al;
+			float a6 = a3 * a3;
+			float a12 = a6 * a6;
+			float a24 = a12 * a12;
+			float a60 = a24 * a24 * a12;
+			float a120 = a60 * a60;
+			float a240 = a120 * a120;
+			float a900 = a240 * a240 * a240 * a120 * a60;
+			bc += lc * (a6 * 0.55 + a60 * 2.0) + (lc + 1.2) * a900 * 6.0;
 		}
 		// the room and the other mirrors, dimly
 		float rs = 0.5 + 0.5 * sin(rv.x * 3.0 + rv.y * 2.0 + spin * 2.0);
@@ -377,11 +478,14 @@ vec4 generate(vec2 uv)
 		vec3 sp3 = C + nh * R;
 		if (dot(nh, -normalize(sp3)) < 0.1)
 			continue;
-		vec2 g = sp - db_project(sp3);
+		vec2 g = abs(sp - db_project(sp3));
+		vec2 gd = abs(vec2(g.x - g.y, g.x + g.y)) * 0.7071;
 		float r = length(g);
-		float star = exp(-abs(g.x) * 260.0) * exp(-abs(g.y) * 9.0) + exp(-abs(g.y) * 260.0) * exp(-abs(g.x) * 9.0);
-		vec2 gd = rot(g, 0.785);
-		star += 0.5 * (exp(-abs(gd.x) * 300.0) * exp(-abs(gd.y) * 18.0) + exp(-abs(gd.y) * 300.0) * exp(-abs(gd.x) * 18.0));
+		// only the star's thin arms and its core reach visibly far
+		if (min(g.x, g.y) > 0.03 && min(gd.x, gd.y) > 0.03 && r > 0.12)
+			continue;
+		float star = exp(-g.x * 260.0 - g.y * 9.0) + exp(-g.y * 260.0 - g.x * 9.0);
+		star += 0.5 * (exp(-gd.x * 300.0 - gd.y * 18.0) + exp(-gd.y * 300.0 - gd.x * 18.0));
 		col += (lc * 0.7 + vec3(0.5)) * (star * 0.9 + exp(-r * 70.0) * 1.5) * pw * 0.8;
 	}
 	return vec4(col, 1.0);
