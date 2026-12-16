@@ -18,7 +18,7 @@
 // 5 sun height, 6 rim light, 7 haze, 8 billow (how puffy the clouds are).
 
 // @state clPos 1x1 full
-// @state cloud 0.3
+// @state cloud 0.25
 // @step clAdvance -> clPos
 // @step clMarch -> cloud
 
@@ -232,12 +232,14 @@ vec4 clMarch(vec2 uv)
 	vec3 last = horizon;
 	float topHit = cl_top((ro + rd * t).xz);
 	vec3 zen = mix(shadeC, cl_sky(vec3(0.0, 1.0, 0.0)), 0.35);
+	// the sun's light reaching the skin, taken once where the ray meets it (the skin is thin)
+	vec3 ph = ro + rd * (t + stepIn);
+	float occl = max(cl_d(ph + vec3(sdir.x, slope, sdir.y) * 1.2), 0.0) + max(cl_top(ph.xz + sdir * 4.0) - ph.y - slope * 4.0, 0.0);
 	for (int i = 0; i < 4; i++) {
 		vec3 p = ro + rd * t;
 		float d = cl_d(p);
 		dmax = max(dmax, d);
 		float dens = smoothstep(0.0, 0.25, d) * 5.0;
-		float occl = max(cl_d(p + vec3(sdir.x, slope, sdir.y) * 1.2), 0.0) + max(cl_top(p.xz + sdir * 4.0) - p.y - slope * 4.0, 0.0);
 		float lit = exp(-occl * 1.6);
 		float edge = exp(-max(d, 0.0) * 8.0);
 		vec3 col = sunC * lit * (1.0 + rim * 3.0 * edge * (0.2 + 1.6 * fwd)) + vec3(1.0, 0.85, 0.6) * pow(lit, 6.0) * 0.15;
