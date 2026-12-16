@@ -5,7 +5,8 @@
 // tentacles and frilled oral arms trail beneath and ripple as the bell beats, and each jelly
 // lights the water around it in a soft halo. The far ones are blurred and blue with depth; motes
 // drift past at every depth and the view sways slowly, so the layers slide over each other.
-// The scene is drawn in Generate; the feedback keeps a fading echo of the light, so the tentacles
+// Each jelly's place and beat are worked out once a tick into a tiny buffer and their halos at quarter
+// size; the scene is drawn in Generate; the feedback keeps a fading echo of the light, so the tentacles
 // and rims leave faint glowing wakes, and the output blooms it.
 // Core controls: Zoom / Rotate pull and turn the glowing wakes, Decay sets how long they last,
 // Hue Shift turns the jellies' colours, Input Mix shows the input as the water far behind.
@@ -82,26 +83,73 @@ vec4 jf_place(float fi, float asp)
 	return vec4(x, y, sc, depth);
 }
 
+// What each jelly is doing this tick is worked out once per jelly (not per pixel) into a tiny
+// buffer: column = jelly; row 0 = place (x, y, scale, depth), row 1 = beat (squeeze, tilt, rate),
+// row 2 = colour.
+// @state jfJelly 8x3 full
+// @step jf_jelly_fill -> jfJelly
+vec4 jf_jelly_fill(vec2 uv)
+{
+	vec2 px = floor(uv * jfJellySize);
+	float fi = px.x;
+	float t = iTime;
+	if (px.y < 0.5)
+		return jf_place(fi, iResolution.x / iResolution.y);
+	if (px.y < 1.5) {
+		// the beat: a quick squeeze, a slow relax; the jelly rises a little on each squeeze
+		float rate = (0.35 + 0.9 * jfPulse) * (0.8 + 0.4 * jf_hash(vec2(fi, 5.0)));
+		float ph = fract(t * rate + jf_hash(vec2(fi, 9.0)));
+		float squeeze = smoothstep(0.0, 0.18, ph) * smoothstep(1.0, 0.25, ph);
+		return vec4(squeeze, 0.18 * sin(t * 0.21 + fi * 2.0), rate, 0.0);
+	}
+	return vec4(jf_col(fi * 0.4 + 0.1), 1.0);
+}
+
+// the soft halo each jelly casts in the water, worked out at quarter size
+// @state jfHalo 0.25
+// @step jf_halo_fill -> jfHalo
+vec4 jf_halo_fill(vec2 uv)
+{
+	float asp = iResolution.x / iResolution.y;
+	vec2 q = vec2(uv.x * asp, 1.0 - uv.y);
+	vec3 halo = vec3(0.0);
+	for (int k = 0; k < 7; k++) {
+		float fi = float(k);
+		if (fi > 2.0 + 10.0 * jfCount)
+			continue;
+		vec4 pl = jfJellyAt(vec2(fi, 0.0));
+		vec4 bt = jfJellyAt(vec2(fi, 1.0));
+		vec3 col = jfJellyAt(vec2(fi, 2.0)).rgb;
+		vec2 p = rot(q - pl.xy, -bt.y) / pl.z;
+		p.y -= 0.05 * bt.x;
+		float bh = 0.42 * (1.0 + 0.16 * bt.x);
+		float hd = length(vec2(p.x, (p.y - bh * 0.4) * 0.8));
+		halo += col * (0.35 + 0.6 * jfGlow) * (1.0 - pl.w * 0.5) * exp(-hd * 1.6) * 0.22 * (0.8 + 0.3 * bt.x);
+	}
+	return vec4(halo, 1.0);
+}
+
 // one jelly: rgb = premultiplied light, a = how much it hides what is behind
-vec4 jf_jelly(vec2 q, float fi, vec4 pl, inout vec3 halo)
+vec4 jf_jelly(vec2 q, float fi)
 {
 	float t = iTime;
+	vec4 pl = jfJellyAt(vec2(fi, 0.0));
+	vec4 bt = jfJellyAt(vec2(fi, 1.0));
 	float sc = pl.z;
 	float depth = pl.w;
-	vec3 col = jf_col(fi * 0.4 + 0.1);
-	// the beat: a quick squeeze, a slow relax; the jelly rises a little on each squeeze
-	float rate = (0.35 + 0.9 * jfPulse) * (0.8 + 0.4 * jf_hash(vec2(fi, 5.0)));
-	float ph = fract(t * rate + jf_hash(vec2(fi, 9.0)));
-	float squeeze = smoothstep(0.0, 0.18, ph) * smoothstep(1.0, 0.25, ph);
-	float tilt = 0.18 * sin(t * 0.21 + fi * 2.0);
+	float tl = (1.4 + 2.4 * jfTentacles);
+	// quick reject before anything else is worked out
+	vec2 d0 = q - pl.xy;
+	if (abs(d0.x) > sc * (1.1 + 0.2 * tl) || d0.y > sc * 0.9 || d0.y < -sc * (tl + 0.4))
+		return vec4(0.0);
+	vec3 col = jfJellyAt(vec2(fi, 2.0)).rgb;
+	float squeeze = bt.x;
+	float tilt = bt.y;
+	float rate = bt.z;
 	vec2 p = rot(q - pl.xy, -tilt) / sc;
 	p.y -= 0.05 * squeeze;
 	float bw = 0.5 * (1.0 - 0.17 * squeeze);
 	float bh = 0.42 * (1.0 + 0.16 * squeeze);
-	// the halo the jelly casts in the water
-	float hd = length(vec2(p.x, (p.y - bh * 0.4) * 0.8));
-	halo += col * (0.35 + 0.6 * jfGlow) * (1.0 - depth * 0.5) * exp(-hd * 1.6) * 0.22 * (0.8 + 0.3 * squeeze);
-	float tl = (1.4 + 2.4 * jfTentacles);
 	if (p.y > bh + 0.15 || p.y < -tl - 0.1 || abs(p.x) > bw + 0.5)
 		return vec4(0.0);
 	float blur = (depth > 0.7 ? 0.04 : (depth < 0.2 ? 0.007 : 0.0)) * (0.3 + 1.4 * jfFocus);
@@ -191,15 +239,12 @@ vec4 generate(vec2 uv)
 	c += jf_water(1.0) * 0.35 * smoothstep(0.5, 0.9, shaft) * q.y * q.y;
 	vec4 inp = input(uv);
 	c = mix(c, inp.rgb * 0.6, inputMix * inp.a);
-	// far motes
-	vec3 halo = vec3(0.0);
 	// jellies, far to near (the count macro keeps the near one and fills in the rest)
 	for (int k = 0; k < 7; k++) {
 		float fi = 6.0 - float(k);
 		if (fi > 2.0 + 10.0 * jfCount)
 			continue;
-		vec4 pl = jf_place(fi, asp);
-		vec4 j = jf_jelly(q, fi, pl, halo);
+		vec4 j = jf_jelly(q, fi);
 		c = c * (1.0 - j.a * 0.6) + j.rgb;
 		// motes between the depth layers
 		if (k == 2 || k == 5) {
@@ -213,7 +258,7 @@ vec4 generate(vec2 uv)
 			c += mix(vec3(0.5, 0.7, 1.0), jf_col(h), 0.3) * smoothstep(k == 2 ? 0.08 : 0.12, 0.0, r) * step(1.0 - 0.3 * jfMotes, h) * (k == 2 ? 0.4 : 0.7);
 		}
 	}
-	c += halo;
+	c += jfHalo(uv).rgb;
 	return vec4(c, 1.0);
 }
 
@@ -223,7 +268,7 @@ vec4 feedback(vec2 uv)
 	vec3 g = gen(uv).rgb;
 	// the echo is softened as it is carried, so wakes melt into glow rather than ghost
 	vec2 o = 1.5 / iResolution;
-	vec3 tr = (prev(p + vec2(o.x, o.y)).rgb + prev(p + vec2(-o.x, o.y)).rgb + prev(p + vec2(o.x, -o.y)).rgb + prev(p - o).rgb) * 0.25;
+	vec3 tr = (prev(p + vec2(o.x, o.y)).rgb + prev(p - o).rgb) * 0.5;
 	tr *= decay * (0.6 + 0.37 * jfWake);
 	if (hueShift != 0.0)
 		tr = hue_rotate(tr, hueShift);
@@ -236,12 +281,12 @@ vec4 output(vec2 uv)
 	vec3 c = prev(uv).rgb;
 	vec2 px = vec2(iResolution.y / iResolution.x, 1.0) * 0.005;
 	vec3 b = vec3(0.0);
-	for (int k = 0; k < 8; k++) {
-		float a = float(k) * 0.785 + 0.2;
-		float r = fract(float(k) * 0.5) < 0.25 ? 1.0 : 2.2;
+	for (int k = 0; k < 4; k++) {
+		float a = float(k) * 1.571 + 0.6;
+		float r = fract(float(k) * 0.5) < 0.25 ? 1.3 : 2.0;
 		b += max(prev(uv + vec2(cos(a), sin(a)) * px * r).rgb - 0.25, 0.0);
 	}
-	c += b * (0.08 + 0.14 * jfBloom) * (0.6 + 0.8 * jfGlow);
+	c += b * 2.0 * (0.08 + 0.14 * jfBloom) * (0.6 + 0.8 * jfGlow);
 	c = c / (1.0 + max(max(c.r, c.g), c.b) * 0.25) * 1.15;
 	vec2 v = uv - 0.5;
 	c *= 1.0 - 0.4 * dot(v, v) * 1.6;

@@ -119,6 +119,32 @@ float cr_top(float fi, float x)
 	return base + s * (0.16 * h * rise + 0.12 * side * side * side) + 0.004 * s * cr_noise(vec2(x * 40.0 / s, fi));
 }
 
+// Lines worked out once along x into a 1024-wide buffer and read back with linear filtering:
+// rows 0-2 = the reef's top lines (they never move, so only once), row 3 = the sun shafts' pattern
+// along their angle from the sun (each tick).
+// @state crLines 1024x4 full
+// @step cr_lines_fill -> crLines
+vec4 cr_lines_fill(vec2 uv)
+{
+	float row = floor(uv.y * 4.0);
+	if (row > 2.5) {
+		float t = iTime;
+		float ra = (uv.x - 0.5) * 6.2832;
+		return vec4(cr_noise(vec2(ra * 9.0, t * 0.15)) * cr_noise(vec2(ra * 23.0 - t * 0.1, 3.0)), 0.0, 0.0, 1.0);
+	}
+	vec4 o = crLines(uv);
+	if (o.w > 0.5)
+		return o;
+	float asp = iResolution.x / iResolution.y;
+	return vec4(cr_top(row, uv.x * (asp + 0.5) - 0.25), 0.0, 0.0, 1.0);
+}
+
+float cr_topAt(float fi, float x)
+{
+	float asp = iResolution.x / iResolution.y;
+	return crLines(vec2((x + 0.25) / (asp + 0.5), (fi + 0.5) / 4.0)).r;
+}
+
 // the reef mass: merged colonies with dark crevices, lit from above, falling into blue shadow below
 // its top; rgb, and how far below the lit top it is (for the caller's shadows)
 vec3 cr_mass(float fi, vec2 q, float top)
@@ -128,9 +154,9 @@ vec3 cr_mass(float fi, vec2 q, float top)
 	vec2 p = q / s;
 	vec2 w = p * 22.0 + vec2(cr_noise(p * 8.0 + fi), cr_noise(p * 8.0 + 5.0 + fi)) * 1.4;
 	float h0 = cr_noise(w) * 0.65 + cr_noise(w * 2.3 + 3.0) * 0.35;
-	float hx = cr_noise(w + vec2(0.08, 0.0)) * 0.65 + cr_noise((w + vec2(0.08, 0.0)) * 2.3 + 3.0) * 0.35;
-	float hy = cr_noise(w + vec2(0.0, 0.08)) * 0.65 + cr_noise((w + vec2(0.0, 0.08)) * 2.3 + 3.0) * 0.35;
-	vec3 nrm = normalize(vec3((h0 - hx) * 10.0, (h0 - hy) * 10.0, 1.0));
+	// the lumps' slope from the screen-space change of their height (q.y runs up, the screen down)
+	float dwdpx = 22.0 / (s * iResolution.y);
+	vec3 nrm = normalize(vec3(-dFdx(h0) / dwdpx * 0.8, dFdy(h0) / dwdpx * 0.8, 1.0));
 	float diff = clamp(dot(nrm, normalize(vec3(-0.25, 0.85, 0.45))), 0.0, 1.0);
 	// crevices between the colonies
 	float crev = 0.25 + 0.75 * smoothstep(0.15, 0.65, h0);
@@ -428,7 +454,7 @@ vec4 cr_rank(float fi, vec2 q, float top)
 			continue;
 		float kind = fract(h * 11.1);
 		// the second row grows out of the face, lower down and in front
-		float by = cr_top(fi, cx) - 0.15 * sz - frow * 0.1 * s;
+		float by = cr_topAt(fi, cx) - 0.15 * sz - frow * 0.1 * s;
 		vec2 p = (q - vec2(cx, by)) / sz;
 		if (p.y < -0.4 || p.y > 1.2)
 			continue;
@@ -457,7 +483,7 @@ vec4 cr_rank(float fi, vec2 q, float top)
 		if (abs(q.x - cx) > sz * 1.3)
 			continue;
 		float kind = ft.y;
-		float by = cr_top(fi, cx) - (kind < 0.5 ? 0.25 : 0.08) * sz;
+		float by = cr_topAt(fi, cx) - (kind < 0.5 ? 0.25 : 0.08) * sz;
 		vec2 p = (q - vec2(cx, by)) / sz;
 		if (p.y < -0.6 || p.y > 1.25)
 			continue;
@@ -496,7 +522,7 @@ vec4 cr_fish(vec2 q, float asp)
 		vec2 C = vec2(asp * (0.5 + 0.42 * sin(t * w + ph)), 0.5 + 0.1 * fk + 0.08 * sin(t * w * 2.3 + ph * 1.7));
 		vec2 V = vec2(asp * 0.42 * w * cos(t * w + ph), 0.08 * w * 2.3 * cos(t * w * 2.3 + ph * 1.7));
 		float sc = mix(0.016, 0.028, fk / 2.0);
-		if (length(q - C) > sc * 14.0)
+		if (length(q - C) > sc * 7.5)
 			continue;
 		vec2 dir = normalize(V + vec2(0.0001, 0.0));
 		float flip = dir.x < 0.0 ? -1.0 : 1.0;
@@ -540,12 +566,12 @@ vec4 cr_fish(vec2 q, float asp)
 	return res;
 }
 
-// The reef moves only slowly (the surge), so it is worked out into buffers half at a time: each
-// tick redoes one tile in three (in diagonal bands), and the caustics, shafts and palette are laid
-// on as it is read. Back = the far and middle ranks (with how much of the water's blue covers them),
-// front = the near rank; fish swim between. Colours are stored at the palette's rest; w is 0 until
-// worked out, then 1 + cover in 31 steps + how much of the water's blue covers it (fraction).
-// @state crBack 1
+// The reef moves only slowly (the surge), so it is worked out into buffers a quarter at a time: each
+// tick redoes one tile in four (in diagonal bands), and the caustics and shafts are laid on as it
+// is read. Back = the far and middle ranks, hazy, so kept at half size, finished (palette turned,
+// water's blue laid over) and premultiplied, w = 1 + cover; front = the near rank at full size,
+// stored at the palette's rest, w = 1 + cover in 31 steps; fish swim between. w is 0 until worked out.
+// @state crBack 0.5
 // @state crFront 1
 // @step cr_fill_back -> crBack
 // @step cr_fill_front -> crFront
@@ -554,7 +580,7 @@ vec4 cr_layers(vec2 uv, float i0, float i1, inout float fogOut)
 	float asp = iResolution.x / iResolution.y;
 	vec2 q = vec2(uv.x * asp, 1.0 - uv.y);
 	float fade = 0.4 + 0.9 * crDepth;
-	vec3 tops = vec3(cr_top(0.0, q.x), cr_top(1.0, q.x), cr_top(2.0, q.x));
+	vec3 tops = vec3(cr_topAt(0.0, q.x), cr_topAt(1.0, q.x), cr_topAt(2.0, q.x));
 	// the nearest rank whose mass fully covers this pixel: nothing behind it can show
 	float first = -1.0;
 	for (int i = 0; i < 3; i++) {
@@ -592,12 +618,12 @@ vec4 cr_layers(vec2 uv, float i0, float i1, inout float fogOut)
 }
 
 // 1 when this texel is redone this tick (or has never been worked out)
-float cr_due(vec2 uv, vec4 old)
+float cr_due(vec2 uv, vec4 old, vec2 size)
 {
-	// in 16-pixel tiles, so whole GPU groups skip together
-	vec2 px = floor(uv * crBackSize / 16.0);
+	// in 16-texel tiles, so whole GPU groups skip together
+	vec2 px = floor(uv * size / 16.0);
 	float tick = floor(iTime * 60.0 + 0.5);
-	return (old.w < 0.25 || fract((px.x + 2.0 * px.y + tick) / 3.0) < 0.2) ? 1.0 : 0.0;
+	return (old.w < 0.25 || fract((px.x + 2.0 * px.y + tick) / 4.0) < 0.15) ? 1.0 : 0.0;
 }
 
 vec4 cr_pack(vec4 r, float fog)
@@ -608,17 +634,22 @@ vec4 cr_pack(vec4 r, float fog)
 vec4 cr_fill_back(vec2 uv)
 {
 	vec4 o = crBack(uv);
-	if (cr_due(uv, o) < 0.5)
+	if (cr_due(uv, o, crBackSize) < 0.5)
 		return o;
 	float fog = 0.0;
 	vec4 r = cr_layers(uv, 0.0, 1.0, fog);
-	return cr_pack(r, fog);
+	// the hazy back ranks are kept at half size, finished (palette turned, water's blue laid over)
+	// and premultiplied, so they filter cleanly when read
+	float base = cr_base();
+	vec3 col = base != 0.0 ? hue_rotate(r.rgb, base) : r.rgb;
+	col = mix(col, cr_water(1.0 - uv.y, 0.75), fog);
+	return vec4(col * r.a, 1.0 + r.a);
 }
 
 vec4 cr_fill_front(vec2 uv)
 {
 	vec4 o = crFront(uv);
-	if (cr_due(uv, o) < 0.5)
+	if (cr_due(uv, o, crFrontSize) < 0.5)
 		return o;
 	float fog = 0.0;
 	vec4 r = cr_layers(uv, 2.0, 2.0, fog);
@@ -646,7 +677,7 @@ vec4 generate(vec2 uv)
 	// shafts of sunlight fanning down from the sun
 	vec2 rd = q - sunP;
 	float ra = atan(rd.x, -rd.y);
-	float shaft = cr_noise(vec2(ra * 9.0, t * 0.15)) * cr_noise(vec2(ra * 23.0 - t * 0.1, 3.0));
+	float shaft = crLines(vec2(ra / 6.2832 + 0.5, 3.5 / 4.0)).r;
 	float sh = smoothstep(0.12, 0.6, shaft) * (0.3 + 1.2 * crShafts) * smoothstep(1.6, 0.2, sd) * smoothstep(0.0, 0.6, q.y + 0.2);
 	vec3 shaftCol = vec3(0.6, 0.95, 1.0) * sh * 0.45;
 	c += shaftCol;
@@ -658,17 +689,17 @@ vec4 generate(vec2 uv)
 	// the reef (worked out in its buffers), lit by the moving caustics and shafts as it is read
 	float base = cr_base();
 	vec4 bk = crBack(uv);
-	float ba = floor(max(bk.w - 1.0, 0.0)) / 31.0;
+	float ba = clamp(bk.w - 1.0, 0.0, 1.0);
 	vec4 fr = crFront(uv);
 	float fa = floor(max(fr.w - 1.0, 0.0)) / 31.0;
 	float cl = (ba > 0.0 || fa > 0.0) ? cr_caustic(q * 9.0 + vec2(0.0, q.y * 6.0)) * (0.25 + 1.0 * crCaustics) : 0.0;
 	if (base != 0.0) {
-		bk.rgb = hue_rotate(bk.rgb, base);
 		fr.rgb = hue_rotate(fr.rgb, base);
 	}
 	if (ba > 0.0) {
-		vec3 col = bk.rgb * (1.0 + cl * 0.6) + shaftCol * 0.4;
-		col = mix(col, cr_water(q.y, 0.75), fract(max(bk.w - 1.0, 0.0)));
+		// (caustics and shafts reach the hazy ranks through the water's blue)
+		vec3 col = bk.rgb / max(ba, 0.001);
+		col += (col * cl * 0.6 + shaftCol * 0.4) * 0.3;
 		c = mix(c, col, ba);
 	}
 	if (fa < 1.0) {
@@ -688,7 +719,7 @@ vec4 feedback(vec2 uv)
 	vec3 g = gen(uv).rgb;
 	// the echo is softened as it is carried, so trails melt into glow rather than ghost
 	vec2 o = 1.5 / iResolution;
-	vec3 tr = (prev(p + vec2(o.x, o.y)).rgb + prev(p + vec2(-o.x, o.y)).rgb + prev(p + vec2(o.x, -o.y)).rgb + prev(p - o).rgb) * 0.25;
+	vec3 tr = (prev(p + vec2(o.x, o.y)).rgb + prev(p - o).rgb) * 0.5;
 	tr *= decay * (0.55 + 0.4 * crEcho);
 	if (hueShift != 0.0)
 		tr = hue_rotate(tr, hueShift);
@@ -702,11 +733,11 @@ vec4 output(vec2 uv)
 	vec3 c = prev(uv).rgb;
 	vec2 px = vec2(iResolution.y / iResolution.x, 1.0) * 0.005;
 	vec3 b = vec3(0.0);
-	for (int k = 0; k < 6; k++) {
-		float a = float(k) * 1.047 + 0.3;
+	for (int k = 0; k < 4; k++) {
+		float a = float(k) * 1.571 + 0.3;
 		b += max(prev(uv + vec2(cos(a), sin(a)) * px).rgb - 0.6, 0.0);
 	}
-	c += b * (0.05 + 0.12 * crBloom);
+	c += b * 1.5 * (0.05 + 0.12 * crBloom);
 	c = c / (1.0 + max(max(c.r, c.g), c.b) * 0.2) * 1.12;
 	vec2 v = uv - 0.5;
 	c *= 1.0 - 0.35 * dot(v, v) * 1.6;
