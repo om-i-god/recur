@@ -8,12 +8,17 @@
 // Core controls: Zoom pulls a soft glow outward from the core above its resting 1.01 (an expanding
 // bloom behind each shock), Rotate turns the remnant slowly, Decay sets how long that glow lasts,
 // Hue Shift turns the palette over time, Input Mix shows the input in the space behind the remnant.
-// The shock clock, evolution and turn are integrated in a 1x1 state, so moving their knobs never jumps.
+// The shock clock, evolution and turn are integrated in a 1x1 state, so moving their knobs never jumps;
+// the soft broad fields (warps, clumps, halo, background, ragged outlines) come from low-res states.
 // Macros: 1 shock rate, 2 shock strength, 3 filament detail, 4 palette, 5 shell size,
 // 6 core pulse, 7 outer halo, 8 evolution (how fast the filaments churn).
 
 // @state snClock 1x1 full
+// @state snSoft 0.5
+// @state snBack 0.25
 // @step snTick -> snClock
+// @step snSoftStep -> snSoft
+// @step snBackStep -> snBack
 
 // @group Remnant
 uniform float shockRate = 0.5; // @range 0 1 @macro 1 @label "Shock Rate"
@@ -76,6 +81,34 @@ vec4 snTick(vec2 uv)
 	return vec4(v.x + iDelta / period, v.y + iDelta * (0.01 + 0.06 * evolve), fract((v.z + iDelta * rotate * 2.0) / 6.2832) * 6.2832, 1.0);
 }
 
+// the remnant's screen position (turned by Rotate)
+vec2 sn_p(vec2 uv)
+{
+	return rot((uv - 0.5) * vec2(iResolution.x / iResolution.y, 1.0), snClock(vec2(0.5, 0.5)).z);
+}
+
+// soft, broad fields at half resolution: the web's warp (xy), the shell's clumps, the halo's wisps
+vec4 snSoftStep(vec2 uv)
+{
+	vec2 q = sn_p(uv);
+	float te = snClock(vec2(0.5, 0.5)).y;
+	return vec4(sn_fbm(q * 3.0 + te), sn_fbm(q * 3.0 - te + 9.0), sn_fbm(q * 4.5 + te * 1.5), sn_fbm(q * 2.2 + 20.0 + te * 0.5));
+}
+
+// softer still, at quarter resolution: the background's nebulosity and dust, and the shell's and
+// the shocks' ragged outlines (they vary only with direction)
+vec4 snBackStep(vec2 uv)
+{
+	vec2 p = sn_p(uv);
+	float te = snClock(vec2(0.5, 0.5)).y;
+	vec2 dir = p / max(length(p), 0.0001);
+	vec4 soft = snSoft(uv);
+	vec4 back = snBack(uv);
+	float wob = back.z;
+	float rr = 0.2 * (noise(dir * 2.5 + te * 3.0) - 0.5) + 0.08 * (noise(dir * 7.0 - te * 5.0) - 0.5);
+	return vec4(sn_fbm(p * 1.4 + 3.0 + te * 0.2), noise(p * 2.3 - 7.0), wob, rr);
+}
+
 vec4 generate(vec2 uv)
 {
 	float t = iTime;
@@ -89,7 +122,9 @@ vec4 generate(vec2 uv)
 	// the shocks: two in flight, half a period apart, each launched by a flare of the core
 	float r = length(p);
 	vec2 dir = p / max(r, 0.0001);
-	float wob = noise(dir * 2.2 + 40.0) - 0.5 + 0.35 * (noise(dir * 9.0 - 3.0) - 0.5);
+	vec4 soft = snSoft(uv);
+	vec4 back = snBack(uv);
+	float wob = back.z;
 	float light = 0.0;
 	float front = 0.0;
 	float bend = 0.0;
@@ -113,7 +148,7 @@ vec4 generate(vec2 uv)
 	r = length(q);
 	dir = q / max(r, 0.0001);
 	// the shell's radius wanders with direction, so it is ragged, not a circle
-	float Rr = R0 * (1.0 + 0.2 * (noise(dir * 2.5 + te * 3.0) - 0.5) + 0.08 * (noise(dir * 7.0 - te * 5.0) - 0.5));
+	float Rr = R0 * (1.0 + back.w);
 	float r1 = Rr * 0.62;
 	// limb brightening: the length of the line of sight through a thick spherical shell
 	float col = sqrt(max(Rr * Rr - r * r, 0.0)) - sqrt(max(r1 * r1 - r * r, 0.0));
@@ -123,15 +158,20 @@ vec4 generate(vec2 uv)
 	// the radius is squeezed there before the noise is laid down
 	float squeeze = 2.2 * smoothstep(0.35, 0.95, x);
 	vec2 v = dir * (r + squeeze * (r - Rr * 0.9));
-	vec2 wq = v * 8.0 + (vec2(sn_fbm(q * 3.0 + te), sn_fbm(q * 3.0 - te + 9.0)) - 0.5) * 3.0;
+	vec2 wq = v * 8.0 + (soft.xy - 0.5) * 3.0;
 	float detail = 0.6 + 0.8 * filaments;
-	float web = sn_ridge(wq * detail + te * 2.0);
-	float fine = 1.0 - abs(2.0 * noise(wq * detail * 2.3 - te * 3.0 + 17.0) - 1.0);
-	float sharp = mix(7.0, 16.0, filaments);
-	// threads come and go along their length
-	float brk = smoothstep(0.25, 0.7, noise(wq * 0.9 + 31.0));
-	float fil = (pow(web, sharp) * 1.8 + pow(fine, sharp * 1.3) * (0.3 + web) * 1.3) * (0.25 + 0.75 * brk);
-	fil += pow(web, 3.0) * 0.12;
+	float web = 0.5;
+	float fil = 0.0;
+	// the web is only seen in and just round the shell, or where a shock front lights the halo
+	if ((x > 0.25 && x < 1.4) || (front > 0.02 && x < 2.0)) {
+		web = sn_ridge(wq * detail + te * 2.0);
+		float fine = 1.0 - abs(2.0 * noise(wq * detail * 2.3 - te * 3.0 + 17.0) - 1.0);
+		float sharp = mix(7.0, 16.0, filaments);
+		// threads come and go along their length
+		float brk = smoothstep(0.25, 0.7, noise(wq * 0.9 + 31.0));
+		fil = (pow(web, sharp) * 1.8 + pow(fine, sharp * 1.3) * (0.3 + web) * 1.3) * (0.25 + 0.75 * brk);
+		fil += pow(web, 3.0) * 0.12;
+	}
 	// fingers: ragged filaments reaching past the rim
 	float fing = smoothstep(1.3, 0.98, x - 0.25 * (web - 0.5)) * smoothstep(0.85, 1.0, x);
 	// colour by radius: oxygen blue-green inside, gold, then red hydrogen at the rim
@@ -141,7 +181,7 @@ vec4 generate(vec2 uv)
 	float xc = x + 0.35 * (noise(q * 3.5 - te) - 0.5);
 	vec3 gasc = mix(inner, midc, smoothstep(0.4, 0.8, xc));
 	gasc = mix(gasc, outer, smoothstep(0.7, 0.95, xc + 0.2 * (web - 0.5)));
-	float clump = 0.25 + 1.3 * pow(sn_fbm(q * 4.5 + te * 1.5), 1.5);
+	float clump = 0.25 + 1.3 * pow(soft.z, 1.5);
 	vec3 c = vec3(0.0);
 	// the diffuse shell glow and the bright filaments in it
 	c += gasc * col * clump * 0.45;
@@ -155,7 +195,7 @@ vec4 generate(vec2 uv)
 	// interior: a soft bluish synchrotron haze
 	c += sn_hue(0.6, 0.7, 1.0) * smoothstep(0.75, 0.0, x) * (0.12 + 0.12 * noise(q * 7.0 - te * 2.0));
 	// outer halo: faint red wisps far beyond the shell
-	float hr = sn_fbm(q * 2.2 + 20.0 + te * 0.5);
+	float hr = soft.w;
 	c += outer * halo * 0.55 * smoothstep(2.6, 1.0, x) * smoothstep(0.7, 1.2, x) * hr * hr * hr * (0.8 + 1.6 * light);
 	// the core: a white-hot point that pulses, flaring as each shock is launched
 	float pulse = 0.55 + 0.45 * pow(0.5 + 0.5 * sin(t * 6.2832 * 1.3), 6.0);
@@ -166,8 +206,8 @@ vec4 generate(vec2 uv)
 	vec2 ad = abs(p);
 	c += coreC * coreB * (exp(-ad.x * 900.0 - ad.y * 16.0) + exp(-ad.y * 900.0 - ad.x * 16.0)) * 0.25;
 	// space behind: drifting coloured nebulosity with dark dust, faint and bright stars
-	float bgn = sn_fbm(p * 1.4 + 3.0 + te * 0.2);
-	float bgd = noise(p * 2.3 - 7.0);
+	float bgn = back.x;
+	float bgd = back.y;
 	vec3 bg = mix(sn_hue(0.7, 0.85, 1.0), sn_hue(0.88, 0.8, 1.0), smoothstep(0.35, 0.65, noise(p * 0.9 + 11.0)));
 	bg *= (0.05 + 0.32 * bgn * bgn) * (1.0 - 0.7 * smoothstep(0.45, 0.7, bgd));
 	vec4 inp = input(uv);
