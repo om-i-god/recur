@@ -37,6 +37,19 @@ float ge_hash(vec2 p)
 	return fract((p3.x + p3.y) * p3.z);
 }
 
+// value noise on the arithmetic hash: cheaper than the prelude's, used for the fine grain
+float ge_noise(vec2 p)
+{
+	vec2 i = floor(p);
+	vec2 f = p - i;
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	float a = ge_hash(i);
+	float b = ge_hash(i + vec2(1.0, 0.0));
+	float c = ge_hash(i + vec2(0.0, 1.0));
+	float d = ge_hash(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
 vec2 ge_hash2(vec2 p)
 {
 	return vec2(ge_hash(p), ge_hash(p + 17.31));
@@ -76,6 +89,88 @@ vec3 ge_bandCol(float id)
 	return hsv2rgb(vec3(h, 0.85 + 0.15 * k2, v));
 }
 
+// one crystal point (the one grown from cell c) against the pixel at g: it may become the highest
+// point here (best) or the second highest (sec), and it may add its twinkling star
+// the crystal grown from cell c: xy = where it stands (in cells), z = its size, w = its seed
+vec4 ge_cellCalc(vec2 c)
+{
+	vec2 hh = ge_hash2(c);
+	float k = ge_hash(c + 5.0);
+	vec2 o = c + 0.15 + 0.7 * hh;
+	// clusters: big points where the cluster field is high, stubs in the gaps
+	float cl = smoothstep(0.3, 0.6, noise(o * 0.3 + 4.0));
+	float sz = (0.75 + 0.75 * k * k * k) * (0.5 + 0.5 * cl);
+	return vec4(o, sz, k);
+}
+
+// every cell's crystal, worked out once per tick: texel (x, y) is cell (x - 24, y - 24)
+// @state geCells 48x48 full
+// @step ge_cellStep -> geCells
+vec4 ge_cellStep(vec2 uv)
+{
+	return ge_cellCalc(floor(uv * geCellsSize) - 24.0);
+}
+
+void ge_cell(vec2 c, vec2 g, float cs, float rMean, inout float bestH, inout float secH, inout vec2 bv,
+	inout float bs, inout float bk, inout vec2 inward, inout vec2 side, inout float stars)
+{
+	vec4 cd = max(abs(c.x), abs(c.y)) < 23.5 ? geCellsAt(c + 24.0) : ge_cellCalc(c);
+	vec2 o = cd.xy;
+	float sz = cd.z;
+	float k = cd.w;
+	vec2 v = g - o;
+	float dc = clamp(1.0 - length(o) * cs / rMean, 0.0, 1.0);
+	float lean = 1.0 - dc;
+	float sz0 = sz;
+	// a few tips twinkle, each in its own rhythm: a four-pointed star at the tip
+	float tph = iTime * (0.4 + 0.8 * k) + k * 37.0;
+	float tw = ge_hash(vec2(floor(tph), k * 91.0));
+	bool twinkle = tw > 0.92 - 0.12 * sparkle;
+	// the highest this point could stand here (its hexagon is at least 0.866 of its radius wide,
+	// squeezed to 0.65 at most): if that cannot beat the second highest so far, nor come within the
+	// crease width (0.1) of the highest, it changes nothing that is drawn
+	float bound = sz0 - 0.563 * max(length(v) - 0.4 * lean * sz0, 0.0);
+	float skip = max(secH, bestH - 0.1);
+	if (bound <= skip && !twinkle)
+		return;
+	vec2 inw = -normalize(o + vec2(1e-3, 0.0));
+	if (twinkle && sz > 0.5) {
+		float en = sin(fract(tph) * 3.14159);
+		vec2 tv = g - (o + inw * 0.4 * lean * sz);
+		vec2 av = abs(rot(tv, 0.3));
+		float st = exp(-dot(tv, tv) * 80.0) * 2.0
+			+ exp(-av.y * 40.0 - av.x * 3.5) + exp(-av.x * 40.0 - av.y * 3.5);
+		stars += st * en * en;
+	}
+	if (bound <= skip)
+		return;
+	// crystal frame: along its lean toward the middle (stretched, so it points) and across;
+	// the tip sits toward the middle: short steep faces in front, long ones back to the wall
+	vec2 sd = vec2(-inw.y, inw.x);
+	vec2 w = vec2(dot(v, inw), dot(v, sd));
+	w.x -= 0.4 * lean * sz;
+	w.x *= w.x > 0.0 ? 1.0 + 0.9 * lean : 1.0 - 0.35 * lean;
+	// turned a little (|angle| <= 0.25: the series is exact to 1e-4)
+	float ra = (k - 0.5) * 0.5;
+	float ra2 = ra * ra;
+	float rs = ra * (1.0 - ra2 / 6.0);
+	float rc = 1.0 - ra2 * 0.5 + ra2 * ra2 / 24.0;
+	w = vec2(rc * w.x - rs * w.y, rs * w.x + rc * w.y);
+	float hx = max(abs(w.y), max(abs(0.5 * w.y + 0.866 * w.x), abs(-0.5 * w.y + 0.866 * w.x)));
+	float H = sz - hx;
+	if (H > bestH) {
+		secH = bestH;
+		bestH = H;
+		bv = w;
+		bs = sz;
+		bk = k;
+		inward = inw;
+		side = sd;
+	} else if (H > secH) {
+		secH = H;
+	}
+}
+
 // the crystal points in the cavity: overlapping hexagonal points of mixed sizes, gathered in
 // clusters, each leaning in toward the middle (the highest point at each spot wins);
 // rgb = colour, a = glint
@@ -83,7 +178,6 @@ vec4 ge_crystals(vec2 p, vec3 R, vec3 L)
 {
 	float cs = 0.03 + 0.035 * crystalSize;
 	vec2 g = p / cs;
-	// a 5x5 block of cells: the big leaning points reach past their neighbours
 	vec2 cell = floor(g);
 	float rn = R.z / max(R.y, 1e-3);
 	float deep = clamp(1.0 - rn, 0.0, 1.0);
@@ -93,61 +187,30 @@ vec4 ge_crystals(vec2 p, vec3 R, vec3 L)
 	float secH = -9.0;
 	vec2 inward = vec2(1.0, 0.0);
 	vec2 side = vec2(0.0, 1.0);
-	vec2 bv = vec2(0.0);
+	vec2 bv = vec2(0.0, 0.0);
 	float bs = 1.0;
 	float bk = 0.0;
 	float stars = 0.0;
+	// a 5x5 block of cells (the big leaning points reach past their neighbours): the nearest
+	// 3x3 first, so the outer ring can mostly be skipped
+	ge_cell(cell, g, cs, rMean, bestH, secH, bv, bs, bk, inward, side, stars);
+	for (int j = -1; j <= 1; j++) {
+		for (int i = -1; i <= 1; i++) {
+			if (i != 0 || j != 0)
+				ge_cell(cell + vec2(float(i), float(j)), g, cs, rMean, bestH, secH, bv, bs, bk, inward, side, stars);
+		}
+	}
 	for (int j = -2; j <= 2; j++) {
 		for (int i = -2; i <= 2; i++) {
-			vec2 c = cell + vec2(float(i), float(j));
-			vec2 hh = ge_hash2(c);
-			float k = ge_hash(c + 5.0);
-			vec2 o = c + 0.15 + 0.7 * hh;
-			// clusters: big points where the cluster field is high, stubs in the gaps
-			float cl = smoothstep(0.3, 0.6, noise(o * 0.3 + 4.0));
-			float sz = (0.75 + 0.75 * k * k * k) * (0.5 + 0.5 * cl);
-			vec2 v = g - o;
-			// crystal frame: along its lean toward the middle (stretched, so it points) and across
-			vec2 inw = -normalize(o + vec2(1e-3, 0.0));
-			vec2 sd = vec2(-inw.y, inw.x);
-			float dc = clamp(1.0 - length(o) * cs / rMean, 0.0, 1.0);
-			// the tip sits toward the middle: short steep faces in front, long ones back to the wall
-			float lean = 1.0 - dc;
-			vec2 w = vec2(dot(v, inw), dot(v, sd));
-			w.x -= 0.4 * lean * sz;
-			w.x *= w.x > 0.0 ? 1.0 + 0.9 * lean : 1.0 - 0.35 * lean;
-			w = rot(w, (k - 0.5) * 0.5);
-			float hx = max(abs(w.y), max(abs(0.5 * w.y + 0.866 * w.x), abs(-0.5 * w.y + 0.866 * w.x)));
-			float H = sz - hx;
-			// a few tips twinkle, each in its own rhythm: a four-pointed star at the tip
-			float tph = iTime * (0.4 + 0.8 * k) + k * 37.0;
-			float tw = ge_hash(vec2(floor(tph), k * 91.0));
-			float en = sin(fract(tph) * 3.14159);
-			if (tw > 0.92 - 0.12 * sparkle && sz > 0.5) {
-				vec2 tv = g - (o + inw * 0.4 * lean * sz);
-				vec2 av = abs(rot(tv, 0.3));
-				float st = exp(-dot(tv, tv) * 80.0) * 2.0
-					+ exp(-av.y * 40.0 - av.x * 3.5) + exp(-av.x * 40.0 - av.y * 3.5);
-				stars += st * en * en;
-			}
-			if (H > bestH) {
-				secH = bestH;
-				bestH = H;
-				bv = w;
-				bs = sz;
-				bk = k;
-				inward = inw;
-				side = sd;
-			} else if (H > secH) {
-				secH = H;
-			}
+			if (abs(i) == 2 || abs(j) == 2)
+				ge_cell(cell + vec2(float(i), float(j)), g, cs, rMean, bestH, secH, bv, bs, bk, inward, side, stars);
 		}
 	}
 	float ch = fract(crystalHue + 0.04 * (bk - 0.5) + (geoPalette - 0.5) * 0.1);
 	vec3 deepCol = hsv2rgb(vec3(fract(ch + 0.02), 1.0, 0.16));
 	if (bestH <= 0.0) {
 		// the gaps between clusters: deep shadow with a dusting of tiny crystals
-		float dz = noise(p * 900.0);
+		float dz = ge_noise(p * 900.0);
 		return vec4(deepCol * (0.5 + 0.8 * dz), 0.0);
 	}
 	// which of the six faces: its outward direction in the crystal frame, back to the picture
@@ -192,9 +255,14 @@ vec4 ge_crystals(vec2 p, vec3 R, vec3 L)
 // the whole cut face at p (geode space), the glint in w
 vec4 ge_face(vec2 p, vec3 L, vec2 uv)
 {
-	vec3 R = ge_radii(p);
-	float rn = R.z / R.x;
 	float ph = geoPalette - 0.5;
+	float r = length(p);
+	// out on the cloth, clear of the geode and its shadow: skip the outline
+	float a = atan(p.y, p.x);
+	float ro = r > geodeSize * 1.06 + 0.1 ? 0.0 : geodeSize * (0.84 + 0.22 * ge_wob(a, 1.7, 1.6));
+	// the cavity's outline is only needed inside the stone
+	float ri = r > ro * 0.9 ? 0.0 : ro * (0.42 + 0.22 * cavity) * (0.82 + 0.36 * ge_wob(a, 9.3, 2.2));
+	vec3 R = vec3(ro, ri, r);
 	vec3 V = vec3(0.0, 0.0, 1.0);
 	vec3 H = normalize(L + V);
 	// the polished face: a broad sheen where it mirrors the light
@@ -206,17 +274,17 @@ vec4 ge_face(vec2 p, vec3 L, vec2 uv)
 		vec3 cloth = hsv2rgb(vec3(fract(clothHue + ph * 0.2), 0.8, 0.26));
 		vec2 lq = p - L.xy * 0.75;
 		cloth *= 0.6 + 0.5 * exp(-dot(p, p) * 2.0) + 1.4 * exp(-dot(lq, lq) * 3.0);
-		float sh = smoothstep(0.0, 0.08, R.z - R.x * 1.0 - 0.02);
+		float sh = ro > 0.0 ? smoothstep(0.0, 0.08, R.z - R.x * 1.0 - 0.02) : 1.0;
 		cloth *= 0.45 + 0.55 * sh;
-		cloth *= 0.85 + 0.15 * noise(p * 300.0);
+		cloth *= 0.85 + 0.15 * ge_noise(p * 300.0);
 		return vec4(cloth, 0.0);
 	}
 	float crustIn = R.x * 0.9;
 	if (R.z > crustIn) {
 		// the cut stone rind: grainy grey-brown rock, pitted, polished flat on the face
 		float n1 = noise(p * 40.0);
-		float n2 = noise(p * 110.0);
-		float n3 = noise(p * 300.0);
+		float n2 = ge_noise(p * 110.0);
+		float n3 = ge_noise(p * 300.0);
 		float grain = n1 * 0.5 + n2 * 0.3 + n3 * 0.2;
 		vec3 c = mix(vec3(0.08, 0.065, 0.055), vec3(0.34, 0.28, 0.23), grain);
 		c = mix(c, vec3(0.45, 0.42, 0.44), smoothstep(0.55, 0.75, noise(p * 18.0 + 7.0)) * 0.6);
@@ -224,8 +292,8 @@ vec4 ge_face(vec2 p, vec3 L, vec2 uv)
 		c *= 1.0 - 0.35 * step(0.9, ge_hash(floor(p * 420.0)));
 		c += 0.1 * step(0.96, ge_hash(floor(p * 380.0) + 3.0));
 		// rough relief: the grains catch the orbiting light
-		float rx = noise(p * 110.0 + vec2(0.4, 0.0)) - n2;
-		float ry = noise(p * 110.0 + vec2(0.0, 0.4)) - n2;
+		float rx = ge_noise(p * 110.0 + vec2(0.4, 0.0)) - n2;
+		float ry = ge_noise(p * 110.0 + vec2(0.0, 0.4)) - n2;
 		c *= 0.75 + 0.6 * max(dot(normalize(vec3(-rx, -ry, 0.35)), L), 0.0);
 		c *= 1.0 - 0.6 * smoothstep(0.7, 0.85, noise(p * 70.0 + 2.0));
 		// the broken outer edge falls away into shadow; a thin lip catches the light inside it
@@ -240,8 +308,7 @@ vec4 ge_face(vec2 p, vec3 L, vec2 uv)
 	if (R.z > rind) {
 		// agate: bands following the cavity's outline, swelling and pinching as they go round
 		float t = (R.z - rind) / max(crustIn - rind, 1e-3);
-		float a = atan(p.y, p.x);
-		vec2 ca = vec2(cos(a), sin(a));
+		vec2 ca = p / max(r, 1e-5);
 		float w = 0.05 * noise(ca * 5.0 + R.z * 14.0) + 0.02 * noise(ca * 17.0 + R.z * 40.0);
 		float nb = 5.0 + 10.0 * bandFine;
 		float tt = t + w;
@@ -255,7 +322,7 @@ vec4 ge_face(vec2 p, vec3 L, vec2 uv)
 		c = mix(c, vec3(0.92, 0.9, 1.0) * luma(c) * 1.6, smoothstep(0.55, 0.9, cloud) * 0.25);
 		c *= 0.75 + 0.35 * f;
 		// fine wavy growth banding all through
-		float fb = tt * nb * 7.0 + 2.0 * noise(ca * 9.0 + tt * 25.0) + 0.6 * noise(p * 90.0);
+		float fb = tt * nb * 7.0 + 2.0 * noise(ca * 9.0 + tt * 25.0) + 0.6 * ge_noise(p * 90.0);
 		float fine = 0.5 + 0.5 * sin(fb * 6.283);
 		c *= 0.72 + 0.4 * fine;
 		// the edge between two bands: a soft milky line
@@ -275,7 +342,7 @@ vec4 ge_face(vec2 p, vec3 L, vec2 uv)
 	if (R.z > R.y) {
 		// the white rind of tiny quartz crystals: druzy glitter
 		float tw = ge_hash(floor(p * 500.0) + floor(iTime * 8.0));
-		vec3 c = vec3(0.9, 0.88, 0.97) * (0.55 + 0.45 * noise(p * 400.0));
+		vec3 c = vec3(0.9, 0.88, 0.97) * (0.55 + 0.45 * ge_noise(p * 400.0));
 		c *= 0.7 + 0.5 * max(dot(normalize(vec3(p * 3.0, 1.0)), L), 0.0);
 		float g = step(0.95 - 0.04 * sparkle, tw) * (0.4 + 1.0 * sparkle) * (0.4 + sweep);
 		return vec4(c, g);

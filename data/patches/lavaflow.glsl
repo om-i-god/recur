@@ -97,14 +97,14 @@ vec3 lv_hot(float t)
 float lv_time() { return iTime * (0.03 + 0.17 * flowSpeed); }
 
 // the lava field at ground point q (metres), seen from dist: rgb, and w = how hot
-vec4 lv_field(vec2 q, float dist, vec3 skyCol)
+vec4 lv_field(vec2 q, float dist, vec3 skyCol, vec2 uvq)
 {
 	float t = lv_time();
 	float foot = dist * 0.0012;
-	// the flow comes toward the camera, slowly warping as it goes
-	vec2 qf = q + vec2(0.0, t * 2.0);
-	vec2 wq = qf * 0.3;
-	qf += vec2(lv_noise(wq + vec2(t * 0.3, 0.0)), lv_noise(wq + vec2(5.2, -t * 0.3))) * 1.2 - 0.6;
+	// the flow comes toward the camera, slowly warping as it goes (the slow warp and the
+	// breakout field are smooth, so they come from the quarter-size lvSmooth buffer)
+	vec4 sm = lvSmooth(uvq);
+	vec2 qf = q + vec2(0.0, t * 2.0) + sm.xy;
 	// jagged edges: the plates are torn, not cut
 	vec2 jq = qf + (vec2(lv_noise(qf * 3.1), lv_noise(qf * 3.1 + 4.4)) - 0.5) * 0.35;
 	jq += (lv_noise(qf * 11.0 + 1.0) - 0.5) * 0.07;
@@ -115,25 +115,32 @@ vec4 lv_field(vec2 q, float dist, vec3 skyCol)
 	float wv = lv_noise(jq * 0.9 + 3.0);
 	float w1 = (0.02 + 0.14 * wv * wv) * (0.6 + 0.8 * heat) * (0.75 + 0.25 * sin(t * 5.0 + v1.y * 1.7 + v1.z));
 	w1 = max(w1, foot * 1.5);
-	// the small cracks that open and heal across the plates
-	vec3 v2 = lv_vor(jq * ps * 2.7 + 11.0);
-	float e2 = v2.x / (ps * 2.7);
-	float open = smoothstep(0.35, 0.85, lv_noise(v2.yz * 0.23 + vec2(t * 0.8, -t * 0.5))) * (0.2 + 1.2 * cracking);
-	open *= 1.0 - smoothstep(8.0, 25.0, dist);
+	// the small cracks that open and heal across the plates (none past 25 m)
+	float e2 = 1.0;
+	float open = 0.0;
+	if (dist < 25.0) {
+		vec3 v2 = lv_vor(jq * ps * 2.7 + 11.0);
+		e2 = v2.x / (ps * 2.7);
+		open = smoothstep(0.35, 0.85, lv_noise(v2.yz * 0.23 + vec2(t * 0.8, -t * 0.5))) * (0.2 + 1.2 * cracking);
+		open *= 1.0 - smoothstep(8.0, 25.0, dist);
+	}
 	float w2 = max(0.012 * (0.6 + 0.8 * heat), foot) * open;
 	// the breakouts: fresh lava where the crust gives way
-	vec2 bq = qf * 0.3 + vec2(3.0, t * 0.2);
-	float bo = lv_noise(bq) * 0.62 + lv_noise(bq * 2.3 + 3.7) * 0.3 + 0.08 * lv_noise(qf * 2.0);
+	float bo = sm.z;
 	float th = 0.72 - 0.2 * breakouts;
 	float molten = smoothstep(th, th + 0.02, bo);
 	float core = smoothstep(th + 0.02, th + 0.16, bo);
-	// the ropes: wrinkles of skin lying along the breakout's front, bowing out as it oozes
-	float rph = qf.y * 5.0 + (bo - th) * 14.0 + 0.6 * lv_noise(qf * 2.5) + 0.15 * lv_noise(qf * 12.0);
-	float wr = abs(fract(rph) - 0.5) * 2.0;
-	float skin = smoothstep(0.7, 0.15, wr) * (0.3 + 0.7 * ropes) * (1.0 - 0.7 * core);
-	// the skin is torn in places, showing the bright lava through
-	skin *= smoothstep(0.25, 0.55, lv_noise(qf * vec2(2.0, 5.0) + 30.0));
-	skin *= 1.0 - smoothstep(10.0, 22.0, dist);
+	// the ropes: wrinkles of skin lying along the breakout's front, bowing out as it oozes (only
+	// on the breakouts, and too fine to see past 22 m)
+	float skin = 0.0;
+	if (molten > 0.0 && dist < 22.0) {
+		float rph = qf.y * 5.0 + (bo - th) * 14.0 + 0.6 * lv_noise(qf * 2.5) + 0.15 * lv_noise(qf * 12.0);
+		float wr = abs(fract(rph) - 0.5) * 2.0;
+		skin = smoothstep(0.7, 0.15, wr) * (0.3 + 0.7 * ropes) * (1.0 - 0.7 * core);
+		// the skin is torn in places, showing the bright lava through
+		skin *= smoothstep(0.25, 0.55, lv_noise(qf * vec2(2.0, 5.0) + 30.0));
+		skin *= 1.0 - smoothstep(10.0, 22.0, dist);
+	}
 	// how hot each part burns
 	float seam = smoothstep(w1, w1 * 0.3, e1);
 	float seamHot = smoothstep(w1 * 0.9, 0.0, e1);
@@ -141,22 +148,26 @@ vec4 lv_field(vec2 q, float dist, vec3 skyCol)
 	float tSeam = seam * (0.45 + 0.4 * seamHot * smoothstep(0.02, 0.1, w1)) * (1.0 - 0.35 * smoothstep(10.0, 40.0, dist));
 	float tMol = molten * (0.55 + 0.18 * core + 0.07 * core * core) * (1.0 - skin * 0.55);
 	float T = max(max(tSeam, crack * 0.5), tMol);
-	// the crust: near-black glassy basalt, lumpy
-	float bump = lv_noise(qf * 4.0) * 0.7 + lv_noise(qf * 11.0) * 0.3;
-	vec3 crust = vec3(0.018, 0.017, 0.024) * (0.5 + bump);
-	// dull red heat glowing through where the crust is thin
-	float thin = smoothstep(0.55, 0.85, lv_noise(qf * 1.4 + 20.0));
-	crust += lv_hot(0.2) * thin * 0.2 * (0.4 + heat);
-	// its glassy top mirrors the glowing fume and a little cold sky, broken by the lumps
-	float gl = pow(clamp(lv_noise(qf * 2.5 + 9.0) * 1.3 - 0.2 + 0.3 * bump, 0.0, 1.0), 2.5);
-	crust += (skyCol * 0.5 + vec3(0.1, 0.12, 0.22)) * gl * sheenAmt * 0.7;
-	// the plate edges lifted and lit by the seam below them
-	float halo = exp(-max(e1 - w1, 0.0) / (0.025 + 0.06 * w1 / 0.1));
-	crust += lv_hot(0.45) * halo * 0.45 * (0.5 + heat);
-	crust += lv_hot(0.3) * exp(-max(e2 - w2, 0.0) / 0.03) * open * 0.2;
-	// a dark rim round each breakout, then warm crust beyond it
-	crust += lv_hot(0.3) * smoothstep(th - 0.12, th - 0.01, bo) * 0.25;
-	vec3 c = mix(crust, lv_hot(T), smoothstep(0.0, 0.2, T));
+	vec3 hot3 = lv_hot(0.3);
+	vec3 c = lv_hot(T);
+	// the crust (hidden where the rock glows hot enough): near-black glassy basalt, lumpy
+	if (T < 0.2) {
+		float bump = lv_noise(qf * 4.0) * 0.7 + lv_noise(qf * 11.0) * 0.3;
+		vec3 crust = vec3(0.018, 0.017, 0.024) * (0.5 + bump);
+		// dull red heat glowing through where the crust is thin
+		float thin = smoothstep(0.55, 0.85, lv_noise(qf * 1.4 + 20.0));
+		crust += lv_hot(0.2) * thin * 0.2 * (0.4 + heat);
+		// its glassy top mirrors the glowing fume and a little cold sky, broken by the lumps
+		float gl = pow(clamp(lv_noise(qf * 2.5 + 9.0) * 1.3 - 0.2 + 0.3 * bump, 0.0, 1.0), 2.5);
+		crust += (skyCol * 0.5 + vec3(0.1, 0.12, 0.22)) * gl * sheenAmt * 0.7;
+		// the plate edges lifted and lit by the seam below them
+		float halo = exp(-max(e1 - w1, 0.0) / (0.025 + 0.06 * w1 / 0.1));
+		crust += lv_hot(0.45) * halo * 0.45 * (0.5 + heat);
+		crust += hot3 * exp(-max(e2 - w2, 0.0) / 0.03) * open * 0.2;
+		// a dark rim round each breakout, then warm crust beyond it
+		crust += hot3 * smoothstep(th - 0.12, th - 0.01, bo) * 0.25;
+		c = mix(crust, c, smoothstep(0.0, 0.2, T));
+	}
 	// skin on the breakout: darkened, still glowing red underneath
 	c = mix(c, lv_hot(0.25) * 0.6, molten * skin * 0.5);
 	return vec4(c, T);
@@ -173,6 +184,53 @@ void lv_cam(vec2 uv, out vec3 ro, out vec3 rd)
 	vec3 rt = normalize(cross(vec3(0.0, 1.0, 0.0), fw));
 	vec3 up = cross(fw, rt);
 	rd = normalize(fw * 1.4 + rt * p.x + up * p.y);
+}
+
+vec3 lv_dec(vec3 c)
+{
+	c = min(c, vec3(0.996));
+	return c / (1.0 - c);
+}
+
+// the smooth parts of the field, a quarter size: xy = the slow warp of the flow, z = the
+// breakout field (sampled smoothly, then cut sharp per pixel)
+// @state lvSmooth 0.25
+// @step lv_smoothStep -> lvSmooth
+vec4 lv_smoothStep(vec2 uv)
+{
+	vec3 ro = vec3(0.0, 0.0, 0.0);
+	vec3 rd = vec3(0.0, 0.0, 0.0);
+	lv_cam(uv, ro, rd);
+	// at and above the horizon, hold the horizon's values
+	float d = -ro.y / min(rd.y, -0.004);
+	vec2 q = (ro + rd * d).xz;
+	float t = lv_time();
+	vec2 qf = q + vec2(0.0, t * 2.0);
+	vec2 wq = qf * 0.3;
+	vec2 wo = vec2(lv_noise(wq + vec2(t * 0.3, 0.0)), lv_noise(wq + vec2(5.2, -t * 0.3))) * 1.2 - 0.6;
+	qf += wo;
+	vec2 bq = qf * 0.3 + vec2(3.0, t * 0.2);
+	float bo = lv_noise(bq) * 0.62 + lv_noise(bq * 2.3 + 3.7) * 0.3 + 0.08 * lv_noise(qf * 2.0);
+	// and the heat shimmer's sideways wobble (screen space)
+	vec2 sp = uv * vec2(18.0, 10.0) + vec2(0.0, iTime * 2.5);
+	return vec4(wo, bo, lv_noise(sp) - 0.5);
+}
+
+// the glow of the hot lava, a quarter size, gathered from last frame's picture
+// @state lvBloom 0.25
+// @step lv_bloomStep -> lvBloom
+vec4 lv_bloomStep(vec2 uv)
+{
+	vec2 px = 1.0 / iResolution;
+	vec3 bl = vec3(0.0, 0.0, 0.0);
+	for (int i = 0; i < 8; i++) {
+		float an = float(i) * 0.785 + 0.4;
+		vec2 o = vec2(cos(an), sin(an)) * px * (10.0 + 8.0 * (float(i) - 2.0 * floor(float(i) * 0.5)));
+		bl += max(lv_dec(gen(uv + o).rgb) - vec3(0.6), vec3(0.0));
+	}
+	// and the heat shimmer's upward wobble
+	vec2 sp = uv * vec2(18.0, 10.0) + vec2(0.0, iTime * 2.5);
+	return vec4(bl * 0.06, lv_noise(sp + 7.7) - 0.5);
 }
 
 // the night above: glowing fume low over the field, deep blue night higher up, a few stars
@@ -202,7 +260,7 @@ vec4 generate(vec2 uv)
 	if (rd.y < -0.004) {
 		float d = -ro.y / rd.y;
 		vec3 P = ro + rd * d;
-		vec4 f = lv_field(P.xz, d, haze * 0.5);
+		vec4 f = lv_field(P.xz, d, haze * 0.5, uv);
 		c = f.rgb;
 		vec4 inp = input(uv);
 		c = mix(c, inp.rgb * lv_hot(0.8) * 1.5, inputMix * inp.a * smoothstep(0.3, 0.7, f.w));
@@ -215,12 +273,6 @@ vec4 generate(vec2 uv)
 	// stored compressed (8-bit), decoded in Output
 	c = c / (1.0 + c);
 	return vec4(c, 1.0);
-}
-
-vec3 lv_dec(vec3 c)
-{
-	c = min(c, vec3(0.996));
-	return c / (1.0 - c);
 }
 
 // the embers: rising on the hot air, flickering out; new ones spit from the hottest lava
@@ -250,18 +302,11 @@ vec4 output(vec2 uv)
 	vec2 px = 1.0 / iResolution;
 	float t = iTime;
 	// heat shimmer: the air wobbles, more over the hot ground near the camera
-	vec2 sp = uv * vec2(18.0, 10.0) + vec2(0.0, t * 2.5);
-	vec2 sh = vec2(lv_noise(sp), lv_noise(sp + 7.7)) - 0.5;
+	vec2 sh = vec2(lvSmooth(uv).w, lvBloom(uv).a);
 	uv += sh * px * (1.0 + 6.0 * shimmer) * smoothstep(0.1, 0.9, uv.y);
 	vec3 c = lv_dec(gen(uv).rgb);
 	// glow: the hot lava blooms into the air around it
-	vec3 bl = vec3(0.0);
-	for (int i = 0; i < 8; i++) {
-		float an = float(i) * 0.785 + 0.4;
-		vec2 o = vec2(cos(an), sin(an)) * px * (10.0 + 8.0 * (float(i) - 2.0 * floor(float(i) * 0.5)));
-		bl += max(lv_dec(gen(uv + o).rgb) - vec3(0.6), vec3(0.0));
-	}
-	c += bl * 0.06;
+	c += lvBloom(uv).rgb;
 	c += prev(uv).rgb;
 	c = c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14);
 	vec2 q = uv - 0.5;
