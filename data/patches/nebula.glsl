@@ -19,12 +19,12 @@
 
 // @state nbpos 1x1 full
 // @state gas 0.25
-// @state banks 0.35
-// @state bankWarp 0.35
+// @state banks 0.3
+// @state bankWarp 0.25
 // @step nbAdvance -> nbpos
 // @step nbGas -> gas
-// @step nbBanks -> banks
 // @step nbBankWarp -> bankWarp
+// @step nbBanks -> banks
 
 // @group Nebula
 uniform float flight = 0.5; // @range 0 1 @macro 1 @label "Flight Speed"
@@ -198,8 +198,10 @@ vec4 nbBanks(vec2 uv)
 	vec2 vp = nb_vp(cz);
 	float Rh = 0.35 + 1.2 * clearPath;
 	vec4 o = vec4(0.0);
+	vec4 bw = bankWarp(uv);
 	for (int k = 0; k < 4; k++) {
-		vec3 q = nb_bankQ(s, float(k), cz, cam, vp);
+		vec3 bv = nb_bankV(s, float(k), cz, cam, vp);
+		vec3 q = vec3(nb_warpQ(bv.xy, k == 0 ? bw.x : (k == 1 ? bw.y : (k == 2 ? bw.z : bw.w))), bv.z);
 		float v = nb_broad(q.xy) - 0.7 * smoothstep(Rh * 1.4, Rh * 0.5, q.z);
 		if (k == 0) o.x = v;
 		if (k == 1) o.y = v;
@@ -257,6 +259,9 @@ vec4 generate(vec2 uv)
 		vec3 q = vec3(nb_warpQ(v.xy, k == 0 ? bwp.w : (k == 1 ? bwp.z : (k == 2 ? bwp.y : bwp.x))), v.z);
 		float r = q.z;
 		float nf = nb_fine1(q.xy);
+		// with the fine octave known, the edge octave can only move n by 0.035: past the halo, skip
+		if (nb * 0.8 + nf * 0.2 + 0.035 < th - 0.12)
+			continue;
 		// crisp ragged edges: a fine full-resolution octave right at the threshold
 		vec2 pw = (s * dist / 1.4 + cam) + off;
 		float edgeN = noise(pw * 14.0 + 3.0) - 0.5;
@@ -267,13 +272,14 @@ vec4 generate(vec2 uv)
 		// body: dark textured dust near, glowing gas far (aerial depth)
 		float iso = noise(pw * 4.5 + 9.0);
 		float tex = 0.3 + 0.6 * nf + 0.8 * iso + 0.15 * edgeN;
-		vec3 body = dust * tex * (1.0 + 2.5 * exp(-depthIn / 0.06) * facing * lit);
-		body += gold * 0.12 * exp(-depthIn / 0.05) * facing * lit;
+		float e6 = exp(-depthIn / 0.06);
+		vec3 body = dust * tex * (1.0 + 2.5 * e6 * facing * lit);
+		body += gold * 0.12 * e6 * facing * lit;
 		vec3 gasc = mix(hyd, oxy, smoothstep(0.4, 0.6, nb + 0.3 * (fract(id * 0.37) - 0.5)));
 		float farK = smoothstep(0.68, 1.0, zf) * (1.0 - 0.5 * dustLanes);
 		body = mix(body, gasc * (0.1 + 0.6 * tex * tex) * (0.6 + lit), farK);
 		// the ionised rim: a hot thin skin just inside the edge, and a glow spilling off it
-		float skin = alpha * exp(-depthIn / 0.02);
+		float skin = alpha * e6 * e6 * e6;
 		vec3 add = rimC * skin * facing * lit * (0.9 + 1.6 * nebGlow);
 		float halo = smoothstep(th - 0.12, th, n) * (1.0 - alpha);
 		add += mix(hyd, gold, 0.3) * halo * halo * facing * lit * 0.45 * (0.6 + nebGlow);
