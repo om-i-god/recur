@@ -1,0 +1,26 @@
+{
+  "name": "Origami — Great Flock",
+  "patch": "origami.glsl",
+  "values": {
+    "macro1": 0.35,
+    "macro2": 0.9,
+    "macro3": 0.5,
+    "macro4": 0.56,
+    "macro5": 0.7,
+    "macro6": 0.5,
+    "macro7": 0.85,
+    "macro8": 0.5,
+    "u.lightX": 0.8,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.05,
+    "mod.1.macro5": 0.3,
+    "lfo2.shape": 0,
+    "lfo2.rate": 0.02,
+    "mod.2.macro4": 0.15
+  },
+  "tags": [
+    "paper",
+    "sky",
+    "lfo"
+  ]
+}
