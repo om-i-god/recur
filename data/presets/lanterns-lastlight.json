@@ -1,0 +1,19 @@
+{
+  "name": "Lanterns — Last Light",
+  "patch": "lanterns.glsl",
+  "values": {
+    "macro1": 0.3,
+    "macro2": 0.3,
+    "macro3": 0.7,
+    "macro4": 0.2,
+    "macro5": 0.5,
+    "macro6": 0.25,
+    "macro7": 0.95,
+    "macro8": 0.3
+  },
+  "tags": [
+    "night",
+    "water",
+    "calm"
+  ]
+}

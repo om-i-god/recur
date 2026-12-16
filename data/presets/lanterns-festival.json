@@ -1,0 +1,26 @@
+{
+  "name": "Lanterns — Festival",
+  "patch": "lanterns.glsl",
+  "values": {
+    "macro1": 0.7,
+    "macro2": 0.95,
+    "macro3": 0.5,
+    "macro4": 0.5,
+    "macro5": 0.75,
+    "macro6": 0.5,
+    "macro7": 0.7,
+    "macro8": 0.65,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.03,
+    "mod.1.macro7": 0.25,
+    "lfo2.shape": 0,
+    "lfo2.rate": 0.08,
+    "mod.2.macro5": 0.2
+  },
+  "tags": [
+    "night",
+    "water",
+    "lights",
+    "lfo"
+  ]
+}
