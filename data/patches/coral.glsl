@@ -119,23 +119,30 @@ float cr_top(float fi, float x)
 	return base + s * (0.16 * h * rise + 0.12 * side * side * side) + 0.004 * s * cr_noise(vec2(x * 40.0 / s, fi));
 }
 
-// the reef's top lines never move, so each rank's is worked out once across the frame (and a
-// margin) into a 1024-wide buffer and read back with linear filtering
-// @state crTops 1024x3 full
-// @step cr_tops_fill -> crTops
-vec4 cr_tops_fill(vec2 uv)
+// Lines worked out once along x into a 1024-wide buffer and read back with linear filtering:
+// rows 0-2 = the reef's top lines (they never move, so only once), row 3 = the sun shafts' pattern
+// along their angle from the sun (each tick).
+// @state crLines 1024x4 full
+// @step cr_lines_fill -> crLines
+vec4 cr_lines_fill(vec2 uv)
 {
-	vec4 o = crTops(uv);
+	float row = floor(uv.y * 4.0);
+	if (row > 2.5) {
+		float t = iTime;
+		float ra = (uv.x - 0.5) * 6.2832;
+		return vec4(cr_noise(vec2(ra * 9.0, t * 0.15)) * cr_noise(vec2(ra * 23.0 - t * 0.1, 3.0)), 0.0, 0.0, 1.0);
+	}
+	vec4 o = crLines(uv);
 	if (o.w > 0.5)
 		return o;
 	float asp = iResolution.x / iResolution.y;
-	return vec4(cr_top(floor(uv.y * 3.0), uv.x * (asp + 0.5) - 0.25), 0.0, 0.0, 1.0);
+	return vec4(cr_top(row, uv.x * (asp + 0.5) - 0.25), 0.0, 0.0, 1.0);
 }
 
 float cr_topAt(float fi, float x)
 {
 	float asp = iResolution.x / iResolution.y;
-	return crTops(vec2((x + 0.25) / (asp + 0.5), (fi + 0.5) / 3.0)).r;
+	return crLines(vec2((x + 0.25) / (asp + 0.5), (fi + 0.5) / 4.0)).r;
 }
 
 // the reef mass: merged colonies with dark crevices, lit from above, falling into blue shadow below
@@ -649,17 +656,6 @@ vec4 cr_fill_front(vec2 uv)
 	return cr_pack(r, fog);
 }
 
-// the shafts depend only on their angle from the sun, so their pattern is worked out once a tick
-// along a line of angles and looked up
-// @state crShaft 1024x1 full
-// @step cr_shaft_fill -> crShaft
-vec4 cr_shaft_fill(vec2 uv)
-{
-	float t = iTime;
-	float ra = (uv.x - 0.5) * 6.2832;
-	return vec4(cr_noise(vec2(ra * 9.0, t * 0.15)) * cr_noise(vec2(ra * 23.0 - t * 0.1, 3.0)), 0.0, 0.0, 1.0);
-}
-
 vec4 generate(vec2 uv)
 {
 	float asp = iResolution.x / iResolution.y;
@@ -681,7 +677,7 @@ vec4 generate(vec2 uv)
 	// shafts of sunlight fanning down from the sun
 	vec2 rd = q - sunP;
 	float ra = atan(rd.x, -rd.y);
-	float shaft = crShaft(vec2(ra / 6.2832 + 0.5, 0.5)).r;
+	float shaft = crLines(vec2(ra / 6.2832 + 0.5, 3.5 / 4.0)).r;
 	float sh = smoothstep(0.12, 0.6, shaft) * (0.3 + 1.2 * crShafts) * smoothstep(1.6, 0.2, sd) * smoothstep(0.0, 0.6, q.y + 0.2);
 	vec3 shaftCol = vec3(0.6, 0.95, 1.0) * sh * 0.45;
 	c += shaftCol;
