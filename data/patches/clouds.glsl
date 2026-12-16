@@ -18,7 +18,7 @@
 // 5 sun height, 6 rim light, 7 haze, 8 billow (how puffy the clouds are).
 
 // @state clPos 1x1 full
-// @state cloud 0.3
+// @state cloud 0.25
 // @step clAdvance -> clPos
 // @step clMarch -> cloud
 
@@ -192,8 +192,13 @@ vec4 clMarch(vec2 uv)
 		vec3 p = ro + rd * t;
 		// far above the deck the billows cannot reach: the height field alone will do
 		float d = cl_top(p.xz) - p.y;
-		if (d > -0.5)
-			d = cl_d(p);
+		if (d > -0.5) {
+			// the coarse billow octave first: only if the fine one could still matter is it added
+			float amp = 0.5 + 1.2 * billow;
+			float n1 = cl_noise3(p * 1.3) * 0.65;
+			float hi = d + (n1 + 0.35 - 0.5) * amp;
+			d = hi > -0.15 ? d + (n1 + cl_noise3(p * 3.1 + 5.0) * 0.35 - 0.5) * amp : hi;
+		}
 		if (d > 0.0) {
 			hit = 1.0;
 			break;
@@ -211,7 +216,7 @@ vec4 clMarch(vec2 uv)
 	// 2: pin the surface down
 	float ta = tPrev;
 	float tb = t;
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < 3; i++) {
 		float tm = 0.5 * (ta + tb);
 		if (cl_d(ro + rd * tm) > 0.0)
 			tb = tm;
@@ -228,16 +233,18 @@ vec4 clMarch(vec2 uv)
 	float slope = sun.y / max(length(sun.xz), 0.001);
 	float fwd = pow(max(dot(rd, sun), 0.0), 5.0);
 	float fog = 1.0 - exp(-t * hz);
-	float stepIn = 0.11 + t * 0.008;
+	float stepIn = 0.147 + t * 0.0107;
 	vec3 last = horizon;
 	float topHit = cl_top((ro + rd * t).xz);
 	vec3 zen = mix(shadeC, cl_sky(vec3(0.0, 1.0, 0.0)), 0.35);
-	for (int i = 0; i < 4; i++) {
+	// the sun's light reaching the skin, taken once where the ray meets it (the skin is thin)
+	vec3 ph = ro + rd * (t + stepIn);
+	float occl = max(cl_d(ph + vec3(sdir.x, slope, sdir.y) * 1.2), 0.0) + max(cl_top(ph.xz + sdir * 4.0) - ph.y - slope * 4.0, 0.0);
+	for (int i = 0; i < 3; i++) {
 		vec3 p = ro + rd * t;
 		float d = cl_d(p);
 		dmax = max(dmax, d);
 		float dens = smoothstep(0.0, 0.25, d) * 5.0;
-		float occl = max(cl_d(p + vec3(sdir.x, slope, sdir.y) * 1.2), 0.0) + max(cl_top(p.xz + sdir * 4.0) - p.y - slope * 4.0, 0.0);
 		float lit = exp(-occl * 1.6);
 		float edge = exp(-max(d, 0.0) * 8.0);
 		vec3 col = sunC * lit * (1.0 + rim * 3.0 * edge * (0.2 + 1.6 * fwd)) + vec3(1.0, 0.85, 0.6) * pow(lit, 6.0) * 0.15;
