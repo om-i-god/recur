@@ -26,7 +26,8 @@ command -v ffmpeg >/dev/null 2>&1 || {
 PATCHES=${RECUR_CONTACT_PATCHES:-"default kali warp mirror reaction marble truchet cells plasma tunnel flame julia datamosh slitscan
 pixelsort crt ink hyperspace chrome mandala aurora caustics lightning dunes harmonograph edgeglow vector lattice
 hyperbolic moire dither lavalamp galaxy topo circuit waves thermal life fireworks bokeh horizon frost shatter ribbons halftone ascii rain turing lenia erosion snowflake physarum murmuration smoke liquefy wake
-stainedglass oilslick ferrofluid guilloche cymatics paperlayers soapfilm neonsign plankton silk"}
+stainedglass oilslick ferrofluid guilloche cymatics paperlayers soapfilm neonsign plankton silk
+nebula supernova clouds glowforest coral jellyfish kinetic discoball lasers glassmarbles geode lavaflow origami feathers lanterns"}
 INPUT_PATCHES=${RECUR_CONTACT_INPUT-"mirror datamosh slitscan pixelsort crt edgeglow thermal shatter halftone ascii rain
 liquefy wake"}
 TW=320

@@ -6,7 +6,7 @@ the result with sliders, eight macros and editable patch code. It can also pull 
 into the loop, listen to an OBS audio source so the picture moves with the music, and run living
 simulations (fluids, slime moulds, flocks, crystals, eroding mountains) that keep their own state.
 
-![Recur's 66 patches at their defaults, plus the thirteen input-processing patches fed a test picture](docs/contact.png)
+![Recur's 81 patches at their defaults, plus the thirteen input-processing patches fed a test picture](docs/contact.png)
 
 *Every patch at its default preset; the bottom rows run the input-processing patches on a test picture.*
 
@@ -265,7 +265,7 @@ sleep reconnects when you wake it.
 
 ## Presets
 
-A preset is a whole look: a patch plus every knob, macro and patch-control value. Recur ships 289 of
+A preset is a whole look: a patch plus every knob, macro and patch-control value. Recur ships 349 of
 them, at least four per patch, and every patch's defaults are its first preset. Many of them move
 on their own: their LFO routes are part of the preset (see the MOD page).
 
@@ -360,6 +360,21 @@ wherever the glide has got to.
 | `neonsign` | A neon emblem on a night brick wall (a sunrise over waves, a palm and moon, or an eye), white-hot tubes with coloured glow spilling over the bricks; the gas buzzes and the accent stutters back on. |
 | `plankton` | A night sea from above whose bioluminescent plankton light up wherever the water is stirred: waves break in ragged glowing lace and manta rays glide through, seen only by the light they stir. |
 | `silk` | Huge slow folds of shot satin filling the frame, rippling in a gentle wind, a clean sheen along each fold and the two-tone colour turning as the folds tilt. |
+| `nebula` | A slow flight through a vast emission nebula: dark dust pillars with gold-lit rims part around you onto magenta and teal gas and a blazing young star cluster. |
+| `supernova` | A supernova remnant: a limb-bright shell of fine filaments, oxygen-teal inside to red at the rim, round a pulsing white core; shock waves roll out and set the filaments blazing. |
+| `clouds` | Flying over a sea of cumulus at sunset: gold-lit heads with violet bellies roll away to a hazy horizon under a magenta-to-gold sky and a low sun. |
+| `glowforest` | A bioluminescent forest floor at night: clusters of glowing cyan, green and violet mushrooms lit from inside, pulses running along mycelium threads, spores drifting up between dark trunks. |
+| `coral` | A sunlit reef: a brain coral, staghorn thickets, soft corals and a swaying sea fan in front of a reef fading into blue haze, schools of fish turning together under fanning sun shafts. |
+| `jellyfish` | Translucent glowing jellyfish drifting through deep blue water at three depths: pulsing scalloped bells with rim lights and iridescent comb rows, long rippling tentacles. |
+| `kinetic` | A gallery kinetic sculpture: hundreds of polished brass discs on fine wires rise and fall in travelling waves, tilting so gel-lit reflections sweep across the field. |
+| `discoball` | A big tiled mirror ball spinning in a hazy club: gel spots glint off its tiles, hundreds of flecks sweep the walls and floor and thin beams cross the smoke. |
+| `lasers` | A laser show in haze: razor-sharp fans open and sweep, scanners flick, blades fuse into light sheets and a beam tunnel turns, over a crowd with raised hands. |
+| `glassmarbles` | A macro shot of glass cat's-eye marbles rolling on a glossy table: refraction, softbox highlights, tinted shadows with caustic hot spots, shallow depth of field. |
+| `geode` | A cut geode on velvet: vivid agate bands round a cavity of faceted amethyst points that flash and twinkle as a light orbits over the face. |
+| `lavaflow` | A pahoehoe lava field at night: dark glassy crust plates torn by glowing seams, cracks opening and healing, ropy breakouts oozing forward, heat shimmer and embers. |
+| `origami` | A flock of folded paper cranes in vermilion, gold, rose and teal paper, every facet lit at its own angle, drifting, banking and flapping through a blue sky; near cranes pass large and soft. |
+| `feathers` | A peacock's train in full display: tiers of eye-spot feathers built of fine barbs, the iridescence and a sheen sliding across the fan as it sways in a breeze. |
+| `lanterns` | Hundreds of glowing paper sky lanterns rising at every depth over still water at dusk, under a blue-violet sky with a last band of sunset, mirrored as trembling golden streaks. |
 
 Every patch looks complete without an input. **Input Mix** brings an input into any patch in that
 patch's own way, as its header comment describes (shown through the fringes in `plasma`, sowing growth
