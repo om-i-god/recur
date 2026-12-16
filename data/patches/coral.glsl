@@ -1,10 +1,9 @@
 // Coral: a sunlit coral reef, framed like a reef photograph. One continuous reef rises in three
 // ranks of mounds and ledges, higher toward the sides of the frame and open in the middle onto blue
-// water and pale sand: a big domed brain coral ploughed with meandering grooves, table corals
-// standing out as shelves with sunlit tops and blue shadow beneath, dense staghorn thickets with
-// pale growing tips, fluffy soft corals, a lacy sea fan and anemones, and the reef top crowded with
-// smaller colonies. Tops catch the sun and the rippling caustics, faces fall into blue shade, and
-// with distance the colour drains into the blue. Small schools of fish flit through the open water
+// water and pale sand: a big warm brain coral ridged with fine meandering grooves, dense staghorn
+// thickets with pale growing tips, fluffy soft corals, a lacy sea fan and anemones, and the reef top
+// crowded with smaller colonies. Tops catch the sun and the rippling caustics, faces fall into blue
+// shade, and the back ranks recede into soft hazy blue silhouettes. Small schools of fish flit through the open water
 // in formation, turning together; shafts of sunlight fan down from the bright surface. Everything
 // sways in the surge.
 // The reef sways slowly, so it is worked out into two buffers (the far ranks, the near rank) a third
@@ -142,7 +141,9 @@ vec3 cr_mass(float fi, vec2 q, float top)
 	vec3 c = mix(rock, crust, smoothstep(0.3, 0.7, pv) * 0.55);
 	// polyp grain
 	c *= 0.85 + 0.25 * cr_noise(p * 120.0);
-	c *= (0.25 + 0.95 * diff) * crev;
+	// the hazy back ranks keep only soft relief
+	float relief = fi > 1.5 ? 1.0 : 0.35;
+	c *= mix(0.8, 0.25 + 0.95 * diff, relief) * mix(0.85, crev, relief);
 	// the sunlit top, then blue shadow deeper down the face
 	float lit = exp(-below / (0.18 * s));
 	c *= 0.55 + 0.9 * lit;
@@ -163,78 +164,27 @@ vec4 cr_brain(vec2 p, float hue, float aa, float seed, inout float shade)
 		return vec4(0.0);
 	float nz = sqrt(max(1.0 - e * e, 0.0));
 	vec3 nrm = normalize(vec3(p.x, p.y / 0.78, nz + 0.1));
-	// the grooves: parallel ridges bent into meanders, kept fine however big it is drawn
-	float f = clamp(0.9 / aa, 14.0, 150.0);
-	// maze-like: the contours of a warped noise field, packed tight
-	vec2 wq = p + vec2(cr_noise(p * 4.0 + seed), cr_noise(p * 4.0 - seed)) * 0.25;
-	// the grooves: contours of a warped noise field, each drawn as a narrow valley of even width
-	// (distance to the contour, not the field), between rounded ridges of varying breadth
-	float g0 = cr_noise(wq * 3.0 + seed * 3.0) * 0.7 + cr_noise(wq * 6.5 + seed) * 0.3;
-	float gx = cr_noise((wq + vec2(0.01, 0.0)) * 3.0 + seed * 3.0) * 0.7 + cr_noise((wq + vec2(0.01, 0.0)) * 6.5 + seed) * 0.3;
-	float gy = cr_noise((wq + vec2(0.0, 0.01)) * 3.0 + seed * 3.0) * 0.7 + cr_noise((wq + vec2(0.0, 0.01)) * 6.5 + seed) * 0.3;
-	float gl = max(length(vec2(gx - g0, gy - g0)) / 0.01, 0.2);
-	float N = f * 0.3;
-	float fr = fract(g0 * N);
-	float spacing = 1.0 / (N * gl);
-	float dist = min(fr, 1.0 - fr) * spacing;
-	float across = min(fr, 1.0 - fr) * 2.0;
-	float vw = 0.016;
-	float groove = smoothstep(vw, vw * 0.3, dist) * smoothstep(1.2, 3.0, spacing / aa);
-	float v = sqrt(across);
-	float ridge = 1.0 - groove;
-	vec3 c = cr_colAt(hue, 0.45, 0.0);
+	// the grooves: about twenty parallel ridges across the dome, bent into meanders by a warp of their
+	// phase; each valley is narrow and deep in shadow, each ridge top rounded and catching the sun
+	vec2 wq = p + vec2(cr_noise(p * 3.0 + seed), cr_noise(p * 3.0 - seed)) * 0.12;
+	float bendPh = (cr_noise(wq * 3.2 + seed * 3.0) * 0.7 + cr_noise(wq * 7.0 + seed) * 0.3) * 42.0;
+	float ph = (wq.x * 0.55 + wq.y * 0.83) * 80.0 + bendPh;
+	float r = 0.5 + 0.5 * sin(ph);
+	float fw = abs(dFdx(ph)) + abs(dFdy(ph));
+	float clear = smoothstep(2.6, 1.2, fw);
+	float valley = smoothstep(0.16, 0.0, r) * clear;
+	// each ridge is a rounded bead lit from above: its upper flank bright, its lower flank shaded
+	vec2 gph = vec2(dFdx(ph), dFdy(ph));
+	float side = cos(ph) * dot(gph / max(length(gph), 0.0001), normalize(vec2(-0.4, -0.9)));
+	float crest = clamp(0.6 + 0.5 * side * clear, 0.0, 1.2) * smoothstep(0.0, 0.35, r);
+	// warm brain-coral tones: ochre and olive, a touch of the palette
+	vec3 c = mix(cr_colAt(hue, 0.5, 0.0), vec3(0.88, 0.66, 0.32), 0.65);
 	float diff = clamp(dot(nrm, normalize(vec3(-0.3, 0.85, 0.45))), 0.0, 1.0);
-	vec3 col = mix(c * 0.3, c * (0.65 + 0.35 * v), ridge) * (0.25 + 0.95 * diff);
-	col += mix(c, vec3(1.0), 0.6) * 0.25 * pow(diff, 5.0) * ridge;
+	vec3 col = c * mix(0.75, 0.35 + 0.7 * crest, clear) * (0.3 + 0.9 * diff);
+	col = mix(col, c * vec3(0.25, 0.17, 0.12), valley * 0.85);
+	col += mix(c, vec3(1.0), 0.5) * 0.3 * pow(diff, 3.0) * crest * clear;
 	col *= 0.55 + 0.45 * smoothstep(-0.25, 0.3, p.y);
 	return vec4(col, a);
-}
-
-// table coral: flat plates on a stout stalk, seen a little from above: the top face catches the
-// sun, the lip glows pale, and a blue shadow falls beneath
-vec4 cr_table(vec2 p, float hue, float aa, float seed, float sway, inout float shade)
-{
-	vec3 c = mix(cr_colAt(hue, 0.55, 0.0), vec3(0.75, 0.68, 0.55), 0.2);
-	vec4 res = vec4(0.0);
-	// the stalk
-	float sd = max(abs(p.x + 0.04 * p.y) - 0.13 - 0.08 * max(0.3 - p.y, 0.0), max(-0.3 - p.y, p.y - 0.34));
-	float sa = smoothstep(aa, -aa, sd);
-	res = vec4(c * vec3(0.25, 0.35, 0.55), sa);
-	// up to two tiers of plate
-	for (int k = 0; k < 2; k++) {
-		float fk = float(k);
-		if (fk > 0.5 && cr_hash(vec2(seed, 3.0)) < 0.45)
-			continue;
-		float py = (fk < 0.5 ? 0.32 : 0.52) + 0.015 * sway * sin(iTime * 0.5 + seed * 4.0 + fk);
-		float wdt = (fk < 0.5 ? 1.0 : 0.62) * (0.85 + 0.25 * crGrowth);
-		float px = p.x - (fk < 0.5 ? 0.0 : 0.15);
-		float u = px / wdt;
-		float th = 0.17 * wdt;
-		// a ragged growing edge
-		wdt *= 0.92 + 0.1 * cr_noise(vec2(p.x * 9.0 + seed, fk * 3.0));
-		u = px / wdt;
-		// the top face is a flat ellipse; the front lip a thin band under its near edge
-		float ey = (p.y - py) / th;
-		float face = length(vec2(u, ey));
-		float lipY = py - th * sqrt(max(1.0 - u * u, 0.0));
-		float lip = max(abs(u) - 1.0, max(lipY - 0.07 * (1.0 - 0.5 * u * u) - p.y, p.y - lipY));
-		float fa = smoothstep(1.0 + aa * 4.0, 1.0 - aa * 4.0, face);
-		float la = smoothstep(aa, -aa, lip);
-		// the shadow under the plate, deepest just beneath it
-		float under = py - p.y;
-		shade = max(shade, 0.75 * smoothstep(1.05, 0.7, abs(u)) * smoothstep(0.0, 0.05, under) * smoothstep(0.9, 0.1, under));
-		res.rgb *= 1.0 - 0.7 * smoothstep(1.05, 0.7, abs(u)) * smoothstep(0.0, 0.05, under) * smoothstep(0.6, 0.0, under);
-		vec3 lipCol = mix(c * vec3(0.35, 0.45, 0.7), mix(c, vec3(1.0), 0.6), 0.4);
-		res.rgb = mix(res.rgb, lipCol, la);
-		res.a = max(res.a, la);
-		// the top: fine radial growth lines, brighter toward the growing edge
-		float rad = cr_noise(vec2(u * 14.0, ey * 3.0) + seed) * 0.6 + cr_noise(vec2(u * 40.0, ey * 9.0) + seed) * 0.4;
-		vec3 top = c * (0.8 + 0.25 * rad) * (0.8 + 0.4 * smoothstep(0.5, 1.0, face));
-		top = mix(top, mix(c, vec3(1.0), 0.65), smoothstep(0.85, 1.0, face) * 0.7);
-		res.rgb = mix(res.rgb, top * 1.15, fa);
-		res.a = max(res.a, fa);
-	}
-	return res;
 }
 
 // a staghorn thicket: dozens of upright branching arms crowded into a dome, pale growing tips,
@@ -419,7 +369,7 @@ vec4 cr_feature(float fi, float k)
 	if (fi > 1.5) {
 		return k < 0.5 ? vec4(0.8, 2.0, 0.3, 0.62)
 		     : (k < 1.5 ? vec4(0.97, 3.0, 0.4, 0.7)
-		     : (k < 2.5 ? vec4(0.06, 1.0, 0.22, 0.25)
+		     : (k < 2.5 ? vec4(0.06, 4.0, 0.18, 0.1)
 		     : (k < 3.5 ? vec4(0.63, 4.0, 0.15, 0.78)
 		     : (k < 4.5 ? vec4(0.22, 0.0, 0.2, 0.42)
 		     : vec4(0.43, 5.0, 0.1, 0.02)))));
@@ -427,15 +377,15 @@ vec4 cr_feature(float fi, float k)
 	if (fi > 0.5) {
 		return k < 0.5 ? vec4(0.1, 2.0, 0.2, 0.15)
 		     : (k < 1.5 ? vec4(0.86, 3.0, 0.22, 0.9)
-		     : (k < 2.5 ? vec4(0.33, 1.0, 0.17, 0.3)
-		     : (k < 3.5 ? vec4(0.7, 1.0, 0.13, 0.55)
+		     : (k < 2.5 ? vec4(0.33, 2.0, 0.16, 0.3)
+		     : (k < 3.5 ? vec4(0.7, 4.0, 0.13, 0.55)
 		     : (k < 4.5 ? vec4(0.47, 4.0, 0.1, 0.05)
 		     : vec4(0.57, 0.0, 0.1, 0.38)))));
 	}
 	return k < 0.5 ? vec4(0.53, 2.0, 0.1, 0.62)
 	     : (k < 1.5 ? vec4(0.37, 3.0, 0.11, 0.85)
-	     : (k < 2.5 ? vec4(0.16, 1.0, 0.08, 0.3)
-	     : (k < 3.5 ? vec4(0.72, 1.0, 0.08, 0.1)
+	     : (k < 2.5 ? vec4(0.16, 2.0, 0.1, 0.3)
+	     : (k < 3.5 ? vec4(0.72, 3.0, 0.09, 0.1)
 	     : (k < 4.5 ? vec4(0.26, 4.0, 0.06, 0.95)
 	     : vec4(0.9, 0.0, 0.06, 0.4)))));
 }
@@ -462,6 +412,9 @@ vec4 cr_rank(float fi, vec2 q, float top)
 	// and brain heads, so the reef top is a thicket, not a hill
 	for (int row = 0; row < 2; row++) {
 	float frow = float(row);
+	// the hazy back ranks keep only their skyline
+	if (fi < 1.5 && frow > 0.5)
+		continue;
 	float cw = 0.075 * s;
 	float cc0 = floor((q.x + frow * cw * 0.5) / cw);
 	for (int ci = -1; ci <= 1; ci++) {
@@ -484,7 +437,7 @@ vec4 cr_rank(float fi, vec2 q, float top)
 		float shade = 0.0;
 		vec4 r = kind < 0.45 ? cr_thicket(p * 1.1, hue, paa, cc, sway)
 		       : (kind < 0.65 ? cr_soft(p * 1.2, hue, paa, cc, sway)
-		       : (kind < 0.8 ? cr_fan(p * 1.1, hue, paa, cc, sway) : cr_brain(p * vec2(1.3, 1.6), hue, paa * 1.4, cc, shade)));
+		       : (kind < 0.8 ? cr_fan(p * 1.1, hue, paa, cc, sway) : cr_soft(p * 1.3, hue, paa, cc, sway)));
 		res.rgb *= 1.0 - shade * 0.5;
 		// the lower row is in the face's blue shade
 		r.rgb *= mix(vec3(1.0), vec3(0.55, 0.7, 1.0), frow * 0.5);
@@ -504,7 +457,7 @@ vec4 cr_rank(float fi, vec2 q, float top)
 		if (abs(q.x - cx) > sz * 1.3)
 			continue;
 		float kind = ft.y;
-		float by = cr_top(fi, cx) - (kind < 0.5 ? 0.25 : (kind < 1.5 ? 0.22 : 0.08)) * sz;
+		float by = cr_top(fi, cx) - (kind < 0.5 ? 0.25 : 0.08) * sz;
 		vec2 p = (q - vec2(cx, by)) / sz;
 		if (p.y < -0.6 || p.y > 1.25)
 			continue;
@@ -514,8 +467,6 @@ vec4 cr_rank(float fi, vec2 q, float top)
 		vec4 r;
 		if (kind < 0.5)
 			r = cr_brain(p, ft.w, paa, seed, shade);
-		else if (kind < 1.5)
-			r = cr_table(p, ft.w, paa, seed, sway, shade);
 		else if (kind < 2.5)
 			r = cr_thicket(p, ft.w, paa, seed, sway);
 		else if (kind < 3.5)
@@ -629,8 +580,9 @@ vec4 cr_layers(vec2 uv, float i0, float i1, inout float fogOut)
 		float far = 1.0 - fi / 2.0;
 		// underwater aerial perspective: the water drinks the reds and the colour with distance
 		vec3 col = r.rgb * mix(vec3(1.0), vec3(0.55, 0.85, 1.15), far * 0.65 + 0.12);
-		col = mix(col, vec3(luma(col)), far * 0.45);
-		float rf = clamp(far * 0.72 * fade, 0.0, 0.92);
+		col = mix(col, vec3(luma(col)), far * 0.6);
+		// the back ranks recede into soft blue silhouettes so the near corals stand out
+		float rf = clamp(pow(far, 0.6) * 0.85 * fade, 0.0, 0.94);
 		pre = pre * (1.0 - r.a) + col * r.a;
 		fog = mix(fog, rf, r.a);
 		a = a + r.a * (1.0 - a);
