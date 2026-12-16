@@ -1,0 +1,23 @@
+{
+  "name": "Lasers — Green Tunnel",
+  "patch": "lasers.glsl",
+  "values": {
+    "macro1": 0.6,
+    "macro2": 0.35,
+    "macro3": 0.75,
+    "macro4": 0.12,
+    "macro5": 0.8,
+    "macro6": 1.0,
+    "macro7": 0.2,
+    "macro8": 0.4,
+    "u.afterglow": 0.5,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.05,
+    "mod.1.macro5": 0.2
+  },
+  "tags": [
+    "club",
+    "beams",
+    "lfo"
+  ]
+}

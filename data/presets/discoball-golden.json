@@ -1,0 +1,25 @@
+{
+  "name": "Discoball — Golden Hour",
+  "patch": "discoball.glsl",
+  "values": {
+    "macro1": 0.65,
+    "macro2": 0.3,
+    "macro3": 0.75,
+    "macro4": 0.62,
+    "macro5": 0.7,
+    "macro6": 0.75,
+    "macro7": 0.6,
+    "macro8": 0.75,
+    "u.fleckSize": 0.7,
+    "u.bloom": 0.7,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.04,
+    "mod.1.macro4": 0.12
+  },
+  "tags": [
+    "3d",
+    "club",
+    "warm",
+    "lfo"
+  ]
+}

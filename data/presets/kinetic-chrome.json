@@ -1,0 +1,26 @@
+{
+  "name": "Kinetic — Chrome Gallery",
+  "patch": "kinetic.glsl",
+  "values": {
+    "macro1": 0.6,
+    "macro2": 0.4,
+    "macro3": 0.25,
+    "macro4": 0.35,
+    "macro5": 1.0,
+    "macro6": 0.65,
+    "macro7": 0.8,
+    "macro8": 0.3,
+    "u.camHeight": 0.35,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.03,
+    "mod.1.macro8": 0.25,
+    "lfo2.shape": 1,
+    "lfo2.rate": 0.05,
+    "mod.2.macro4": 0.2
+  },
+  "tags": [
+    "3d",
+    "sculpture",
+    "lfo"
+  ]
+}
