@@ -1,0 +1,21 @@
+{
+  "name": "Supernova — Crab",
+  "patch": "supernova.glsl",
+  "values": {
+    "macro1": 0.35,
+    "macro2": 0.6,
+    "macro3": 0.85,
+    "macro4": 0.62,
+    "macro5": 0.65,
+    "macro6": 0.75,
+    "macro7": 0.7,
+    "macro8": 0.65,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.04,
+    "mod.1.macro3": 0.15
+  },
+  "tags": [
+    "space",
+    "lfo"
+  ]
+}

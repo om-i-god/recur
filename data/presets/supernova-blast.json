@@ -1,0 +1,25 @@
+{
+  "name": "Supernova — Blast Waves",
+  "patch": "supernova.glsl",
+  "values": {
+    "macro1": 0.85,
+    "macro2": 0.9,
+    "macro3": 0.45,
+    "macro4": 0.3,
+    "macro5": 0.4,
+    "macro6": 0.9,
+    "macro7": 0.8,
+    "macro8": 0.7,
+    "zoom": 1.02,
+    "u.afterglow": 0.6,
+    "rotate": 0.004,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.03,
+    "mod.1.macro4": 0.3
+  },
+  "tags": [
+    "space",
+    "moving",
+    "lfo"
+  ]
+}
