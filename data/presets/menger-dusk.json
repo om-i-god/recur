@@ -1,0 +1,24 @@
+{
+  "name": "Menger — Dusk Grid",
+  "patch": "menger.glsl",
+  "values": {
+    "macro1": 0.3,
+    "macro2": 0.7,
+    "macro3": 0.25,
+    "macro4": 0.62,
+    "macro5": 0.5,
+    "macro6": 0.85,
+    "macro7": 0.3,
+    "macro8": 0.5,
+    "lfo2.shape": 0,
+    "lfo2.rate": 0.03,
+    "mod.2.macro4": 0.15
+  },
+  "tags": [
+    "fractal",
+    "3d",
+    "zoom",
+    "warm",
+    "lfo"
+  ]
+}

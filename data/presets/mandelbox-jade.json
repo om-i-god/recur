@@ -1,0 +1,24 @@
+{
+  "name": "Mandelbox — Jade Halls",
+  "patch": "mandelbox.glsl",
+  "values": {
+    "macro1": 0.35,
+    "macro2": 0.5,
+    "macro3": 0.3,
+    "macro4": 0.85,
+    "macro5": 0.6,
+    "macro6": 0.7,
+    "macro7": 0.35,
+    "macro8": 0.5,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.05,
+    "mod.1.macro5": 0.3
+  },
+  "tags": [
+    "fractal",
+    "3d",
+    "flight",
+    "green",
+    "lfo"
+  ]
+}
