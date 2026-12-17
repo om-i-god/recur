@@ -58,6 +58,11 @@ vec2 kl_cdiv(vec2 p, vec2 q) { return vec2(p.x * q.x + p.y * q.y, p.y * q.x - p.
 vec4 kl_maskit(vec2 z, vec2 hp, vec2 q, float a, float b, float maxIt)
 {
 	float f = b < 0.0 ? -1.0 : 1.0;
+	// loop constants: the slant of the period strip and Jos Leys's separation line
+	float slant = f * b / a;
+	float sepB = f * (2.0 * a - 1.95) * 0.25;
+	float sepC = -(7.2 - (1.95 - a) * 15.0);
+	vec2 shift = vec2(-b, a);
 	vec2 lz = z + vec2(1.0, 0.0);
 	vec2 llz = z - vec2(1.0, 0.0);
 	float n = 0.0;
@@ -67,18 +72,20 @@ vec4 kl_maskit(vec2 z, vec2 hp, vec2 q, float a, float b, float maxIt)
 		if (float(i) >= maxIt)
 			break;
 		// wrap into the period strip -1..1 (slanted by the twist): a translation
-		z.x = z.x + f * b / a * z.y;
-		z.x = z.x - 2.0 * floor((z.x + 1.0) * 0.5);
-		z.x = z.x - f * b / a * z.y;
+		float xs = z.x + slant * z.y;
+		xs -= 2.0 * floor((xs + 1.0) * 0.5);
+		z.x = xs - slant * z.y;
 		// above the separation line: the half-turn about (-b/2, a/2)
-		if (z.y >= a * 0.5 + f * (2.0 * a - 1.95) / 4.0 * sign(z.x + b * 0.5) * (1.0 - exp(-(7.2 - (1.95 - a) * 15.0) * abs(z.x + b * 0.5)))) {
-			z = vec2(-b, a) - z;
+		float u = z.x + b * 0.5;
+		if (z.y >= a * 0.5 + sepB * sign(u) * (1.0 - exp(sepC * abs(u)))) {
+			z = shift - z;
 			hp = -hp;
 		}
-		// transA: g' = -1/z^2, g''/g' = -2/z
-		q -= 2.0 * kl_cdiv(hp, z);
-		hp = -kl_cdiv(hp, kl_cmul(z, z));
-		z = kl_transA(z, a, b);
+		// transA(z) = 1/z + (-b + ia): g' = -1/z^2, g''/g' = -2/z
+		vec2 inv = vec2(z.x, -z.y) / dot(z, z);
+		q -= 2.0 * kl_cmul(hp, inv);
+		hp = -kl_cmul(hp, kl_cmul(inv, inv));
+		z = inv + shift;
 		n += 1.0;
 		if (dot(z - llz, z - llz) < 1e-9) {
 			settled = 1.0;
@@ -88,9 +95,6 @@ vec4 kl_maskit(vec2 z, vec2 hp, vec2 q, float a, float b, float maxIt)
 			esc = 1.0;
 			break;
 		}
-		// the round tiles of the settled component (exact for the Apollonian group, a = 2): stop there
-		// and light them as pearls too
-
 		llz = lz;
 		lz = z;
 	}
@@ -251,12 +255,12 @@ vec3 kl_bloom(vec2 uv)
 {
 	vec2 t = vec2(1.0 / kl_aspect(), 1.0) * 0.018;
 	vec3 b = vec3(0.0, 0.0, 0.0);
-	for (int i = 0; i < 8; i++) {
-		float ang = float(i) * 0.7854 + 0.39;
-		vec2 d = vec2(cos(ang), sin(ang)) * t;
-		b += gen(uv + d).rgb + 0.6 * gen(uv + d * 2.6).rgb;
-	}
-	b /= 12.8;
+	// eight taps on a ring between the two radii the glow spans (directions as constants: no trig)
+	b += gen(uv + vec2(0.924, 0.383) * t * 1.8).rgb + gen(uv + vec2(-0.383, 0.924) * t * 1.8).rgb;
+	b += gen(uv + vec2(-0.924, -0.383) * t * 1.8).rgb + gen(uv + vec2(0.383, -0.924) * t * 1.8).rgb;
+	b += gen(uv + vec2(0.383, 0.924) * t).rgb + gen(uv + vec2(-0.924, 0.383) * t).rgb;
+	b += gen(uv + vec2(-0.383, -0.924) * t).rgb + gen(uv + vec2(0.924, -0.383) * t).rgb;
+	b /= 8.0;
 	return max(b - vec3(0.3, 0.3, 0.3), vec3(0.0, 0.0, 0.0));
 }
 
@@ -265,7 +269,8 @@ vec4 feedback(vec2 uv)
 	vec3 c = gen(uv).rgb + kl_bloom(uv) * mix(0.25, 0.9, laceGlow);
 	vec2 p = rot(uv - 0.5, rotate * afterDrift) / pow(zoom, afterDrift) + 0.5;
 	vec3 ghost = prev(p).rgb * (decay - 0.35);
-	ghost = hue_rotate(ghost, hueShift * 0.5);
+	if (hueShift != 0.0)
+		ghost = hue_rotate(ghost, hueShift * 0.5);
 	return vec4(max(c, ghost), 1.0);
 }
 
