@@ -1,0 +1,24 @@
+{
+  "name": "Tesseract — 24-Cell Bloom",
+  "patch": "tesseract.glsl",
+  "values": {
+    "macro1": 0.6,
+    "macro2": 0.5,
+    "macro3": 0.3,
+    "macro4": 0.3,
+    "macro5": 0.8,
+    "macro6": 0.5,
+    "macro7": 0.7,
+    "macro8": 0.4,
+    "u.shape": 2,
+    "lfo1.shape": 1,
+    "lfo1.rate": 0.03,
+    "mod.1.macro4": 0.15
+  },
+  "tags": [
+    "math",
+    "3d",
+    "geometry",
+    "moving"
+  ]
+}

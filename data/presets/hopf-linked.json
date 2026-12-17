@@ -1,0 +1,21 @@
+{
+  "name": "Hopf — Linked Rings",
+  "patch": "hopf.glsl",
+  "values": {
+    "macro1": 0.3,
+    "macro2": 0.05,
+    "macro3": 0.25,
+    "macro4": 0.8,
+    "macro5": 0.85,
+    "macro6": 0.5,
+    "macro7": 0.8,
+    "macro8": 0.25,
+    "u.tori": 3,
+    "u.beads": 0.9
+  },
+  "tags": [
+    "math",
+    "3d",
+    "calm"
+  ]
+}
