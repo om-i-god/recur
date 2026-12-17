@@ -5,8 +5,9 @@
 // to sea-green as the surface curves away, a crisp white highlight and a fresnel rim; the gaps fall
 // into soft occlusion and the far spheres melt into a luminous coloured haze. The camera drifts
 // slowly through the packing, turning as it goes.
-// The packing is ray-marched into a half-size buffer and Generate scales it up; the feedback buffer
-// keeps a soft bloom of the highlights that trails as the camera drifts; Output lays it over.
+// The packing is ray-marched into a buffer at 0.6 of the render size, half of it each frame, and
+// Generate scales it up; the feedback buffer keeps a soft bloom of the highlights that trails as
+// the camera drifts; Output lays it over.
 // Core controls: Zoom / Rotate push and twist the bloom, Decay sets how long it trails, Hue Shift
 // turns the nacre's colours, Input Mix shows the input mirrored in the beads.
 // Macros: 1 drift speed, 2 packing (how tightly the spheres nest), 3 turn, 4 palette, 5 pearl >
@@ -35,13 +36,13 @@ float ap_s()
 // the packing: fold space into a cube cell, invert it in a sphere, repeat. x = distance,
 // y = orbit trap (how close the orbit came to the cell's centre), z = to a cell plane, w = how far
 // it was shrunk (which generation of the packing the surface belongs to)
-vec4 ap_map(vec3 p)
+vec4 ap_map(vec3 p, float depth)
 {
 	float s = ap_s();
 	float scale = 1.0;
 	vec4 trap = vec4(1000.0);
 	for (int i = 0; i < 8; i++) {
-		if (float(i) >= apDepth)
+		if (float(i) >= depth)
 			break;
 		p = -1.0 + 2.0 * fract(0.5 * p + 0.5);
 		float r2 = dot(p, p);
@@ -61,10 +62,10 @@ vec3 ap_haze(vec3 rd)
 	return mix(a, b, smoothstep(-0.6, 0.8, rd.y));
 }
 
-// The packing is ray-marched into a half-size buffer (a full-size march costs too much) once per
-// frame (a slow frame's second tick keeps it: w holds the frame it was drawn in), and Generate
-// scales it up with a little sharpening.
-// @state apScene 0.5 full
+// The packing is ray-marched into a buffer at 0.6 of the render size (a full-size march every
+// frame costs too much), each texel at most once per frame (a slow frame's second tick keeps it:
+// w holds the frame it was drawn in), and Generate scales it up with a little sharpening.
+// @state apScene 0.6 full
 // @step ap_render -> apScene
 vec3 ap_shade(vec2 uv)
 {
@@ -84,10 +85,13 @@ vec3 ap_shade(vec2 uv)
 	float t = 0.01;
 	float hit = 0.0;
 	vec4 m = vec4(0.0);
-	float tmax = 12.0;
-	for (int i = 0; i < 110; i++) {
-		m = ap_map(ro + rd * t);
-		if (m.x < 0.0007 * t) {
+	// stop where the haze has swallowed everything (far plates and all)
+	float hk = 0.004 + 0.04 * apHaze;
+	float tmax = min(12.0, sqrt(2.8 / hk));
+	for (int i = 0; i < 80; i++) {
+		// far away the finest generation is lost in the haze anyway: skip it there
+		m = ap_map(ro + rd * t, apDepth - step(4.5, t));
+		if (m.x < 0.0011 * t) {
 			hit = 1.0;
 			break;
 		}
@@ -100,10 +104,11 @@ vec3 ap_shade(vec2 uv)
 	if (hit > 0.5) {
 		vec3 p = ro + rd * t;
 		float e = 0.0004 * t;
-		vec3 n = normalize(vec3(1.0, -1.0, -1.0) * ap_map(p + vec3(e, -e, -e)).x
-			+ vec3(-1.0, -1.0, 1.0) * ap_map(p + vec3(-e, -e, e)).x
-			+ vec3(-1.0, 1.0, -1.0) * ap_map(p + vec3(-e, e, -e)).x
-			+ vec3(1.0, 1.0, 1.0) * ap_map(p + vec3(e, e, e)).x);
+		float dd = apDepth - step(4.5, t);
+		vec3 n = normalize(vec3(1.0, -1.0, -1.0) * ap_map(p + vec3(e, -e, -e), dd).x
+			+ vec3(-1.0, -1.0, 1.0) * ap_map(p + vec3(-e, -e, e), dd).x
+			+ vec3(-1.0, 1.0, -1.0) * ap_map(p + vec3(-e, e, -e), dd).x
+			+ vec3(1.0, 1.0, 1.0) * ap_map(p + vec3(e, e, e), dd).x);
 		float ct = clamp(-dot(n, rd), 0.0, 1.0);
 		// the body: a milky colour that differs from bead to bead (from the orbit trap)
 		float tv = clamp(m.y, 0.0, 1.0);
@@ -133,7 +138,7 @@ vec3 ap_shade(vec2 uv)
 			vec4 inp = input(clamp(vec2(0.5) + refl.xy * vec2(0.5, -0.5), 0.0, 1.0));
 			c = mix(c, inp.rgb * (0.4 + body * 0.6), inputMix * inp.a * (0.3 + 0.7 * fres));
 		}
-		float fd = 1.0 - exp(-t * t * (0.003 + 0.04 * apHaze));
+		float fd = 1.0 - exp(-t * t * hk);
 		col = mix(c, haze, fd);
 	}
 	return col;
@@ -142,7 +147,11 @@ vec3 ap_shade(vec2 uv)
 vec4 ap_render(vec2 uv)
 {
 	vec4 old = apScene(uv);
-	if (abs(old.w - (iFrame + 1.0)) < 0.5)
+	// half the 16-texel tiles (a checkerboard) are redrawn each frame, the other half the next:
+	// the camera drifts far less than a texel in a frame, so the tiles never show
+	vec2 tile = floor(uv * apSceneSize / 16.0);
+	float due = abs(fract((tile.x + tile.y + iFrame) * 0.5)) < 0.25 ? 1.0 : 0.0;
+	if (old.w > 0.5 && (due < 0.5 || abs(old.w - (iFrame + 1.0)) < 0.5))
 		return old;
 	return vec4(ap_shade(uv), iFrame + 1.0);
 }
