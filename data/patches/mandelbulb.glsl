@@ -108,31 +108,41 @@ vec2 mb_sphere(vec3 ro, vec3 rd)
 	return vec2(max(-b - h, 0.0), -b + h);
 }
 
-// coarse march at half resolution: .x hit distance (-1 = miss)
+// coarse march: .x where the ray's cone first touches the bulb (a safe restart for every pixel it
+// covers), .y where it then reaches it (-1 = misses)
 vec4 mb_coarse(vec2 uv)
 {
+	// half the texels (a checkerboard, alternating) are refreshed each frame, and only once per
+	// frame (.z keeps the frame it was refreshed in): the camera moves slowly and every pixel
+	// restarts a little short of the surface anyway
+	vec4 old = mbHit(uv);
+	vec2 cell = floor(uv * mbHitSize);
+	if (iFrame > 2.0 && (old.z == iFrame || mod(cell.x + cell.y + iFrame, 2.0) > 0.5))
+		return old;
 	vec3 eye = mb_eye();
 	vec3 rd = mb_ray(uv, eye);
 	vec2 se = mb_sphere(eye, rd);
 	if (se.y < 0.0)
-		return vec4(-1.0, 0.0, 0.0, 1.0);
+		return vec4(-1.0, -1.0, iFrame, 1.0);
 	vec4 pw = mb_morph();
 	float t = se.x;
-	float hit = -1.0;
-	float halo = 0.0;
+	float tc = -1.0;
+	float th = -1.0;
 	float px = 2.0 / mbHitSize.y;
 	vec4 tr;
 	for (int i = 0; i < 64; i++) {
 		float d = mb_de(eye + rd * t, pw, 4.0, tr);
-		if (d < px * t * 0.8) {
-			hit = t;
+		if (tc < 0.0 && d < px * t)
+			tc = t;
+		if (d < px * t * 0.25) {
+			th = t;
 			break;
 		}
 		t += d * 0.95;
 		if (t > se.y)
 			break;
 	}
-	return vec4(hit, 0.0, 0.0, 1.0);
+	return vec4(tc, th, iFrame, 1.0);
 }
 
 vec3 mb_pal(float x)
@@ -189,20 +199,45 @@ vec4 generate(vec2 uv)
 
 	vec4 pw = mb_morph();
 	float pxs = 1.0 / iResolution.y;
-	float t = max(t0 * 0.99, se.x);
+	// inside the surface's face (all four neighbours reached it at nearly one distance) the march
+	// restarts right at it; near the silhouette, where the cones first touched
+	float thMin = min(min(h00.y, h10.y), min(h01.y, h11.y));
+	float thMax = max(max(h00.y, h10.y), max(h01.y, h11.y));
+	bool onFace = thMin > 0.0 && thMax < thMin * 1.02;
+	float t = max(onFace ? thMin * 0.995 : t0 * 0.985, se.x);
 	float hit = -1.0;
 	vec4 tr;
 	float dh = 0.0;
-	for (int i = 0; i < 20; i++) {
+	// grazing rays near the silhouette take many small steps: let them, and if one runs out of
+	// steps, keep the closest approach when it came within a pixel and a half (thin tendrils)
+	float best = 1e5;
+	float tBest = t;
+	vec4 trBest = vec4(1.0, 1.0, 1.0, 1.0);
+	float dBest = 0.0;
+	float tFar = (thMax > 0.0 ? thMax : t0) * 1.04;
+	for (int i = 0; i < 24; i++) {
 		float d = mb_de(eye + rd * t, pw, 6.0, tr);
 		dh = d;
 		if (d < pxs * t * 0.7) {
 			hit = t;
 			break;
 		}
+		if (d / t < best) {
+			best = d / t;
+			tBest = t;
+			trBest = tr;
+			dBest = d;
+		}
 		t += d * 0.9;
-		if (t > se.y)
+		// past every surface the neighbours found and pulling away: open space
+		if (t > se.y || (t > tFar && d > pxs * t * 4.0))
 			break;
+	}
+	if (hit < 0.0 && best < pxs * 1.5) {
+		hit = tBest;
+		t = tBest;
+		tr = trBest;
+		dh = dBest;
 	}
 	if (hit < 0.0)
 		return vec4(bg, 1.0);
