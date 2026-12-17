@@ -1,0 +1,24 @@
+{
+  "name": "Quaternion Julia — Glass",
+  "patch": "quatjulia.glsl",
+  "values": {
+    "macro1": 0.75,
+    "macro2": 0.7,
+    "macro3": 0.5,
+    "macro4": 0.8,
+    "macro5": 0.0,
+    "macro6": 0.85,
+    "macro7": 0.5,
+    "macro8": 0.5,
+    "u.qjBgHue": 0.55,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.04,
+    "mod.1.macro4": 0.25
+  },
+  "tags": [
+    "fractal",
+    "3d",
+    "moving",
+    "lfo"
+  ]
+}
