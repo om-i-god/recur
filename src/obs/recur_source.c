@@ -51,9 +51,12 @@
 /* UI task health, shared by all Recur sources: a host without a UI task handler (libobs logs an error
  * and leaks each task) is detected once; settings writes are then skipped until a task does run. */
 static volatile long rc_ui_ran, rc_ui_missing;
+/* settings copies taken on the UI thread, counted: a token done at epoch e is in every copy from e on */
+static volatile long rc_snap_epoch;
 static volatile long rc_timer_logged; /* 1 once the timing method is logged, 2 once the CPU fallback is */
 
-/* Shared by a source and one queued settings task: set once the task has written its values. Each
+/* Shared by a source and one queued settings task: `done` is set once the task has written its values,
+ * to the epoch of the first settings copy that holds them (rc_tok_done). Each
  * holder drops its reference; the last frees it, so neither outliving the other matters. */
 typedef struct rc_token {
 	volatile long refs, done;
@@ -246,6 +249,16 @@ typedef struct recur_source {
 	float sim_seed;    /* iSeed */
 	double forced_dt;  /* RECUR_SIM_DT (host tests): every step takes this frame time; 0 = real time */
 	volatile long sim_ticks, sim_frames, sim_states; /* since the last clear (recur_state) */
+	/* settings, as the video thread sees them. OBS runs a video source's update on its video thread while
+	 * the UI thread writes the same settings (the dock, presets, the properties dialog's Cancel), and libobs
+	 * has no lock for them: walking them there while an item is freed aborted OBS. So the video thread never
+	 * reads them: its update asks the UI thread for a copy (snap_queued) and the next tick applies it. */
+	obs_data_t *snap_next;   /* state_mutex: the latest copy, not applied yet */
+	long snap_next_epoch;
+	obs_data_t *snap_cur;    /* video thread: the copy last applied */
+	long settle_epoch;       /* the epoch of the settings being applied: tokens done by then count */
+	volatile long snap_queued;
+	uint64_t snap_queued_ns;
 	/* published by tick (state_mutex) */
 	rc_valueset pub_bend;
 	float pub_kick;
@@ -835,7 +848,7 @@ static void rc_settings_task_run(void *param)
 		obs_source_release(s);
 	}
 	if (t->tok) {
-		os_atomic_set_long(&t->tok->done, 1);
+		os_atomic_set_long(&t->tok->done, os_atomic_load_long(&rc_snap_epoch) + 1);
 		rc_token_release(t->tok);
 	}
 	rc_settings_task_free(t);
@@ -880,10 +893,17 @@ static void rc_queue_settings(recur_source *f, const char *code, const char *err
 	rc_queue_task(f, t);
 }
 
-/* drops a pending value once its task has written it (lock held by the caller) */
-static void rc_settle_pending(char **pending, rc_token **tok)
+/* a token's task has run and the settings being applied (of `epoch`) hold what it wrote */
+static int rc_tok_done(rc_token *t, long epoch)
 {
-	if (*tok && os_atomic_load_long(&(*tok)->done)) {
+	long d = t ? os_atomic_load_long(&t->done) : 0;
+	return d && d <= epoch;
+}
+
+/* drops a pending value once its task has written it (lock held by the caller) */
+static void rc_settle_pending(char **pending, rc_token **tok, long epoch)
+{
+	if (*tok && rc_tok_done(*tok, epoch)) {
 		bfree(*pending);
 		*pending = NULL;
 		rc_token_release(*tok);
@@ -914,11 +934,11 @@ static void rc_drop_edit_pending(recur_source *f)
 /* settles the pending writes whose tasks have run (state_mutex held) */
 static void rc_settle_all(recur_source *f)
 {
-	if (f->code_tok && os_atomic_load_long(&f->code_tok->done))
+	if (f->code_tok && rc_tok_done(f->code_tok, f->settle_epoch))
 		rc_drop_code_pending(f);
-	if (f->edit_tok && os_atomic_load_long(&f->edit_tok->done))
+	if (f->edit_tok && rc_tok_done(f->edit_tok, f->settle_epoch))
 		rc_drop_edit_pending(f);
-	rc_settle_pending(&f->preset_pending, &f->preset_tok);
+	rc_settle_pending(&f->preset_pending, &f->preset_tok, f->settle_epoch);
 }
 
 static void rc_set_error(recur_source *f, const char *err)
@@ -1598,9 +1618,122 @@ static int rc_preset_apply(recur_source *f, const char *id, int adopt, int insta
 
 /* Runs on the video thread (OBS defers video sources' updates to the tick) and once from create. It
  * only reads settings; every write goes through rc_queue_settings. */
+/* A copy of the settings with their defaults (UI thread). Objects and arrays are shared, not copied:
+ * Recur keeps none. */
+static obs_data_t *rc_settings_copy(obs_data_t *st)
+{
+	obs_data_t *d = obs_data_create();
+	for (obs_data_item_t *it = obs_data_first(st); it; obs_data_item_next(&it)) {
+		const char *k = obs_data_item_get_name(it);
+		const int u = obs_data_item_has_user_value(it), df = obs_data_item_has_default_value(it);
+		switch (obs_data_item_gettype(it)) {
+		case OBS_DATA_STRING:
+			if (df)
+				obs_data_set_default_string(d, k, obs_data_item_get_default_string(it));
+			if (u)
+				obs_data_set_string(d, k, obs_data_item_get_string(it));
+			break;
+		case OBS_DATA_NUMBER:
+			if (obs_data_item_numtype(it) == OBS_DATA_NUM_INT) {
+				if (df)
+					obs_data_set_default_int(d, k, obs_data_item_get_default_int(it));
+				if (u)
+					obs_data_set_int(d, k, obs_data_item_get_int(it));
+			} else {
+				if (df)
+					obs_data_set_default_double(d, k, obs_data_item_get_default_double(it));
+				if (u)
+					obs_data_set_double(d, k, obs_data_item_get_double(it));
+			}
+			break;
+		case OBS_DATA_BOOLEAN:
+			if (df)
+				obs_data_set_default_bool(d, k, obs_data_item_get_default_bool(it));
+			if (u)
+				obs_data_set_bool(d, k, obs_data_item_get_bool(it));
+			break;
+		case OBS_DATA_OBJECT: {
+			obs_data_t *o = df ? obs_data_item_get_default_obj(it) : NULL;
+			if (o)
+				obs_data_set_default_obj(d, k, o);
+			obs_data_release(o);
+			o = u ? obs_data_item_get_obj(it) : NULL;
+			if (o)
+				obs_data_set_obj(d, k, o);
+			obs_data_release(o);
+			break;
+		}
+		case OBS_DATA_ARRAY: {
+			obs_data_array_t *a = df ? obs_data_item_get_default_array(it) : NULL;
+			if (a)
+				obs_data_set_default_array(d, k, a);
+			obs_data_array_release(a);
+			a = u ? obs_data_item_get_array(it) : NULL;
+			if (a)
+				obs_data_set_array(d, k, a);
+			obs_data_array_release(a);
+			break;
+		}
+		default:
+			break;
+		}
+	}
+	return d;
+}
+
+/* no UI task has ever run and one waited too long: the host has no UI task handler */
+static int rc_ui_gone(void)
+{
+	return os_atomic_load_long(&rc_ui_missing) && !os_atomic_load_long(&rc_ui_ran);
+}
+
+/* UI thread: copies the settings for the video thread's next tick */
+static void rc_snap_task_run(void *param)
+{
+	obs_weak_source_t *w = param;
+	obs_source_t *s = obs_weak_source_get_source(w);
+	obs_weak_source_release(w);
+	os_atomic_set_long(&rc_ui_ran, 1);
+	if (!s)
+		return;
+	recur_source *f = obs_obj_get_data(s);
+	if (f) {
+		os_atomic_set_long(&f->snap_queued, 0); /* a write after this copy asks again */
+		obs_data_t *st = obs_source_get_settings(s);
+		obs_data_t *copy = rc_settings_copy(st);
+		obs_data_release(st);
+		long e = os_atomic_inc_long(&rc_snap_epoch);
+		pthread_mutex_lock(&f->state_mutex);
+		obs_data_release(f->snap_next);
+		f->snap_next = copy;
+		f->snap_next_epoch = e;
+		pthread_mutex_unlock(&f->state_mutex);
+	}
+	obs_source_release(s);
+}
+
+static void rc_apply_settings(recur_source *f, obs_data_t *st, long epoch);
+
+/* OBS calls this on the video thread for a running source (and on the creating thread from create).
+ * The video thread does not read the settings (see snap_next): it asks the UI thread for a copy. */
 static void rc_update(void *data, obs_data_t *st)
 {
 	recur_source *f = data;
+	if (obs_in_task_thread(OBS_TASK_GRAPHICS) && !rc_ui_gone()) {
+		if (!os_atomic_set_long(&f->snap_queued, 1)) {
+			f->snap_queued_ns = os_gettime_ns();
+			obs_queue_task(OBS_TASK_UI, rc_snap_task_run, obs_source_get_weak_source(f->self), false);
+		}
+		return;
+	}
+	rc_apply_settings(f, st, LONG_MAX);
+}
+
+/* applies settings: a UI-thread copy of `epoch` on the video thread, or the settings themselves (LONG_MAX)
+ * where nothing else writes them meanwhile (create, a host with no UI thread) */
+static void rc_apply_settings(recur_source *f, obs_data_t *st, long epoch)
+{
+	f->settle_epoch = epoch;
 	f->morph_s = obs_data_get_double(st, "morph");
 
 	/* presets: a changed `preset` is applied; revert re-applies the selected one at once */
@@ -1739,7 +1872,7 @@ static void rc_update(void *data, obs_data_t *st)
 	rc_valueset_free(&edit);
 
 	pthread_mutex_lock(&f->input_mutex);
-	rc_settle_pending(&f->input_pending, &f->input_tok);
+	rc_settle_pending(&f->input_pending, &f->input_tok, f->settle_epoch);
 	const char *in = f->input_pending ? f->input_pending : obs_data_get_string(st, "input_source");
 	if (!f->input_name || strcmp(f->input_name, in) != 0) {
 		bfree(f->input_name);
@@ -2584,6 +2717,7 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 	f->creating = 1;
 	rc_update(f, settings);
 	f->creating = 0;
+	f->snap_cur = rc_settings_copy(settings);
 	signal_handler_connect(obs_get_signal_handler(), "source_rename", rc_on_rename, f);
 	proc_handler_t *ph = obs_source_get_proc_handler(source);
 	proc_handler_add(ph, "void recur_state(out string json)", rc_proc_state, f);
@@ -2662,6 +2796,8 @@ static void rc_destroy(void *data)
 	rc_valueset_free(&f->vals_pending);
 	rc_valueset_free(&f->edit_pending);
 	rc_token_release(f->edit_tok);
+	obs_data_release(f->snap_next);
+	obs_data_release(f->snap_cur);
 	rc_valueset_free(&f->pub_bend);
 	for (size_t i = 0; i < f->pad_nlast; i++) {
 		bfree(f->pad_last[i].patch);
@@ -2947,6 +3083,27 @@ static void rc_publish(recur_source *f)
 static void rc_tick(void *data, float seconds)
 {
 	recur_source *f = data;
+	/* the settings copy the last update asked the UI thread for */
+	pthread_mutex_lock(&f->state_mutex);
+	obs_data_t *snap = f->snap_next;
+	long snap_epoch = f->snap_next_epoch;
+	f->snap_next = NULL;
+	pthread_mutex_unlock(&f->state_mutex);
+	if (snap) {
+		rc_apply_settings(f, snap, snap_epoch);
+		obs_data_release(f->snap_cur);
+		f->snap_cur = snap;
+	} else if (os_atomic_load_long(&f->snap_queued) && !os_atomic_load_long(&rc_ui_ran) &&
+		   os_gettime_ns() - f->snap_queued_ns > RC_UI_WAIT_NS) {
+		/* no UI thread runs tasks: the settings rule, read here */
+		if (!os_atomic_set_long(&rc_ui_missing, 1))
+			blog(LOG_WARNING, "[recur] no UI task handler: settings are read on the video thread");
+		os_atomic_set_long(&f->snap_queued, 0);
+		obs_data_t *st = obs_source_get_settings(f->self);
+		rc_apply_settings(f, st, LONG_MAX);
+		obs_data_release(f->snap_cur);
+		f->snap_cur = st;
+	}
 	if (f->res == RC_RES_CANVAS)
 		rc_compute_size(f);
 	f->time += seconds;
@@ -2958,9 +3115,8 @@ static void rc_tick(void *data, float seconds)
 	if (f->code_want && f->code_seen && strcmp(f->code_want, f->code_seen) != 0 &&
 	    f->time - f->code_time >= RC_COMPILE_REST_S) {
 		rc_compile_wanted(f);
-		obs_data_t *st = obs_source_get_settings(f->self);
-		rc_read_values(f, st);
-		obs_data_release(st);
+		if (f->snap_cur)
+			rc_read_values(f, f->snap_cur);
 		rc_panel_sync(f);
 	}
 	/* a changed error text is shown once the code has rested */

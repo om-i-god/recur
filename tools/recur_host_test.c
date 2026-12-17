@@ -4,7 +4,7 @@
  *   recur_host_test <recur.plugin | recur.dll> <out_dir> [case]
  * Cases (all, in order, when none is given): default_runs broken_code broken_from_start resize input_late
  * uniforms_exposed uniform_kinds input_used input_removed input_renamed alpha_mode input_cycle all_patches dark_input
- * presets_apply preset_edited morph_same_patch morph_retarget preset_save legacy_scene preset_cancel lfo_routes pad_bends
+ * presets_apply preset_edited morph_same_patch morph_retarget preset_save legacy_scene preset_cancel settings_race lfo_routes pad_bends
  * sim_engine audio_react sim_stability live_presets.
  * Each prints
  * "PASS <case>" or "FAIL <case>: why"; exits non-zero on any FAIL. Snapped frames go to <out_dir> as .ppm files.
@@ -415,6 +415,10 @@ static void case_broken_code(void)
 	obs_source_update(src, s); /* OBS applies video sources' updates on its next video tick */
 	obs_data_release(s);
 	free(broken);
+	/* the video thread applies a copy of the settings the UI thread takes: let that copy happen (the
+	 * compile waits for the code to rest, so no error is written yet) */
+	frame f0 = run_frames(src, 3);
+	frame_free(&f0);
 	/* settings are written on the UI thread only: held UI tasks leave last_error untouched */
 	ui_hold = 1;
 	int blank = 0;
@@ -2702,6 +2706,70 @@ static void case_pad_bends(void)
 
 /* the properties dialog's Cancel replays the settings from before it opened (clear + update): edits
  * made before then survive, through a chain of preset changes, from a preset and from "(custom)" */
+/* The UI thread rewrites the settings (presets with routes, knob writes, a dialog's Cancel) as fast as it can
+ * while OBS's video thread applies the source's deferred updates: no crash, and it still renders. Before the
+ * fix the graphics thread walked the settings while the UI thread freed items in them (SIGABRT, rare). */
+static void case_settings_race(void)
+{
+	const char *c = "settings_race";
+	obs_source_t *rs = preset_source("race_test", "factory/ascii-live", 0.0);
+	if (!rs)
+		FAILF(c, "obs_source_create returned NULL");
+	frame f = run_frames(rs, 5);
+	frame_free(&f);
+	ui_drain();
+	obs_data_t *saved = obs_data_create();
+	obs_data_t *cur = obs_source_get_settings(rs);
+	obs_data_apply(saved, cur);
+	obs_data_release(cur);
+	static const char *ids[] = {"factory/ascii-corrupt", "factory/aurora-live", "factory/kali", "factory/ascii-live"};
+	const double secs = getenv("RECUR_RACE_S") ? atof(getenv("RECUR_RACE_S")) : 8.0;
+	uint64_t end = os_gettime_ns() + (uint64_t)(secs * 1e9);
+	char key[64], code[64];
+	int n = 0;
+	while (os_gettime_ns() < end) {
+		switch (n % 4) {
+		case 0:
+			set_preset(rs, ids[(n / 4) % 4]);
+			break;
+		case 1: {
+			obs_data_t *d = obs_data_create();
+			snprintf(key, sizeof(key), "mod.lfo%d.macro%d", 1 + n % 4, 1 + (n / 3) % 8);
+			obs_data_set_double(d, key, (n % 7) / 7.0);
+			snprintf(code, sizeof(code), "// %*d", 1 + n % 40, n);
+			obs_data_set_double(d, "zoom", 1.0 + (n % 5) * 0.01);
+			obs_source_update(rs, d);
+			obs_data_release(d);
+			break;
+		}
+		case 2: {
+			obs_data_t *st = obs_source_get_settings(rs); /* the dialog edits the live settings */
+			obs_data_unset_user_value(st, key);
+			obs_data_set_string(st, "last_error", code);
+			obs_data_release(st);
+			obs_source_update(rs, NULL);
+			break;
+		}
+		default:
+			obs_source_reset_settings(rs, saved); /* Cancel */
+		}
+		n++;
+		ui_drain();
+		if (n % 64 == 0)
+			os_sleep_ms(1);
+	}
+	obs_source_reset_settings(rs, saved);
+	int blank = 0;
+	f = run_frames_counted(rs, 30, &blank);
+	frame_free(&f);
+	ui_drain();
+	obs_data_release(saved);
+	obs_source_release(rs);
+	if (blank > 2)
+		FAILF(c, "%d blank frames of 30 after the race", blank);
+	printf("PASS %s (%d settings writes in %.0f s)\n", c, n, secs);
+}
+
 static void case_preset_cancel(void)
 {
 	const char *c = "preset_cancel";
@@ -4259,6 +4327,7 @@ int main(int argc, char **argv)
 		       {"preset_save", case_preset_save},
 		       {"legacy_scene", case_legacy_scene},
 		       {"preset_cancel", case_preset_cancel},
+		       {"settings_race", case_settings_race},
 		       {"defaults_cancel", case_defaults_cancel},
 		       {"scene_reload", case_scene_reload},
 		       {"properties_open_dock", case_properties_open_dock},
