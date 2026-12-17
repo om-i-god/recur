@@ -50,7 +50,7 @@ vec2 ff_toUv(vec2 w) { return w / 3.0 / vec2(ff_aspect(), 1.0) + 0.5; }
 // the frame shows the middle of the buffer
 vec2 ff_view(vec2 uv) { return (uv - 0.5) * (2.5 / 3.0) / flameScale + 0.5; }
 
-float ff_time() { return iTime * mix(0.04, 0.32, morph) + shape * 7.3 + iSeed * 3.0; }
+float ff_time() { return iTime * mix(0.04, 0.32, morph) + shape * 7.3 + 1.7; }
 
 // density at world point w (zero beyond the frame, so nothing smears in from the edges)
 vec4 ff_dens(vec2 w)

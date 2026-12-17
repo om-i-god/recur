@@ -148,7 +148,7 @@ vec4 atAdvance(vec2 uv)
 	vec3 p = head.xyz;
 	float age = head.w;
 	if (head.w <= 0.0 || dot(p, p) > 9.0 || p.x != p.x) {
-		vec3 r = at_hash3(vec3(px.y * 7.1, iSeed * 91.0, floor(iTime * 3.0)));
+		vec3 r = at_hash3(vec3(px.y * 7.1, 37.0, floor(iTime * 3.0)));
 		p = (r - 0.5) * 1.6;
 		age = 0.0;
 	}
