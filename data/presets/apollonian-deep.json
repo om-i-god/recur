@@ -1,0 +1,24 @@
+{
+  "name": "Apollonian — Deep Packing",
+  "patch": "apollonian.glsl",
+  "values": {
+    "macro1": 0.8,
+    "macro2": 0.85,
+    "macro3": 0.8,
+    "macro4": 0.05,
+    "macro5": 0.5,
+    "macro6": 0.5,
+    "macro7": 0.5,
+    "macro8": 0.7,
+    "u.apHazeHue": 0.6,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.03,
+    "mod.1.macro2": 0.2
+  },
+  "tags": [
+    "fractal",
+    "3d",
+    "moving",
+    "lfo"
+  ]
+}
