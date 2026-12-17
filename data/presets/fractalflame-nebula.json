@@ -1,0 +1,29 @@
+{
+  "name": "Fractal Flame — Nebula",
+  "patch": "fractalflame.glsl",
+  "values": {
+    "macro1": 0.5,
+    "macro2": 0.5,
+    "macro3": 0.85,
+    "macro4": 0.8,
+    "macro5": 0.5,
+    "macro6": 0.75,
+    "macro7": 0.62,
+    "macro8": 0.2,
+    "u.folds": 3,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.03,
+    "lfo1.sync": 0,
+    "mod.1.macro8": 0.3,
+    "lfo2.shape": 0,
+    "lfo2.rate": 0.05,
+    "lfo2.sync": 0,
+    "mod.2.macro2": 0.35
+  },
+  "tags": [
+    "fractal",
+    "simulation",
+    "drift",
+    "lfo"
+  ]
+}
