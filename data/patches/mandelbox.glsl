@@ -7,8 +7,8 @@
 // far halls dissolve into luminous haze. The camera glides on a closed loop that threads the
 // open halls, banking gently, so the flight never ends.
 // The fractal is raymarched in two passes: a coarse march into a 0.3-scale state buffer finds
-// each wall and gathers the glowing fog, then every full-resolution pixel restarts from its
-// neighbours' nearest wall and finishes the march, normal, occlusion and colour itself. The
+// where each ray's cone first touches a wall, then every full-resolution pixel restarts from its
+// neighbours' nearest touch and finishes the march, normal, occlusion and colour itself. The
 // distance flown is integrated in a 1x1 state, so changing speed never jumps.
 // Core controls: Zoom / Rotate push and turn a fading afterimage of the light, Decay sets how long
 // it lasts (with Afterglow), Hue Shift turns the palette over time, Input Mix shows the input in
@@ -60,7 +60,10 @@ float mx_de(vec3 p, float sc, float iters, out vec4 trap)
 		if (float(i) >= iters - 1.0)
 			break;
 	}
-	return length(z) / abs(dr);
+	// what is left after the last fold is taken as a small box, so the finest detail is crisp
+	// blocks instead of unresolved fuzz
+	vec3 az = abs(z);
+	return (max(max(az.x, az.y), az.z) - 2.5) / abs(dr);
 }
 
 vec4 mx_advance(vec2 uv)
@@ -101,36 +104,44 @@ float mx_far()
 	return mix(2.0, 6.0, fogDepth);
 }
 
-// coarse march: .xyz the glowing fog gathered on the way, .w wall distance (-1 = none within reach)
+// coarse march: .x where the ray's cone first touches a wall (a safe restart for every pixel it
+// covers), .y the wall it then reaches (-1 = none within the fog)
 vec4 mx_coarse(vec2 uv)
 {
+	// half the texels (a checkerboard, alternating) are refreshed each frame, and only once per
+	// frame (.z keeps the frame it was refreshed in): the camera moves slowly and every pixel
+	// restarts a little short of the surface anyway
+	vec4 old = mxHit(uv);
+	vec2 cell = floor(uv * mxHitSize);
+	if (iFrame > 2.0 && (old.z == iFrame || mod(cell.x + cell.y + iFrame, 2.0) > 0.5))
+		return old;
 	vec3 eye;
 	vec3 rd = mx_ray(uv, mx_phase(), eye);
 	float sc = mx_scale();
 	float far = mx_far();
-	float px = 2.2 / mxHitSize.y;
+	float cone = 2.4 / mxHitSize.y;
 	float t = 0.0;
-	float hit = -1.0;
-	vec3 glow = vec3(0.0);
+	float tc = -1.0;
+	float th = -1.0;
 	vec4 tr;
-	float h = mxPalette - 0.5 + iHuePhase;
 	for (int i = 0; i < 48; i++) {
-		float d = mx_de(eye + rd * t, sc, 6.0, tr);
-		// thick structure close by makes the air glow, in the colour of its orbit trap
-		float g = exp(-d * 12.0) * d * exp(-t * 0.3);
-		glow += hsv2rgb(vec3(fract(h + 0.8 + 0.3 * tr.w), 0.8, 1.0)) * g * 0.3;
-		if (d < px * t * 0.7 + 0.0004) {
-			hit = t;
+		// one fold fewer than the full-resolution finish: a texel cannot see it
+		float d = mx_de(eye + rd * t, sc, 4.0, tr);
+		if (tc < 0.0 && d < cone * t + 0.0004)
+			tc = t;
+		if (d < cone * t * 0.25 + 0.0002) {
+			th = t;
 			break;
 		}
 		t += d * 0.9;
 		if (t > far)
 			break;
 	}
-	// out of steps short of the fog: a grazing ray, close enough to a wall to start from
-	if (hit < 0.0 && t < far)
-		hit = t;
-	return vec4(glow, hit);
+	if (th < 0.0 && t < far)
+		th = t;
+	if (tc < 0.0)
+		tc = th;
+	return vec4(tc, th, iFrame, 1.0);
 }
 
 vec3 mx_fog(vec3 rd)
@@ -154,39 +165,67 @@ vec4 generate(vec2 uv)
 	vec4 h01 = mxHit(base + vec2(0.0, mxHitTexel.y));
 	vec4 h11 = mxHit(base + mxHitTexel);
 	float big = 1e5;
-	float t0 = min(min(h00.w < 0.0 ? big : h00.w, h10.w < 0.0 ? big : h10.w),
-		       min(h01.w < 0.0 ? big : h01.w, h11.w < 0.0 ? big : h11.w));
-	// the farthest neighbouring wall: where a ray that slips past a near edge lands
-	float t1 = max(max(h00.w, h10.w), max(h01.w, h11.w));
-	vec3 glow = mxHit(uv).xyz * (0.3 + 1.7 * fogGlow);
+	float t0 = min(min(h00.x < 0.0 ? big : h00.x, h10.x < 0.0 ? big : h10.x),
+		       min(h01.x < 0.0 ? big : h01.x, h11.x < 0.0 ? big : h11.x));
 	vec3 fogc = mx_fog(rd);
+	// the haze glows deep ahead, where the halls run on
+	vec2 cd = (uv - 0.5) * vec2(iResolution.x / iResolution.y, 1.0);
+	fogc += hsv2rgb(vec3(fract(mxPalette - 0.5 + iHuePhase + 0.86), 0.7, 1.0)) * (0.1 + 0.5 * fogGlow) * exp(-dot(cd, cd) * 5.0);
 	vec3 col = fogc;
 	float pxs = 1.0 / iResolution.y;
 	float hit = -1.0;
 	float t = 0.0;
 	vec4 tr;
 	float dh = 0.0;
-	float lod = 7.0;
+	float lod = 5.0;
+	// inside a wall's face (all four neighbours reached walls at nearly one distance) the march
+	// restarts right at the wall; near an edge it restarts where the cones first touched
+	float thMin = min(min(h00.y, h10.y), min(h01.y, h11.y));
+	float thMax = max(max(h00.y, h10.y), max(h01.y, h11.y));
+	bool onFace = thMin > 0.0 && thMax < thMin * 1.03;
 	if (t0 < big * 0.5) {
-		t = t0 * 0.993;
+		t = onFace ? thMin * 0.995 : t0 * 0.99;
 		bool jumped = false;
-		for (int i = 0; i < 16; i++) {
+		float best = 1e5;
+		float tBest = t;
+		vec4 trBest = vec4(1.0, 1.0, 1.0, 1.0);
+		float dBest = 0.0;
+		for (int i = 0; i < 22; i++) {
 			float d = mx_de(eye + rd * t, sc, lod, tr);
 			dh = d;
-			if (d < pxs * t * 0.6 + 0.0002) {
+			// the tolerance widens with each step, so a ray grazing a face still settles on it
+			if (d < pxs * t * (0.6 + 0.08 * float(i)) + 0.0002) {
 				hit = t;
 				break;
 			}
+			if (d / t < best) {
+				best = d / t;
+				tBest = t;
+				trBest = tr;
+				dBest = d;
+			}
 			t += d * 0.9;
-			// slipped past a near edge: skip ahead to the far wall the neighbours found
-			if (!jumped && t1 > t0 * 1.1 && t > t0 * 1.04 && t < t1 * 0.98) {
-				t = t1 * 0.98;
-				jumped = true;
+			// slipped past a near edge and pulling away: skip to the next wall a neighbour reached
+			if (!jumped && d > pxs * t * 6.0 && t > t0 * 1.03) {
+				float tn = big;
+				tn = h00.y > t ? min(tn, h00.y) : tn;
+				tn = h10.y > t ? min(tn, h10.y) : tn;
+				tn = h01.y > t ? min(tn, h01.y) : tn;
+				tn = h11.y > t ? min(tn, h11.y) : tn;
+				if (tn < big * 0.5) {
+					t = max(t, tn * 0.97);
+					jumped = true;
+				}
 			}
 			if (t > far)
 				break;
 		}
-		if (hit < 0.0 && t < far)
+		if (hit < 0.0 && best < pxs * 1.5) {
+			hit = tBest;
+			t = tBest;
+			tr = trBest;
+			dh = dBest;
+		} else if (hit < 0.0 && t < far)
 			hit = t;
 	}
 	if (hit > 0.0) {
@@ -197,7 +236,7 @@ vec4 generate(vec2 uv)
 		vec3 n = normalize(vec3(mx_de(p + vec3(e, 0.0, 0.0), sc, lod, dm), mx_de(p + vec3(0.0, e, 0.0), sc, lod, dm),
 					mx_de(p + vec3(0.0, 0.0, e), sc, lod, dm)) - dh);
 		// occlusion from a probe along the normal
-		float o2 = mx_de(p + n * 0.03, sc, 6.0, dm);
+		float o2 = mx_de(p + n * 0.03, sc, 3.0, dm);
 		float ao = clamp(0.2 + 0.8 * o2 / 0.03, 0.0, 1.0);
 		ao = mix(1.0, ao * ao, occlusion);
 		// orbit-trap inks: warm stone and cool stone, with rose along the folds
@@ -231,11 +270,10 @@ vec4 generate(vec2 uv)
 		// a rim where the wall turns away, so the arches read against the haze
 		float fre = pow(clamp(1.0 + dot(n, rd), 0.0, 1.0), 4.0);
 		col += fogc * fre * 0.5;
-		// fog: colour deepens with distance, the far halls sink into the coloured dark
+		// fog: the near halls stay solid, the far ones sink into the glowing haze
 		float fd = clamp(t / far, 0.0, 1.0);
-		col = mix(col, fogc, smoothstep(0.05, 1.0, fd) * 0.88);
+		col = mix(col, fogc, smoothstep(0.3, 1.0, fd));
 	}
-	col += glow;
 	col *= exposure;
 	return vec4(col, 1.0);
 }
@@ -246,8 +284,8 @@ vec4 feedback(vec2 uv)
 	vec2 p = rot(uv - 0.5, rotate) / zoom + 0.5;
 	vec3 old = prev(p).rgb;
 	vec3 g = gen(uv).rgb;
-	vec3 glow = max(old - vec3(0.7), vec3(0.0)) * pow(decay * 0.92, f60) * afterglow;
-	vec3 c = g + glow * 0.8;
+	vec3 glow = max(old - vec3(1.0), vec3(0.0)) * pow(decay * 0.9, f60) * afterglow;
+	vec3 c = g + glow * 0.5;
 	vec4 inp = input(uv);
 	c = mix(c, inp.rgb, inputMix * inp.a * 0.6);
 	return vec4(min(c, vec3(4.0)), 1.0);
