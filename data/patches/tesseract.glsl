@@ -470,7 +470,7 @@ void tp_glowSeg(vec2 s, vec4 a, vec4 b, float rr0, float fade, float ax, inout v
 }
 
 // the half-res layer: the glass panes and the glow; a = how far the nearest tube or bead is
-// @state tpGlass 0.4 full
+// @state tpGlass 0.33 full
 // @step tp_glassStep -> tpGlass
 vec4 tp_glassStep(vec2 uv)
 {
@@ -599,7 +599,7 @@ vec4 generate(vec2 uv)
 	vec3 layer = gl.rgb;
 	vec3 col = bg + layer;
 	// the half-res layer knows how far the nearest rod is: far from all of them, only glass and glow
-	if (gl.a > 3.5 / iResolution.y + 0.009 * dofAmt)
+	if (gl.a > 4.5 / iResolution.y + 0.009 * dofAmt)
 		return vec4(col, 1.0);
 	vec3 ew = tp_edges();
 	vec4 vv = tp_verts();
