@@ -257,13 +257,15 @@ vec2 tp_paneWeight(float f, vec4 vv, vec3 ew)
 // glow reaches this far (screen units) from a tube
 float tp_glowReach()
 {
-	return 0.09;
+	return 0.065;
 }
 
 // screen-space tiles: each tile lists (as bit masks) the edges and panes that touch it, so a pixel
-// only visits those. Texel 5 * tile + slot: slots 0-1 edges (4 channels x 15 bits), 2-4 panes
-// @state tpTiles 200x24 full
-// @step tp_tileStep -> tpTiles
+// only visits those. 40 x 24 tiles, kept in rows 45..68 of tpTiles (rows 0..44 hold the finer
+// tiles below); texel 5 * tile + slot: slots 0-1 the edges whose glow reaches the tile, 2-4 the
+// panes (4 channels x 15 bits)
+// @state tpTiles 240x69 full
+// @step tp_tilesStep -> tpTiles
 float tp_segDist(vec2 p, vec2 a, vec2 b)
 {
 	vec2 ba = b - a;
@@ -271,11 +273,11 @@ float tp_segDist(vec2 p, vec2 a, vec2 b)
 	return length(p - a - ba * h);
 }
 
-vec4 tp_tileStep(vec2 uv)
+vec4 tp_tileStep(vec2 px)
 {
-	float tx = floor(uv.x * 40.0);
-	float slot = floor(uv.x * 200.0) - tx * 5.0;
-	float ty = floor(uv.y * 24.0);
+	float tx = floor(px.x / 5.0);
+	float slot = px.x - tx * 5.0;
+	float ty = px.y;
 	float asp = iResolution.x / iResolution.y;
 	vec2 c = vec2(((tx + 0.5) / 40.0 - 0.5) * asp, (ty + 0.5) / 24.0 - 0.5);
 	float hd = length(vec2(asp / 80.0, 1.0 / 48.0));
@@ -327,9 +329,78 @@ vec4 tp_tileStep(vec2 uv)
 	return res;
 }
 
+// finer tiles for the full-resolution pass: which rods (with their blur) and which vertex points
+// reach each of 80 x 45 tiles (rows 0..44 of tpTiles). Texel 3 * tile + slot: slots 0-1 rods
+// (4 channels x 15 bits), slot 2 points (x: 0..14, y: 15..23)
+vec4 tp_nearStep(vec2 px)
+{
+	float tx = floor(px.x / 3.0);
+	float slot = px.x - tx * 3.0;
+	float ty = px.y;
+	float asp = iResolution.x / iResolution.y;
+	vec2 c = vec2(((tx + 0.5) / 80.0 - 0.5) * asp, (ty + 0.5) / 45.0 - 0.5);
+	float hd = length(vec2(asp / 160.0, 1.0 / 90.0)) + 3.0 / iResolution.y;
+	float zf = length(tp_cam());
+	vec4 vv = tp_verts();
+	vec3 ew = tp_edges();
+	float r0 = tp_r0();
+	vec4 res = vec4(0.0);
+	if (slot > 1.5) {
+		float rv = r0 * (0.9 + 1.2 * beadSize);
+		for (int i = 0; i < 24; i++) {
+			float fi = float(i);
+			float vis = fi < 15.5 ? vv.z : vv.w;
+			vec4 a = tp_V(fi);
+			float ws = tp_ws(a.w);
+			if (vis > 0.02 && length(c - a.xy) < hd + rv * ws * ws * 1.6 / a.z + tp_coc(a.z, zf)) {
+				if (fi < 14.5)
+					res.x += exp2(fi);
+				else
+					res.y += exp2(fi - 15.0);
+			}
+		}
+		return res;
+	}
+	for (int ch = 0; ch < 4; ch++) {
+		float m = 0.0;
+		for (int j = 0; j < 15; j++) {
+			float fj = float(j);
+			float e = (slot * 4.0 + float(ch)) * 15.0 + fj;
+			vec4 ed = tp_edge(e, ew);
+			if (e > 119.5 || ed.w < 0.01)
+				continue;
+			vec4 a = tp_V(ed.x);
+			vec4 b = tp_V(ed.y);
+			float rp = r0 * 1.6 * 1.6 / min(a.z, b.z);
+			if (tp_segDist(c, a.xy, b.xy) < hd + rp + max(tp_coc(a.z, zf), tp_coc(b.z, zf)))
+				m += exp2(fj);
+		}
+		if (ch == 0)
+			res.x = m;
+		else if (ch == 1)
+			res.y = m;
+		else if (ch == 2)
+			res.z = m;
+		else
+			res.w = m;
+	}
+	return res;
+}
+
+// both tile grids in one buffer
+vec4 tp_tilesStep(vec2 uv)
+{
+	vec2 px = floor(uv * tpTilesSize);
+	if (px.y < 44.5)
+		return tp_nearStep(px);
+	if (px.x > 199.5)
+		return vec4(0.0);
+	return tp_tileStep(vec2(px.x, px.y - 45.0));
+}
+
 vec2 tp_tile(vec2 uv)
 {
-	return vec2(floor(uv.x * 40.0) * 5.0, floor(uv.y * 24.0));
+	return vec2(floor(uv.x * 40.0) * 5.0, 45.0 + floor(uv.y * 24.0));
 }
 
 float tp_chan(vec4 t, int ch)
@@ -363,7 +434,7 @@ vec4 tp_paneStep(vec2 uv)
 	return vec4(tp_col(ww, pw.y + 1.2 * fres - 0.4) * pw.x * tp_bold(ww), fres);
 }
 
-// a glass pane on the screen, with a faint bright rim (a quad's diagonal is not a rim)
+// a glass pane on the screen, with a faint soft rim (a quad's diagonal is not a rim)
 vec3 tp_pane(vec2 s, vec4 a, vec4 b, vec4 c, vec4 look, float diag)
 {
 	vec2 e0 = b.xy - a.xy;
@@ -379,7 +450,7 @@ vec3 tp_pane(vec2 s, vec4 a, vec4 b, vec4 c, vec4 look, float diag)
 		return vec3(0.0);
 	float m = min(min(u + (abs(diag - 1.0) < 0.5 ? 9.0 : 0.0), w + (diag > 1.5 ? 9.0 : 0.0)), m0);
 	// the fresnel glow gathers toward the pane's edges, so the middle stays mostly clear
-	return look.rgb * (0.01 + look.a * (0.1 + 0.55 * exp(-m * 7.0)) + 0.12 * exp(-m * 24.0));
+	return look.rgb * (0.01 + look.a * (0.1 + 0.55 * exp(-m * 7.0)) + 0.06 * exp(-m * 9.0));
 }
 
 // an edge's glow (into halo4, split by 4D depth: x far, y middle, z near) and its distance from the pixel (into dmin)
@@ -496,7 +567,8 @@ void tp_seg(vec2 s, vec4 a, vec4 b, float rr0, float fade, float ax, float px, f
 	float rr = rr0 * ws * sqrt(ws);
 	float rp = rr * 1.6 / z;
 	float coc = tp_coc(z, zf);
-	float soft = px * 1.2 + coc;
+	// a rod under a pixel wide is spread over two, so it never breaks into dashes
+	float soft = px * mix(2.0, 1.2, clamp(rp / px, 0.0, 1.0)) + coc;
 	float reach = rp + soft;
 	if (d2 < reach * reach) {
 		float d = sqrt(d2);
@@ -507,7 +579,7 @@ void tp_seg(vec2 s, vec4 a, vec4 b, float rr0, float fade, float ax, float px, f
 			float nd = min(d / rp, 1.0);
 			float zz = z - rr * sqrt(1.0 - nd * nd);
 			if (zz < hit.x) {
-				hit = vec4(zz, h, nd, 0.0);
+				hit = vec4(zz, h, nd, rp / px);
 				seg = vec4(a.xy, b.xy);
 				info = vec4(w, ax, cov, 0.0);
 			}
@@ -527,7 +599,7 @@ vec4 generate(vec2 uv)
 	vec3 layer = gl.rgb;
 	vec3 col = bg + layer;
 	// the half-res layer knows how far the nearest rod is: far from all of them, only glass and glow
-	if (gl.a > 6.0 / iResolution.y + 0.012 * dofAmt)
+	if (gl.a > 3.5 / iResolution.y + 0.009 * dofAmt)
 		return vec4(col, 1.0);
 	vec3 ew = tp_edges();
 	vec4 vv = tp_verts();
@@ -538,7 +610,7 @@ vec4 generate(vec2 uv)
 	vec4 info = vec4(0.0);
 	vec4 fr = vec4(1e4, 0.0, 0.0, 0.0);
 	float zf = length(tp_cam());
-	vec2 tl = tp_tile(uv);
+	vec2 tl = vec2(floor(uv.x * 80.0) * 3.0, floor(uv.y * 45.0));
 	for (int sl = 0; sl < 2; sl++) {
 		vec4 t = tpTilesAt(tl + vec2(float(sl), 0.0));
 		for (int ch = 0; ch < 4; ch++) {
@@ -580,8 +652,9 @@ vec4 generate(vec2 uv)
 		tc += mix(base, vec3(1.0), 0.6) * pow(1.0 - nd * nd, 3.0) * 0.35 * bold;
 		// a studio-strip highlight running along the lit side of the rod, and a coloured rim
 		float side = dot(acr, normalize(vec2(-0.5, 0.8)));
-		float stripe = exp(-pow((nd - 0.42) / 0.2, 2.0)) * smoothstep(-0.1, 0.3, side);
-		tc += vec3(1.0) * (stripe * 0.9 + spec * 0.8) + tp_col(info.x, info.y + 1.0) * fres * 0.45 * bold;
+		// (only on rods wide enough to hold it, or it would alias into dashes)
+		float stripe = exp(-pow((nd - 0.42) / 0.2, 2.0)) * smoothstep(-0.1, 0.3, side) * smoothstep(1.8, 4.0, hit.w);
+		tc += vec3(1.0) * (stripe * 0.9 + spec * 0.8 * smoothstep(1.8, 4.0, hit.w)) + tp_col(info.x, info.y + 1.0) * fres * 0.45 * bold;
 		tc += layer * 0.2;
 		// the inner cell's rods are fainter, not darker
 		col = mix(col, tc, info.z * mix(0.55, 1.0, smoothstep(0.35, 1.0, bold)));
@@ -591,11 +664,19 @@ vec4 generate(vec2 uv)
 		col = mix(col, mix(tp_col(fr.z, fr.w), vec3(1.0), 0.35) * 1.05 * tp_bold(fr.z), fr.y * mix(0.55, 1.0, smoothstep(0.35, 1.0, tp_bold(fr.z))));
 	// the vertices: small white-hot points (their flare is in the half-res layer)
 	float rv = r0 * (0.9 + 1.2 * beadSize);
+	vec4 pm = tpTilesAt(tl + vec2(2.0, 0.0));
+	float pbits = pm.x;
 	for (int i = 0; i < 24; i++) {
 		float fi = float(i);
-		float vis = fi < 15.5 ? vv.z : vv.w;
-		if (vis < 0.02)
+		if (i == 15)
+			pbits = pm.y;
+		if (pbits < 0.5 && i > 14)
+			break;
+		float on = mod(pbits, 2.0);
+		pbits = floor(pbits / 2.0);
+		if (on < 0.5)
 			continue;
+		float vis = fi < 15.5 ? vv.z : vv.w;
 		vec4 a = tp_V(fi);
 		float ws = tp_ws(a.w);
 		float rp = rv * ws * ws * 1.6 / a.z;
