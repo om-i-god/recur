@@ -1,7 +1,7 @@
 // Quaternion Julia: a 3D section of a cubic quaternion Julia set (z -> z^3 + c over the
 // quaternions) floating in a studio, cast in polished liquid metal. The constant is one of the
 // classic organic quaternion constants, with its imaginary part spread over i, j and k and turning
-// slowly, and the section is a slice through 4D that turns and drifts off the set's centre, so the
+// slowly, and the section is a slice through 4D that turns about the set's centre, so the
 // sculpture is lopsided and lumpy: swirling lobes, cut-through windows and curling fins that melt
 // continuously from one form into the next. Colour comes from orbit traps that ignore the set's
 // own symmetry, so two-tone bands of hot colour marble across the folds; the metal mirrors a
@@ -39,21 +39,22 @@ vec4 qj_c()
 {
 	float t = iTime * (0.02 + 0.16 * qjSpeed) + 5.3;
 	float cr = -0.291 + 0.06 * sin(t * 0.83);
-	float ci = (0.68 + 0.24 * qjReach) * (1.0 + 0.06 * sin(t * 1.27 + 1.0));
+	float ci = (0.6 + 0.24 * qjReach) * (1.0 + 0.06 * sin(t * 1.27 + 1.0));
 	vec3 d = normalize(vec3(-0.399, 0.339, 0.437));
 	d.xy = rot(d.xy, t * 0.31);
 	d.yz = rot(d.yz, t * 0.23 + 0.4 * sin(t * 0.5));
 	return vec4(cr, d * ci);
 }
 
-// the 3D section: a slice through 4D that turns slowly and sits off the set's centre, so the
+// the 3D section: a slice through 4D that turns slowly about the set's centre, so the
 // sculpture is lopsided, lumpy and never the same from one minute to the next
-// one axis of the section (k = 0, 1, 2 for x, y, z; 3 for the offset), worked out once per pixel
+// one axis of the section (k = 0, 1, 2 for x, y, z; 3 = its offset, kept at the set's centre so
+// no stray piece of the set floats free beside it), worked out once per pixel
 vec4 qj_axis(float k)
 {
 	float t = iTime * (0.02 + 0.16 * qjSpeed) + 4.0;
 	vec4 z = vec4(k < 0.5 ? 1.0 : 0.0, abs(k - 1.0) < 0.5 ? 1.0 : 0.0, abs(k - 2.0) < 0.5 ? 1.0 : 0.0,
-		k > 2.5 ? 0.18 * sin(t * 0.41) : 0.0);
+		0.0);
 	z.xw = rot(z.xw, (qjSlice - 0.5) * 1.4 + 0.35 + 0.25 * sin(t * 0.37));
 	z.zw = rot(z.zw, 0.5 + 0.35 * sin(t * 0.29 + 2.0));
 	return z;
@@ -118,8 +119,9 @@ vec3 qj_bg(vec2 q)
 	return mix(a, b, smoothstep(0.0, 0.9, r));
 }
 
-vec3 qj_shade(vec2 uv)
+vec4 qj_shade(vec2 uv)
 {
+	float onSet = 0.0;
 	float asp = iResolution.x / iResolution.y;
 	vec2 q = (uv - 0.5) * vec2(asp, -1.0);
 	vec4 c = qj_c();
@@ -211,13 +213,14 @@ vec3 qj_shade(vec2 uv)
 				s = mix(s, inp.rgb * (0.5 + base), inputMix * inp.a * (0.3 + 0.7 * fres));
 			}
 			col = s;
+			onSet = 1.0;
 			glow = 0.0;
 		}
 	}
 	// the halo round the silhouette
 	vec3 hc = hsv2rgb(vec3(fract(qjPalette + iHuePhase + 0.55), 0.7, 1.0));
 	col += hc * glow * glowFade * (0.15 + 0.6 * qjBloom);
-	return col;
+	return vec4(col, onSet);
 }
 
 // The sculpture is ray-marched into a half-size buffer (a full-size march of the
@@ -228,9 +231,17 @@ vec3 qj_shade(vec2 uv)
 vec4 qj_render(vec2 uv)
 {
 	vec4 old = qjScene(uv);
-	if (abs(old.w - (iFrame + 1.0)) < 0.5)
+	// w = the frame it was drawn in, negative where it shows the set
+	if (abs(abs(old.w) - (iFrame + 1.0)) < 0.5)
 		return old;
-	return vec4(qj_shade(uv), iFrame + 1.0);
+	vec4 sh = qj_shade(uv);
+	vec3 c = sh.rgb;
+	// where this texel showed the set last frame too, blend with it: the finest inner swirls
+	// (which a half-size march catches only some frames) settle instead of sparkling, while the
+	// silhouette, where set meets backdrop, stays sharp
+	if (sh.w > 0.5 && old.w < -0.5)
+		c = mix(c, old.rgb, 0.55);
+	return vec4(c, (iFrame + 1.0) * (sh.w > 0.5 ? -1.0 : 1.0));
 }
 
 vec4 generate(vec2 uv)
