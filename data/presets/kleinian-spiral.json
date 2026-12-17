@@ -1,0 +1,28 @@
+{
+  "name": "Kleinian — Spiral Tide",
+  "patch": "kleinian.glsl",
+  "values": {
+    "macro1": 0.3,
+    "macro2": 0.8,
+    "macro3": 0.9,
+    "macro4": 0.3,
+    "macro5": 0.5,
+    "macro6": 0.5,
+    "macro7": 0.5,
+    "macro8": 0.5,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.03,
+    "lfo1.sync": 0,
+    "mod.1.macro3": 0.3,
+    "lfo2.shape": 0,
+    "lfo2.rate": 0.02,
+    "lfo2.sync": 0,
+    "mod.2.macro4": 0.2
+  },
+  "tags": [
+    "fractal",
+    "math",
+    "drift",
+    "lfo"
+  ]
+}
