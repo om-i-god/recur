@@ -1,0 +1,18 @@
+{
+  "name": "Attractor — Aizawa Bloom",
+  "patch": "attractor.glsl",
+  "values": {
+    "macro1": 0.5,
+    "macro2": 0.7,
+    "macro3": 0.1,
+    "macro4": 0.2,
+    "macro5": 0.5,
+    "macro6": 0.7,
+    "macro7": 0.0,
+    "macro8": 0.25
+  },
+  "tags": [
+    "math",
+    "simulation"
+  ]
+}
