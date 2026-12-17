@@ -1,0 +1,24 @@
+{
+  "name": "Menger — Plunge",
+  "patch": "menger.glsl",
+  "values": {
+    "macro1": 0.8,
+    "macro2": 0.25,
+    "macro3": 0.9,
+    "macro4": 0.3,
+    "macro5": 0.8,
+    "macro6": 0.5,
+    "macro7": 0.5,
+    "macro8": 0.65,
+    "lfo1.shape": 0,
+    "lfo1.rate": 0.04,
+    "mod.1.macro3": 0.25
+  },
+  "tags": [
+    "fractal",
+    "3d",
+    "zoom",
+    "glow",
+    "lfo"
+  ]
+}
