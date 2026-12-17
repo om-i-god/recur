@@ -1,34 +1,39 @@
-// Tesseract: regular four-dimensional polytopes turning in 4D, cast into our space like a shadow,
-// built as a glass-and-light sculpture. Every edge is a glossy candy-glass tube and every vertex a
-// white-hot bead; every 2D face is a pane of tinted glass, so the cells read as nested translucent
-// rooms that turn inside out as the 4D rotation carries the far cell through the near one. Edges
-// nearer in the fourth dimension are fatter and warmer, farther ones thinner and cooler, and the
-// colours slide as the polytope turns. The polytope changes on a slow cycle: the tesseract raises
-// a pyramid on each of its eight cubes and becomes the 24-cell; the 24-cell's cubic frame melts
-// away into the 16-cell; the 16-cell's cells swell back into cubes and it is a tesseract again.
+// Tesseract: regular four-dimensional polytopes turning in 4D and cast into our space, drawn like
+// a high-end motion graphics render. Every edge is a thin luminous glass rod with a studio-strip
+// highlight running along it, every vertex a small white-hot point with a soft flare, and every
+// 2D face a pane of clear glass that is almost invisible face-on and glows at grazing angles
+// (fresnel), with an iridescent tint that shifts with the angle. Depth in 4D sets the colour and
+// weight: the outer cell is bold, thick and warm gold, the inner cell (the far one in 4D) smaller,
+// fainter and cool blue, so the 4D rotation visibly carries the inner cell out through the outer
+// one; a soft depth of field blurs the rods in front of and behind the focus. The polytope changes
+// on a slow cycle: the tesseract raises a pyramid on each of its eight cubes and becomes the
+// 24-cell; the 24-cell's cubic frame melts away into the 16-cell; the 16-cell's cells swell back
+// into cubes and it is a tesseract again.
 // The projected vertices are worked out once per frame into a tiny state buffer, and a grid of
 // screen tiles lists which edges and panes touch each tile, so every pixel visits only those; the
-// glass panes and the glow are drawn at half resolution, the tubes and beads at full resolution.
+// glass panes and the glow are drawn at half resolution, the rods and points at full resolution,
+// anti-aliased.
 // The feedback buffer holds a soft bloom of the brightest light, pulled by Zoom / Rotate.
 // Core controls: Zoom / Rotate push and twist the bloom, Decay sets how long it lingers, Hue
 // Shift turns the palette, Input Mix shows the input as the backdrop.
-// Macros: 1 4D turn speed, 2 morph speed, 3 tube thickness, 4 palette, 5 glass (pane opacity),
-// 6 4D depth (how strongly the far cell shrinks), 7 glow, 8 size.
+// Macros: 1 4D turn speed, 2 morph speed, 3 rod thickness, 4 palette, 5 glass (pane strength),
+// 6 4D depth (how strongly the inner cell shrinks), 7 glow, 8 size.
 
 // @group Polytope
 uniform float turn4 = 0.5; // @range 0 1 @macro 1 @label "4D Turn Speed"
 uniform float morph = 0.5; // @range 0 1 @macro 2 @label "Morph Speed"
-uniform float tube = 0.5; // @range 0 1 @macro 3 @label "Tube Thickness"
+uniform float tube = 0.5; // @range 0 1 @macro 3 @label "Rod Thickness"
 uniform float tpPalette = 0.5; // @range 0 1 @macro 4 @label "Palette"
-uniform float glass = 0.5; // @range 0 1 @macro 5 @label "Glass Panes"
+uniform float glass = 0.5; // @range 0 1 @macro 5 @label "Glass"
 uniform float depth4 = 0.5; // @range 0 1 @macro 6 @label "4D Depth"
 uniform float glow = 0.5; // @range 0 1 @macro 7 @label "Glow"
 uniform float size = 0.5; // @range 0 1 @macro 8 @label "Size"
 // @group Look
 uniform float shape = 0.0; // @range 0 3 @step 1 @int @label "Shape (0 = cycle, 1 tesseract, 2 24-cell, 3 16-cell)"
-uniform float beadSize = 0.5; // @range 0 1 @step 0.05 @label "Vertex Beads"
+uniform float beadSize = 0.5; // @range 0 1 @step 0.05 @label "Vertex Points"
 uniform float spin3 = 0.3; // @range 0 1 @step 0.05 @label "3D Turn"
 uniform float backdrop = 0.5; // @range 0 1 @step 0.05 @label "Backdrop"
+uniform float dofAmt = 0.5; // @range 0 1 @step 0.05 @label "Depth of Field"
 
 float tp_bit(float i, float k)
 {
@@ -99,6 +104,18 @@ vec3 tp_cam()
 	return vec3(sin(a) * d, 1.6 + 0.6 * sin(iTime * 0.05), cos(a) * d);
 }
 
+// depth of field: the blur (screen units) of a point at view depth z; the focus sits on the centre
+float tp_coc(float z, float zf)
+{
+	return 0.0035 * dofAmt * abs(z - zf);
+}
+
+// the 4D depth cue: the inner (far in 4D) cell dim, the outer cell bold
+float tp_bold(float w)
+{
+	return mix(0.35, 1.25, smoothstep(0.78, 1.3, tp_ws(w)));
+}
+
 // texel i (0..15 cube vertices, 16..23 axis vertices): xy = screen position (centred, aspect
 // units), z = view depth, w = 4D depth
 // @state tpV 24x1 full
@@ -118,7 +135,7 @@ vec4 tp_vertStep(vec2 uv)
 	}
 	p = tp_rot4(p);
 	float k = tp_k();
-	vec3 q = p.xyz * (k / (k - p.w)) * (k - 1.0) / k * 2.5;
+	vec3 q = p.xyz * (k / (k - p.w)) * (k - 1.0) / k * 2.65;
 	vec3 ro = tp_cam();
 	vec3 fw = normalize(-ro);
 	vec3 rt = normalize(cross(fw, vec3(0.0, 1.0, 0.0)));
@@ -147,10 +164,12 @@ vec2 tp_pair(float pi)
 	return vec2(pi < 2.5 ? 0.0 : (pi < 4.5 ? 1.0 : 2.0), pi < 2.5 ? pi + 1.0 : (pi < 4.5 ? pi - 1.0 : 3.0));
 }
 
-// each 4D axis has its own colour; nearness in 4D shifts it
+// colour by depth in 4D, with a slight shift per axis
 vec3 tp_col(float w, float axis)
 {
-	float h = fract(tpPalette + iHuePhase + 0.4 + 0.075 * axis + 0.09 * w);
+	// the far (inner) cell cool blue, the near (outer) cell warm gold, magenta between
+	float wn = clamp(w * 1.6, -1.0, 1.0);
+	float h = fract(tpPalette + iHuePhase + 0.4 + 0.03 * axis + wn * (wn > 0.0 ? 0.17 : 0.27));
 	return hsv2rgb(vec3(h, 0.8, 1.0));
 }
 
@@ -161,7 +180,7 @@ vec2 tp_screen(vec2 uv)
 
 float tp_r0()
 {
-	return 0.03 + 0.07 * tube;
+	return 0.011 + 0.022 * tube;
 }
 
 // edge e (0..119): x, y = its vertices, z = its axis (colour), w = its weight (0 = absent)
@@ -318,8 +337,34 @@ float tp_chan(vec4 t, int ch)
 	return ch == 0 ? t.x : (ch == 1 ? t.y : (ch == 2 ? t.z : t.w));
 }
 
-// a glass pane drawn flat on the screen: tinted, brightest toward its rim
-vec3 tp_pane(vec2 s, vec4 a, vec4 b, vec4 c, float wgt, float axis, float diag)
+// each pane's look this frame, worked out once: rgb = its tint (by 4D depth, iridescent with the
+// angle, dimmed for the inner cells, times its opacity), a = its fresnel glow (clear face-on,
+// glowing at grazing angles)
+// @state tpP 176x1 full
+// @step tp_paneStep -> tpP
+vec4 tp_paneStep(vec2 uv)
+{
+	float f = floor(uv.x * 176.0);
+	vec2 pw = tp_paneWeight(f, tp_verts(), tp_edges());
+	if (pw.x < 0.01)
+		return vec4(0.0);
+	vec4 pi = tp_paneIdx(f);
+	vec4 a = tp_V(pi.x);
+	vec4 b = tp_V(pi.y);
+	vec4 c = tp_V(pi.z);
+	// the corners rebuilt in camera space give the pane's facing
+	vec3 pa = vec3(a.xy * a.z / 1.6, a.z);
+	vec3 pb = vec3(b.xy * b.z / 1.6, b.z);
+	vec3 pc = vec3(c.xy * c.z / 1.6, c.z);
+	vec3 n = normalize(cross(pb - pa, pc - pa));
+	float facing = abs(dot(n, normalize(pa + pb + pc)));
+	float fres = pow(1.0 - facing, 2.2);
+	float ww = (a.w + b.w + c.w) / 3.0;
+	return vec4(tp_col(ww, pw.y + 1.2 * fres - 0.4) * pw.x * tp_bold(ww), fres);
+}
+
+// a glass pane on the screen, with a faint bright rim (a quad's diagonal is not a rim)
+vec3 tp_pane(vec2 s, vec4 a, vec4 b, vec4 c, vec4 look, float diag)
 {
 	vec2 e0 = b.xy - a.xy;
 	vec2 e1 = c.xy - a.xy;
@@ -332,27 +377,29 @@ vec3 tp_pane(vec2 s, vec4 a, vec4 b, vec4 c, float wgt, float axis, float diag)
 	float m0 = 1.0 - u - w;
 	if (min(min(u, w), m0) < 0.0)
 		return vec3(0.0);
-	// a quad's diagonal is not a rim
 	float m = min(min(u + (abs(diag - 1.0) < 0.5 ? 9.0 : 0.0), w + (diag > 1.5 ? 9.0 : 0.0)), m0);
-	return tp_col((a.w + b.w + c.w) / 3.0, axis) * wgt * (0.055 + 0.25 * exp(-m * 9.0));
+	// the fresnel glow gathers toward the pane's edges, so the middle stays mostly clear
+	return look.rgb * (0.01 + look.a * (0.1 + 0.55 * exp(-m * 7.0)) + 0.12 * exp(-m * 24.0));
 }
 
-// an edge's glow (into halo4, by axis) and its distance from the pixel (into dmin)
+// an edge's glow (into halo4, split by 4D depth: x far, y middle, z near) and its distance from the pixel (into dmin)
 void tp_glowSeg(vec2 s, vec4 a, vec4 b, float rr0, float fade, float ax, inout vec4 halo4, inout float dmin)
 {
 	vec2 ba = b.xy - a.xy;
 	float h = clamp(dot(s - a.xy, ba) / max(dot(ba, ba), 1e-8), 0.0, 1.0);
 	vec2 dv = s - a.xy - ba * h;
 	float d2 = dot(dv, dv);
-	float rp = rr0 * tp_ws(mix(a.w, b.w, h)) * 1.6 / mix(a.z, b.z, h);
-	vec4 onehot = vec4(ax < 0.5 ? 1.0 : 0.0, abs(ax - 1.0) < 0.5 ? 1.0 : 0.0, abs(ax - 2.0) < 0.5 ? 1.0 : 0.0, ax > 2.5 ? 1.0 : 0.0);
+	float wsg = tp_ws(mix(a.w, b.w, h));
+	float rp = rr0 * wsg * sqrt(wsg) * 1.6 / mix(a.z, b.z, h);
+	float wn = clamp(mix(a.w, b.w, h) * 1.4, -1.0, 1.0);
+	vec4 onehot = vec4(max(-wn, 0.0), 1.0 - abs(wn), max(wn, 0.0), 0.0);
 	float d = sqrt(d2);
-	halo4 += onehot * fade * (rp * rp / (d2 + rp * rp * 4.0)) * smoothstep(tp_glowReach(), tp_glowReach() * 0.4, d);
+	halo4 += onehot * fade * tp_bold(mix(a.w, b.w, h)) * (rp * rp * 9.0 / (d2 + rp * rp * 9.0)) * smoothstep(tp_glowReach(), tp_glowReach() * 0.3, d);
 	dmin = min(dmin, d - rp);
 }
 
 // the half-res layer: the glass panes and the glow; a = how far the nearest tube or bead is
-// @state tpGlass 0.5 full
+// @state tpGlass 0.4 full
 // @step tp_glassStep -> tpGlass
 vec4 tp_glassStep(vec2 uv)
 {
@@ -373,8 +420,7 @@ vec4 tp_glassStep(vec2 uv)
 				if (mod(m, 2.0) > 0.5) {
 					float f = base + float(j);
 					vec4 pi = tp_paneIdx(f);
-					vec2 pw = tp_paneWeight(f, vv, ew);
-					acc += tp_pane(s, tp_V(pi.x), tp_V(pi.y), tp_V(pi.z), pw.x, pw.y, pi.w);
+					acc += tp_pane(s, tp_V(pi.x), tp_V(pi.y), tp_V(pi.z), tpPAt(vec2(f, 0.0)), pi.w);
 				}
 				m = floor(m / 2.0);
 			}
@@ -401,15 +447,22 @@ vec4 tp_glassStep(vec2 uv)
 			}
 		}
 	}
-	float rv = r0 * (1.2 + 1.4 * beadSize);
+	// the vertices' flares, and how far the nearest point is
+	vec3 flareCol = mix(tp_col(0.3, 1.5), vec3(1.0), 0.35);
+	float rv = r0 * (0.9 + 1.2 * beadSize);
 	for (int i = 0; i < 24; i++) {
 		float fi = float(i);
 		float vis = fi < 15.5 ? vv.z : vv.w;
 		vec4 a = tp_V(fi);
-		if (vis > 0.02)
-			dmin = min(dmin, length(s - a.xy) - rv * (0.5 + 0.5 * vis) * tp_ws(a.w) * 1.6 / a.z);
+		if (vis > 0.02) {
+			float ws = tp_ws(a.w);
+			float rp = rv * ws * ws * 1.6 / a.z;
+			float d = length(s - a.xy);
+			dmin = min(dmin, d - rp);
+			acc += flareCol * (rp * rp / (d * d + rp * rp) * 0.35) * vis * tp_bold(a.w);
+		}
 	}
-	vec3 halo = tp_col(0.0, 0.0) * halo4.x + tp_col(0.0, 1.0) * halo4.y + tp_col(0.0, 2.0) * halo4.z + tp_col(0.0, 3.0) * halo4.w;
+	vec3 halo = tp_col(-0.7, 1.5) * halo4.x + tp_col(0.0, 1.5) * halo4.y + tp_col(0.7, 1.5) * halo4.z;
 	acc += halo * (0.12 + 0.45 * glow);
 	return vec4(acc, dmin);
 }
@@ -426,10 +479,12 @@ vec3 tp_backdrop(vec2 uv)
 	return c;
 }
 
-// one edge as a shaded tube drawn on the screen: when it is the nearest so far under the pixel, it
-// takes over hit (depth, h along it, d / projected radius, coverage), seg (its ends) and info
-// (4D depth, axis)
-void tp_seg(vec2 s, vec4 a, vec4 b, float rr0, float fade, float ax, float px, inout vec4 hit, inout vec4 seg, inout vec4 info)
+// one edge as a thin glass rod drawn on the screen. A pixel well inside it makes it the front rod
+// (hit: depth, h along it, d / projected radius; seg: its ends; info: 4D depth, axis, coverage);
+// a pixel on its soft rim (anti-aliasing and depth-of-field blur) makes it the fringe in front:
+// fr = depth, coverage, 4D depth, axis
+void tp_seg(vec2 s, vec4 a, vec4 b, float rr0, float fade, float ax, float px, float zf, inout vec4 hit, inout vec4 seg,
+	    inout vec4 info, inout vec4 fr)
 {
 	vec2 ba = b.xy - a.xy;
 	float h = clamp(dot(s - a.xy, ba) / max(dot(ba, ba), 1e-8), 0.0, 1.0);
@@ -437,16 +492,27 @@ void tp_seg(vec2 s, vec4 a, vec4 b, float rr0, float fade, float ax, float px, i
 	float d2 = dot(dv, dv);
 	float z = mix(a.z, b.z, h);
 	float w = mix(a.w, b.w, h);
-	float rr = rr0 * tp_ws(w);
+	float ws = tp_ws(w);
+	float rr = rr0 * ws * sqrt(ws);
 	float rp = rr * 1.6 / z;
-	if (d2 < (rp + px) * (rp + px)) {
+	float coc = tp_coc(z, zf);
+	float soft = px * 1.2 + coc;
+	float reach = rp + soft;
+	if (d2 < reach * reach) {
 		float d = sqrt(d2);
-		float nd = min(d / rp, 1.0);
-		float zz = z - rr * sqrt(1.0 - nd * nd);
-		if (zz < hit.x) {
-			hit = vec4(zz, h, nd, clamp((rp + px - d) / (2.0 * px), 0.0, 1.0) * fade);
-			seg = vec4(a.xy, b.xy);
-			info = vec4(w, ax, 0.0, 0.0);
+		// coverage, spread over the blur and dimmed as a blurred rod widens
+		float cov = clamp((rp + soft * 0.5 - d) / soft, 0.0, 1.0) * fade * min(1.0, (rp + px) / (rp + coc));
+		// rods under a couple of pixels wide are drawn as soft light lines only (no dotted shading)
+		if (rp > 1.6 * px && d < rp - soft * 0.5 && cov > 0.6) {
+			float nd = min(d / rp, 1.0);
+			float zz = z - rr * sqrt(1.0 - nd * nd);
+			if (zz < hit.x) {
+				hit = vec4(zz, h, nd, 0.0);
+				seg = vec4(a.xy, b.xy);
+				info = vec4(w, ax, cov, 0.0);
+			}
+		} else if (cov > fr.y) {
+			fr = vec4(z, cov, w, ax);
 		}
 	}
 }
@@ -459,9 +525,10 @@ vec4 generate(vec2 uv)
 	bg = mix(bg, inp.rgb, inputMix * inp.a);
 	vec4 gl = tpGlass(uv);
 	vec3 layer = gl.rgb;
-	// the half-res layer knows how far the nearest tube is: far from all of them, only glass and glow
-	if (gl.a > 5.0 / iResolution.y)
-		return vec4(bg + layer, 1.0);
+	vec3 col = bg + layer;
+	// the half-res layer knows how far the nearest rod is: far from all of them, only glass and glow
+	if (gl.a > 6.0 / iResolution.y + 0.012 * dofAmt)
+		return vec4(col, 1.0);
 	vec3 ew = tp_edges();
 	vec4 vv = tp_verts();
 	float r0 = tp_r0();
@@ -469,6 +536,8 @@ vec4 generate(vec2 uv)
 	vec4 hit = vec4(1e4, 0.0, 0.0, 0.0);
 	vec4 seg = vec4(0.0);
 	vec4 info = vec4(0.0);
+	vec4 fr = vec4(1e4, 0.0, 0.0, 0.0);
+	float zf = length(tp_cam());
 	vec2 tl = tp_tile(uv);
 	for (int sl = 0; sl < 2; sl++) {
 		vec4 t = tpTilesAt(tl + vec2(float(sl), 0.0));
@@ -481,70 +550,62 @@ vec4 generate(vec2 uv)
 				if (mod(m, 2.0) > 0.5) {
 					vec4 ed = tp_edge(base + float(j), ew);
 					float sc = base + float(j) > 31.5 && base + float(j) < 95.5 ? 0.85 : 1.0;
-					tp_seg(s, tp_V(ed.x), tp_V(ed.y), r0 * sc * (0.4 + 0.6 * ed.w), ed.w, ed.z, px, hit, seg, info);
+					tp_seg(s, tp_V(ed.x), tp_V(ed.y), r0 * sc * (0.4 + 0.6 * ed.w), ed.w, ed.z, px, zf, hit, seg, info, fr);
 				}
 				m = floor(m / 2.0);
 			}
 		}
 	}
-	float best = hit.x;
-	vec2 sh = hit.yz;
-	float cover = hit.w;
-	float hw = info.x;
-	float hax = info.y;
-	// vertex beads
-	float rv = r0 * (1.2 + 1.4 * beadSize);
-	float bead = 0.0;
+	vec3 ro = tp_cam();
+	vec3 fw = normalize(-ro);
+	vec3 rt = normalize(cross(fw, vec3(0.0, 1.0, 0.0)));
+	vec3 up = cross(rt, fw);
+	vec3 rd = normalize(fw * 1.6 + rt * s.x + up * s.y);
+	vec3 L = normalize(vec3(-0.5, 0.8, 0.4));
+	if (hit.x < 1e3) {
+		// the rod's normal, rebuilt from where the pixel crosses it
+		vec2 cp = mix(seg.xy, seg.zw, hit.y);
+		vec2 acr = s - cp;
+		acr = acr / max(length(acr), 1e-6);
+		float nd = hit.z;
+		vec3 n = normalize((rt * acr.x + up * acr.y) * nd - fw * sqrt(max(1.0 - nd * nd, 0.0)));
+		vec3 base = tp_col(info.x, info.y);
+		float bold = tp_bold(info.x);
+		float dif = max(dot(n, L), 0.0);
+		float spec = pow(max(dot(reflect(rd, n), L), 0.0), 60.0);
+		float fres = pow(1.0 - max(dot(n, -rd), 0.0), 2.0);
+		// glass rod: a luminous core, a coloured body and a hard white specular line
+		// a round body, brighter where it faces the viewer
+		vec3 tc = base * (0.45 + 0.35 * dif) * (0.55 + 0.45 * sqrt(max(1.0 - nd * nd, 0.0))) * bold;
+		tc += mix(base, vec3(1.0), 0.6) * pow(1.0 - nd * nd, 3.0) * 0.35 * bold;
+		// a studio-strip highlight running along the lit side of the rod, and a coloured rim
+		float side = dot(acr, normalize(vec2(-0.5, 0.8)));
+		float stripe = exp(-pow((nd - 0.42) / 0.2, 2.0)) * smoothstep(-0.1, 0.3, side);
+		tc += vec3(1.0) * (stripe * 0.9 + spec * 0.8) + tp_col(info.x, info.y + 1.0) * fres * 0.45 * bold;
+		tc += layer * 0.2;
+		// the inner cell's rods are fainter, not darker
+		col = mix(col, tc, info.z * mix(0.55, 1.0, smoothstep(0.35, 1.0, bold)));
+	}
+	// the soft rim of a rod in front: anti-aliasing, or the blur of a rod out of focus
+	if (fr.y > 0.0 && fr.x < hit.x)
+		col = mix(col, mix(tp_col(fr.z, fr.w), vec3(1.0), 0.35) * 1.05 * tp_bold(fr.z), fr.y * mix(0.55, 1.0, smoothstep(0.35, 1.0, tp_bold(fr.z))));
+	// the vertices: small white-hot points (their flare is in the half-res layer)
+	float rv = r0 * (0.9 + 1.2 * beadSize);
 	for (int i = 0; i < 24; i++) {
 		float fi = float(i);
 		float vis = fi < 15.5 ? vv.z : vv.w;
 		if (vis < 0.02)
 			continue;
 		vec4 a = tp_V(fi);
-		float rr = rv * (0.5 + 0.5 * vis) * tp_ws(a.w);
-		float rp = rr * 1.6 / a.z;
+		float ws = tp_ws(a.w);
+		float rp = rv * ws * ws * 1.6 / a.z;
+		float coc = tp_coc(a.z, zf);
+		float soft = px * 1.2 + coc;
 		float d = length(s - a.xy);
-		if (d < rp + px) {
-			float nd = min(d / rp, 1.0);
-			float zz = a.z - rr * sqrt(1.0 - nd * nd);
-			if (zz < best) {
-				best = zz;
-				seg = vec4(a.xy, a.xy);
-				sh = vec2(0.0, nd);
-				hw = a.w;
-				bead = 1.0;
-				cover = clamp((rp + px - d) / (2.0 * px), 0.0, 1.0) * vis;
-			}
+		if (d < rp + soft) {
+			float core = clamp((rp + soft * 0.5 - d) / soft, 0.0, 1.0) * min(1.0, (rp + px) / (rp + coc));
+			col += vec3(1.0) * core * 1.2 * vis * tp_bold(a.w);
 		}
-	}
-	vec3 col = bg + layer;
-	if (best < 1e3) {
-		vec3 ro = tp_cam();
-		vec3 fw = normalize(-ro);
-		vec3 rt = normalize(cross(fw, vec3(0.0, 1.0, 0.0)));
-		vec3 up = cross(rt, fw);
-		// the tube's normal, rebuilt from where the pixel crosses it
-		vec2 cp = mix(seg.xy, seg.zw, sh.x);
-		vec2 acr = s - cp;
-		acr = acr / max(length(acr), 1e-6);
-		vec3 n = normalize((rt * acr.x + up * acr.y) * sh.y - fw * sqrt(max(1.0 - sh.y * sh.y, 0.0)));
-		vec3 rd = normalize(fw * 1.6 + rt * s.x + up * s.y);
-		vec3 base = bead > 0.5 ? mix(tp_col(hw, 1.5), vec3(1.0), 0.6) : tp_col(hw, hax);
-		vec3 L = normalize(vec3(-0.5, 0.8, 0.4));
-		vec3 L2 = normalize(vec3(0.7, -0.2, -0.6));
-		float dif = max(dot(n, L), 0.0);
-		float back = max(dot(n, L2), 0.0);
-		float spec = pow(max(dot(reflect(rd, n), L), 0.0), 50.0);
-		float fres = pow(1.0 - max(dot(n, -rd), 0.0), 2.5);
-		vec3 tc = base * (0.2 + 0.75 * dif) + tp_col(hw, hax + 2.0) * back * 0.35;
-		tc += vec3(1.0) * spec * 0.9 + mix(base, vec3(1.0), 0.5) * pow(max(dot(reflect(rd, n), L), 0.0), 6.0) * 0.25 + mix(base, vec3(1.0), 0.3) * fres * 0.55;
-		// candy glass: light caught in the tube's core
-		tc += base * pow(max(dot(n, -rd), 0.0), 3.0) * 0.35;
-		tc += layer * 0.25;
-		// depth: the far side of the sculpture sinks into the backdrop
-		float dc = length(ro);
-		tc = mix(tc, tc * 0.55 + bg * 0.3, smoothstep(dc - 1.0, dc + 2.5, best));
-		col = mix(col, tc, cover);
 	}
 	return vec4(col, 1.0);
 }
