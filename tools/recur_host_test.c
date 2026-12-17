@@ -1341,7 +1341,8 @@ static void case_all_patches(void)
 		       {"smoke", 0}, {"liquefy", 1}, {"wake", 1},
 		       {"stainedglass", 0}, {"oilslick", 0}, {"ferrofluid", 0}, {"guilloche", 0}, {"cymatics", 0},
 		       {"paperlayers", 0}, {"soapfilm", 0}, {"neonsign", 0}, {"plankton", 0}, {"silk", 0},
-		       {"nebula", 0}, {"supernova", 0}, {"clouds", 0}, {"glowforest", 0}, {"coral", 0}, {"jellyfish", 0}, {"kinetic", 0}, {"discoball", 0}, {"lasers", 0}, {"glassmarbles", 0}, {"geode", 0}, {"lavaflow", 0}, {"origami", 0}, {"feathers", 0}, {"lanterns", 0}};
+		       {"nebula", 0}, {"supernova", 0}, {"clouds", 0}, {"glowforest", 0}, {"coral", 0}, {"jellyfish", 0}, {"kinetic", 0}, {"discoball", 0}, {"lasers", 0}, {"glassmarbles", 0}, {"geode", 0}, {"lavaflow", 0}, {"origami", 0}, {"feathers", 0}, {"lanterns", 0},
+		       {"mandelbulb", 0}, {"mandelbox", 0}, {"menger", 0}, {"apollonian", 0}, {"quatjulia", 0}, {"gyroid", 0}, {"fractalflame", 0}, {"attractor", 0}, {"kleinian", 0}, {"hopf", 0}, {"tesseract", 0}, {"quasicrystal", 0}};
 	const size_t n_shipped = sizeof(shipped) / sizeof(shipped[0]);
 	/* RECUR_PATCH_ONLY=<id>[,<id>...]: only those patches (shipped or not); no missing-patch check */
 	const char *only = getenv("RECUR_PATCH_ONLY");

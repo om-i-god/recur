@@ -6,7 +6,7 @@ the result with sliders, eight macros and editable patch code. It can also pull 
 into the loop, listen to an OBS audio source so the picture moves with the music, and run living
 simulations (fluids, slime moulds, flocks, crystals, eroding mountains) that keep their own state.
 
-![Recur's 81 patches at their defaults, plus the thirteen input-processing patches fed a test picture](docs/contact.png)
+![Recur's 93 patches at their defaults, plus the thirteen input-processing patches fed a test picture](docs/contact.png)
 
 *Every patch at its default preset; the bottom rows run the input-processing patches on a test picture.*
 
@@ -265,7 +265,7 @@ sleep reconnects when you wake it.
 
 ## Presets
 
-A preset is a whole look: a patch plus every knob, macro and patch-control value. Recur ships 349 of
+A preset is a whole look: a patch plus every knob, macro and patch-control value. Recur ships 397 of
 them, at least four per patch, and every patch's defaults are its first preset. Many of them move
 on their own: their LFO routes are part of the preset (see the MOD page).
 
@@ -375,6 +375,18 @@ wherever the glide has got to.
 | `origami` | A flock of folded paper cranes in vermilion, gold, rose and teal paper, every facet lit at its own angle, drifting, banking and flapping through a blue sky; near cranes pass large and soft. |
 | `feathers` | A peacock's train in full display: tiers of eye-spot feathers built of fine barbs, the iridescence and a sheen sliding across the fan as it sways in a breeze. |
 | `lanterns` | Hundreds of glowing paper sky lanterns rising at every depth over still water at dusk, under a blue-violet sky with a last band of sunset, mirrored as trembling golden streaks. |
+| `mandelbulb` | The power-8 Mandelbulb as a glowing fractal planet: the camera orbits and drifts in, orbit traps paint the surface violet, teal, magenta and gold, crevices sink into occlusion and glow, a hot rim against a dim nebula, the bulb slowly breathing. |
+| `mandelbox` | A slow flight inside a Mandelbox: vaulted halls, sphere-cut arches and lattices of cubes at every scale, lit by a lantern ahead, glowing seams along the folds and walls receding into coloured fog. |
+| `menger` | An endless descent down a Menger sponge shaft: walls receding in perspective, side tunnels at every level, vast cross-shaped halls passing by, raking light and holes coloured by level, looped so it never ends. |
+| `apollonian` | A drift through an endless 3D Apollonian sphere packing: spheres nest in the gaps between spheres forever, each lit like a nacre pearl, melting into a coloured haze. |
+| `quatjulia` | An organic cubic quaternion Julia set seen through a slowly turning 4D section: swirling lobes and windows in two-tone liquid metal inside a soft halo, morphing as its constant glides. |
+| `gyroid` | A turning gyroid ball sculpture: thin interlocking walls in iridescent thin-film metal on a studio backdrop, morphing from Schwarz P through the gyroid to Schwarz D. |
+| `fractalflame` | An Electric-Sheep fractal flame: silky glowing filaments and veils that curl into petals and swallowtails, log-density tone-mapped so the thickest threads burn white-hot, slowly morphing sheet into sheet. |
+| `attractor` | Strange attractors traced in light: hair-thin threads pile up into the Lorenz butterfly, then Aizawa, Thomas and Halvorsen, turning in 3D with depth haze, the points streaming one by one into the next shape. |
+| `kleinian` | An Indra's Pearls plate: chains of iridescent glass pearls wind into double spirals of white lace, each large pearl mirroring the plate around it, the view drifting round the spiral as it tightens and loosens. |
+| `hopf` | The Hopf fibration: nested tori of interlocking glass fibres, each pair linked once, coloured round the rainbow by their base point as the base sphere turns. |
+| `tesseract` | 4D polytopes turning in 4D as luminous glass: thin rods, white-hot vertices and fresnel glass cells, the outer cell warm and the inner cool, morphing tesseract → 24-cell → 16-cell with depth of field. |
+| `quasicrystal` | Quasicrystal interference: N plane waves folded into a glowing lace over indigo enamel, star rosettes blooming from the centre and never repeating. |
 
 Every patch looks complete without an input. **Input Mix** brings an input into any patch in that
 patch's own way, as its header comment describes (shown through the fringes in `plasma`, sowing growth
