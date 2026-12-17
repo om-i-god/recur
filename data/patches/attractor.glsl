@@ -6,8 +6,10 @@
 // warm, far ones fall back into cool haze. Every so often the flow itself morphs into the next
 // attractor and the threads stream smoothly from one shape into the other.
 // Simulation: each tick every point is integrated (RK4) 32 steps along the blended flow; the new
-// polyline is projected with the current rotation and drawn as anti-aliased glowing segments into a
-// half-size light buffer, which fades slowly, so the figure is the last second or so of all paths.
+// polyline is projected with the current rotation and drawn as hair-thin anti-aliased segments into
+// a full-size light buffer, which fades slowly, so the figure is the last second or so of all paths.
+// The polylines are split into chunks and binned into 40x24 screen tiles, so each pixel only measures
+// the few chunks that can reach it; a quarter-size glow buffer gives the soft halo.
 // Core controls: Zoom / Rotate drift the glowing afterimage, Decay sets how long that afterimage
 // lasts, Hue Shift turns the palette over time, Saturation / Brightness grade it, Input Mix shows
 // the input dimly behind the figure.
@@ -15,13 +17,14 @@
 // 4 palette, 5 line glow, 6 trail length, 7 attractor (which one the cycle is on), 8 tilt.
 
 // @state atPts 33x24 full
-// @state atProj 33x24 full
-// @state atBox 1x24 full
-// @state atLight 0.5
+// @state atProj 40x48 full
+// @state atLight 1
+// @state atGlow 0.25
 // @step atAdvance -> atPts
 // @step atProject -> atProj
-// @step atBounds -> atBox
+// @step atTiles -> atProj
 // @step atDraw -> atLight
+// @step atBloom -> atGlow
 
 // @group Attractor
 uniform float traceSpeed = 0.5; // @range 0 1 @macro 1 @label "Trace Speed"
@@ -59,6 +62,21 @@ vec4 at_weights()
 	vec4 a = vec4(step(abs(k - 0.0), 0.5), step(abs(k - 1.0), 0.5), step(abs(k - 2.0), 0.5), step(abs(k - 3.0), 0.5));
 	vec4 b = vec4(a.w, a.x, a.y, a.z);
 	return a * (1.0 - f) + b * f;
+}
+
+// the flow one point follows: during a morph the points cross over one by one, in a scattered order,
+// each from the old attractor's own flow straight to the new one's (a blended flow can hold a sink
+// that swallows every point into one blinding spot)
+vec4 at_weightsFor(float r)
+{
+	float ph = at_phase();
+	float k = floor(ph);
+	float f = smoothstep(0.72, 1.0, fract(ph));
+	float turn = 0.04 + 0.92 * fract(sin(r * 12.9898 + 4.1) * 43758.5453);
+	float fr = step(turn, f);
+	vec4 a = vec4(step(abs(k - 0.0), 0.5), step(abs(k - 1.0), 0.5), step(abs(k - 2.0), 0.5), step(abs(k - 3.0), 0.5));
+	vec4 b = vec4(a.w, a.x, a.y, a.z);
+	return a * (1.0 - fr) + b * fr;
 }
 
 // the four flows, each in world units (the figure fits about -1..1) with speed normalised so every
@@ -134,7 +152,7 @@ vec4 atAdvance(vec2 uv)
 		p = (r - 0.5) * 1.6;
 		age = 0.0;
 	}
-	vec4 w = at_weights();
+	vec4 w = at_weightsFor(px.y);
 	float h = mix(0.015, 0.045, traceSpeed) * (1.0 + 0.5 * clamp(iFlow, 0.0, 1.0));
 	for (int i = 0; i < 32; i++) {
 		if (float(i) < px.x)
@@ -154,16 +172,43 @@ vec3 at_view(vec3 p)
 	return q;
 }
 
-// projected point: uv on the light buffer, view depth (0 near .. 1 far), and the age gate
+// a world point on screen (uv) and its view depth
+vec3 at_screen(vec3 p)
+{
+	vec3 q = at_view(p);
+	float persp = 2.6 / (3.2 + q.z);
+	vec4 w = at_weights();
+	// each attractor framed to about three quarters of the frame height
+	float fit = dot(w, vec4(0.52, 0.62, 0.52, 0.5));
+	vec2 s = q.xy * persp * fit * figureSize;
+	float asp = atLightSize.x / atLightSize.y;
+	return vec3(0.5 + s.x / asp, 0.5 - s.y, q.z);
+}
+
+// projected point: uv on the light buffer, view depth (0 near .. 1 far), and the age gate.
+// Columns 33..36 hold the bounding boxes (uv, padded by the line's reach) of the polyline's four
+// chunks of eight segments.
 vec4 atProject(vec2 uv)
 {
 	vec2 px = floor(uv * atProjSize);
+	if (px.y > 23.5 || px.x > 36.5)
+		return vec4(0.0, 0.0, 0.0, 0.0);
+	if (px.x > 32.5) {
+		float k0 = (px.x - 33.0) * 8.0;
+		vec2 mn = vec2(9.0, 9.0);
+		vec2 mx = vec2(-9.0, -9.0);
+		for (int k = 0; k < 9; k++) {
+			vec2 sk = at_screen(atPtsAt(vec2(k0 + float(k), px.y)).xyz).xy;
+			mn = min(mn, sk);
+			mx = max(mx, sk);
+		}
+		vec2 pad = atLightTexel * 3.0;
+		return vec4(mn - pad, mx + pad);
+	}
 	vec4 a = atPtsAt(px);
-	vec3 q = at_view(a.xyz);
-	float persp = 2.6 / (3.2 + q.z);
-	vec2 s = q.xy * persp * 0.52 * figureSize;
-	float asp = atLightSize.x / atLightSize.y;
-	vec2 suv = vec2(0.5 + s.x / asp, 0.5 - s.y);
+	vec3 sq = at_screen(a.xyz);
+	vec3 q = vec3(0.0, 0.0, sq.z);
+	vec2 suv = sq.xy;
 	// a fresh point is still falling onto the attractor: keep it dark for its first ticks
 	float on = step(8.0, a.w);
 	// colour coordinate: a gradient through the figure along a slowly turning direction
@@ -172,19 +217,37 @@ vec4 atProject(vec2 uv)
 	return vec4(suv, clamp(q.z * 0.5 + 0.5, 0.0, 1.0), (on > 0.5 ? 1.0 : -1.0) * (0.01 + cp));
 }
 
-// each polyline's bounding box in uv, padded by the glow radius
-vec4 atBounds(vec2 uv)
+// rows 24..47 of atProj: for each of 40x24 screen tiles, which of the 96 polyline chunks (24 lines x
+// 4 chunks) can reach it, as four 24-bit masks; rows 0..23 keep the projected points and boxes
+vec4 atTiles(vec2 uv)
 {
-	float r = floor(uv.y * atBoxSize.y);
-	vec2 mn = vec2(9.0, 9.0);
-	vec2 mx = vec2(-9.0, -9.0);
-	for (int k = 0; k < 33; k++) {
-		vec2 s = atProjAt(vec2(float(k), r)).xy;
-		mn = min(mn, s);
-		mx = max(mx, s);
+	vec2 px = floor(uv * atProjSize);
+	if (px.y < 23.5)
+		return atProjAt(px);
+	vec2 t0 = vec2(px.x, px.y - 24.0) / vec2(40.0, 24.0);
+	vec2 t1 = t0 + 1.0 / vec2(40.0, 24.0);
+	vec4 m = vec4(0.0, 0.0, 0.0, 0.0);
+	for (int comp = 0; comp < 4; comp++) {
+		float acc = 0.0;
+		float bitv = 1.0;
+		for (int bit = 0; bit < 24; bit++) {
+			float id = float(comp) * 24.0 + float(bit);
+			float r = floor(id / 4.0);
+			vec4 bx = atProjAt(vec2(33.0 + id - r * 4.0, r));
+			if (bx.x < t1.x && bx.z > t0.x && bx.y < t1.y && bx.w > t0.y)
+				acc += bitv;
+			bitv *= 2.0;
+		}
+		if (comp == 0)
+			m.x = acc;
+		else if (comp == 1)
+			m.y = acc;
+		else if (comp == 2)
+			m.z = acc;
+		else
+			m.w = acc;
 	}
-	vec2 pad = atLightTexel * 3.0;
-	return vec4(mn - pad, mx + pad);
+	return m;
 }
 
 vec3 at_colour(float depth, float cp)
@@ -206,54 +269,90 @@ vec4 atDraw(vec2 uv)
 	float dep = 0.13 * sqrt((1.0 - fade) / 0.0175);
 	float asp = atLightSize.x / atLightSize.y;
 	vec2 sc = vec2(asp, 1.0) * atLightSize.y; // uv -> light texels
-	float wid = mix(0.55, 0.95, lineGlow) * (1.0 + 0.4 * clamp(iHat, 0.0, 1.0));
-	for (int r = 0; r < 24; r++) {
-		float fr = float(r);
-		vec4 bx = atBoxAt(vec2(0.0, fr));
-		if (uv.x < bx.x || uv.y < bx.y || uv.x > bx.z || uv.y > bx.w)
-			continue;
-		// the nearest point of this polyline (one glow per line, so joints never double up into beads)
-		vec4 a = atProjAt(vec2(0.0, fr));
-		float best = 9.0;
-		float bdepth = 0.0;
-		float bon = 0.0;
-		float bcp = 0.0;
-		for (int k = 1; k < 33; k++) {
-			vec4 b = atProjAt(vec2(float(k), fr));
-			vec2 pa = (uv - a.xy) * sc;
-			vec2 ba = (b.xy - a.xy) * sc;
-			float t = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
-			vec2 d = pa - ba * t;
-			float dd = dot(d, d);
-			if (dd < best) {
-				best = dd;
-				bdepth = mix(a.z, b.z, t);
-				bon = step(0.0, a.w) * step(0.0, b.w);
-				bcp = mix(abs(a.w), abs(b.w), t) - 0.01;
+	float wid = mix(0.6, 1.1, lineGlow) * (1.0 + 0.4 * clamp(iHat, 0.0, 1.0));
+	// only the chunks listed for this pixel's tile are searched; per polyline the nearest point wins
+	// (one glow per line, so joints never double up into beads)
+	vec2 tile = min(floor(uv * vec2(40.0, 24.0)), vec2(39.0, 23.0));
+	vec4 mask = atProjAt(vec2(tile.x, 24.0 + tile.y));
+	float curRow = -1.0;
+	float best = 9.0;
+	float bdepth = 0.0;
+	float bon = 0.0;
+	float bcp = 0.0;
+	for (int comp = 0; comp < 4; comp++) {
+		float mm = comp == 0 ? mask.x : (comp == 1 ? mask.y : (comp == 2 ? mask.z : mask.w));
+		for (int bit = 0; bit < 24; bit++) {
+			if (mm < 0.5)
+				break;
+			float on = rc_mod(mm, 2.0);
+			mm = floor(mm * 0.5);
+			if (on < 0.5)
+				continue;
+			float id = float(comp) * 24.0 + float(bit);
+			float fr = floor(id / 4.0);
+			float k0 = (id - fr * 4.0) * 8.0;
+			if (fr != curRow) {
+				if (curRow >= 0.0) {
+					float br = mix(1.0, mix(1.0, 0.22, depthFog), smoothstep(0.2, 0.9, bdepth)) * bon;
+					acc.rgb += at_colour(bdepth, bcp) * exp(-best / (wid * wid)) * dep * br;
+				}
+				curRow = fr;
+				best = 9.0;
 			}
-			a = b;
+			vec4 a = atProjAt(vec2(k0, fr));
+			for (int k = 1; k < 9; k++) {
+				vec4 b = atProjAt(vec2(k0 + float(k), fr));
+				vec2 pa = (uv - a.xy) * sc;
+				vec2 ba = (b.xy - a.xy) * sc;
+				float t = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
+				vec2 d = pa - ba * t;
+				float dd = dot(d, d);
+				if (dd < best) {
+					best = dd;
+					bdepth = mix(a.z, b.z, t);
+					bon = step(0.0, a.w) * step(0.0, b.w);
+					bcp = mix(abs(a.w), abs(b.w), t) - 0.01;
+				}
+				a = b;
+			}
 		}
-		float bright = mix(1.0, mix(1.0, 0.22, depthFog), smoothstep(0.2, 0.9, bdepth)) * bon;
-		acc.rgb += at_colour(bdepth, bcp) * exp(-best / (wid * wid)) * dep * bright;
+	}
+	if (curRow >= 0.0) {
+		float br = mix(1.0, mix(1.0, 0.22, depthFog), smoothstep(0.2, 0.9, bdepth)) * bon;
+		acc.rgb += at_colour(bdepth, bcp) * exp(-best / (wid * wid)) * dep * br;
 	}
 	return min(acc, vec4(60.0, 60.0, 60.0, 1.0));
 }
 
+// the soft halo, at quarter size: a 4x4 box of the light, smoothed over time
+vec4 atBloom(vec2 uv)
+{
+	vec2 h = atLightTexel * 1.0;
+	vec4 b = vec4(0.0, 0.0, 0.0, 0.0);
+	for (int j = 0; j < 2; j++) {
+		for (int i = 0; i < 2; i++)
+			b += atLight(uv + (vec2(float(i), float(j)) * 2.0 - 1.0) * h);
+	}
+	return mix(atGlow(uv), b * 0.25, 0.6);
+}
+
 vec3 at_compose(vec2 uv)
 {
+	// crisp threads at full resolution: single strands stay fine and coloured, crossings and
+	// dense cores climb to white
 	vec3 l = atLight(uv).rgb;
-	vec2 h = atLightTexel * 3.0;
-	vec3 b = atLight(uv + vec2(h.x, h.y)).rgb + atLight(uv + vec2(-h.x, h.y)).rgb + atLight(uv + vec2(h.x, -h.y)).rgb + atLight(uv - h).rgb;
-	vec2 h2 = atLightTexel * 9.0;
-	b += atLight(uv + vec2(h2.x, 0.0)).rgb + atLight(uv - vec2(h2.x, 0.0)).rgb + atLight(uv + vec2(0.0, h2.y)).rgb + atLight(uv - vec2(0.0, h2.y)).rgb;
-	b *= 0.125;
-	vec2 h3 = atLightTexel * 28.0;
-	vec3 halo = atLight(uv + vec2(h3.x, h3.y)).rgb + atLight(uv + vec2(-h3.x, h3.y)).rgb + atLight(uv + vec2(h3.x, -h3.y)).rgb + atLight(uv - h3).rgb;
 	float gain = 1.0 + 0.8 * clamp(iKick, 0.0, 1.0);
-	vec3 c = (vec3(1.0, 1.0, 1.0) - exp(-l * 1.2 * gain));
-	c += (vec3(1.0, 1.0, 1.0) - exp(-b * 1.5 * gain)) * mix(0.25, 0.8, lineGlow);
-	// a wide soft halo, so the figure lights the air around it
-	c += (vec3(1.0, 1.0, 1.0) - exp(-halo * 0.25 * gain)) * 0.35;
+	vec3 c = (vec3(1.0, 1.0, 1.0) - exp(-l * 2.6 * gain));
+	float dense = luma(l);
+	c += vec3(1.0, 0.97, 0.92) * smoothstep(0.6, 2.5, dense) * 0.45;
+	// the halo from the quarter-size glow, two radii
+	vec2 h = atGlowTexel * 1.5;
+	vec3 g = 0.4 * atGlow(uv).rgb + 0.15 * (atGlow(uv + vec2(h.x, 0.0)).rgb + atGlow(uv - vec2(h.x, 0.0)).rgb +
+						atGlow(uv + vec2(0.0, h.y)).rgb + atGlow(uv - vec2(0.0, h.y)).rgb);
+	vec2 h3 = atGlowTexel * 7.0;
+	vec3 halo = atGlow(uv + vec2(h3.x, h3.y)).rgb + atGlow(uv + vec2(-h3.x, h3.y)).rgb + atGlow(uv + vec2(h3.x, -h3.y)).rgb + atGlow(uv - h3).rgb;
+	c += (vec3(1.0, 1.0, 1.0) - exp(-g * 2.0 * gain)) * mix(0.2, 0.7, lineGlow);
+	c += (vec3(1.0, 1.0, 1.0) - exp(-halo * 0.4 * gain)) * 0.3;
 	return c;
 }
 
