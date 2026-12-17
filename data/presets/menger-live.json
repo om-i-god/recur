@@ -11,9 +11,9 @@
     "macro7": 0.5,
     "macro8": 0.5,
     "mod.low.macro5": 0.5,
-    "mod.mid.macro3": 0.25,
     "mod.high.macro6": 0.45,
-    "mod.flow.macro1": 0.3
+    "mod.flow.macro1": 0.3,
+    "mod.mid.macro4": 0.15
   },
   "tags": [
     "fractal",
