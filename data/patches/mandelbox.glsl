@@ -6,7 +6,7 @@
 // crevices into shadow, and the air between the walls glows where the structure is thick, so the
 // far halls dissolve into luminous haze. The camera glides on a closed loop that threads the
 // open halls, banking gently, so the flight never ends.
-// The fractal is raymarched in two passes: a coarse march into a 0.35-scale state buffer finds
+// The fractal is raymarched in two passes: a coarse march into a 0.3-scale state buffer finds
 // each wall and gathers the glowing fog, then every full-resolution pixel restarts from its
 // neighbours' nearest wall and finishes the march, normal, occlusion and colour itself. The
 // distance flown is integrated in a 1x1 state, so changing speed never jumps.
@@ -17,7 +17,7 @@
 // 5 lantern, 6 fog glow, 7 bank (roll), 8 afterglow.
 
 // @state mxFlight 1x1 full
-// @state mxHit 0.35 full
+// @state mxHit 0.3 full
 // @step mx_advance -> mxFlight
 // @step mx_coarse -> mxHit
 
@@ -114,7 +114,7 @@ vec4 mx_coarse(vec2 uv)
 	vec3 glow = vec3(0.0);
 	vec4 tr;
 	float h = mxPalette - 0.5 + iHuePhase;
-	for (int i = 0; i < 56; i++) {
+	for (int i = 0; i < 48; i++) {
 		float d = mx_de(eye + rd * t, sc, 6.0, tr);
 		// thick structure close by makes the air glow, in the colour of its orbit trap
 		float g = exp(-d * 12.0) * d * exp(-t * 0.3);
