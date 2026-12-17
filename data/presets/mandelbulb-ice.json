@@ -1,0 +1,25 @@
+{
+  "name": "Mandelbulb — Ice Moon",
+  "patch": "mandelbulb.glsl",
+  "values": {
+    "macro1": 0.3,
+    "macro2": 0.8,
+    "macro3": 0.35,
+    "macro4": 0.2,
+    "macro5": 0.65,
+    "macro6": 0.25,
+    "macro7": 0.5,
+    "macro8": 0.5,
+    "lfo2.shape": 0,
+    "lfo2.rate": 0.03,
+    "mod.2.macro7": 0.35
+  },
+  "tags": [
+    "fractal",
+    "3d",
+    "space",
+    "cool",
+    "morph",
+    "lfo"
+  ]
+}
