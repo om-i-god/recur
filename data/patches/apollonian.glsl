@@ -5,7 +5,7 @@
 // to sea-green as the surface curves away, a crisp white highlight and a fresnel rim; the gaps fall
 // into soft occlusion and the far spheres melt into a luminous coloured haze. The camera drifts
 // slowly through the packing, turning as it goes.
-// The packing is ray-marched into a buffer at 0.6 of the render size, half of it each frame, and
+// The packing is ray-marched into a buffer at 0.6 of the render size, a third of it each frame, and
 // Generate scales it up; the feedback buffer keeps a soft bloom of the highlights that trails as
 // the camera drifts; Output lays it over.
 // Core controls: Zoom / Rotate push and twist the bloom, Decay sets how long it trails, Hue Shift
@@ -147,10 +147,10 @@ vec3 ap_shade(vec2 uv)
 vec4 ap_render(vec2 uv)
 {
 	vec4 old = apScene(uv);
-	// half the 16-texel tiles (a checkerboard) are redrawn each frame, the other half the next:
-	// the camera drifts far less than a texel in a frame, so the tiles never show
+	// a third of the 16-texel tiles (in diagonal bands) are redrawn each frame, the rest on the next
+	// two: the camera drifts far less than a texel in three frames, so the tiles never show
 	vec2 tile = floor(uv * apSceneSize / 16.0);
-	float due = abs(fract((tile.x + tile.y + iFrame) * 0.5)) < 0.25 ? 1.0 : 0.0;
+	float due = fract((tile.x + 2.0 * tile.y + iFrame) / 3.0) < 0.2 ? 1.0 : 0.0;
 	if (old.w > 0.5 && (due < 0.5 || abs(old.w - (iFrame + 1.0)) < 0.5))
 		return old;
 	return vec4(ap_shade(uv), iFrame + 1.0);

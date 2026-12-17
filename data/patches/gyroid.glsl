@@ -7,7 +7,8 @@
 // highlights, darkening into soft occlusion deep in the channels, and laying a soft shadow on the
 // floor. The walls breathe slowly thinner and thicker, and the surface can be morphed from
 // Schwarz's P (round, cubic channels) through the gyroid to Schwarz's D (diamond lattice).
-// Generate ray-marches the sculpture inside its bounding sphere and the floor under it; the
+// Generate shows the sculpture, ray-marched inside its bounding sphere into a buffer half a frame
+// at a time, and the floor under it; the
 // feedback buffer keeps a bloom of the brightest highlights that trails as the ball turns; Output
 // lays the bloom over the picture.
 // Core controls: Zoom / Rotate push and twist the bloom, Decay sets how long it trails, Hue Shift
@@ -129,7 +130,7 @@ float gy_softShadow(vec3 ro, vec3 rd, float steps)
 	return clamp(res, 0.0, 1.0);
 }
 
-vec4 generate(vec2 uv)
+vec3 gy_shade(vec2 uv)
 {
 	float asp = iResolution.x / iResolution.y;
 	vec2 q = (uv - 0.5) * vec2(asp, -1.0);
@@ -178,8 +179,12 @@ vec4 generate(vec2 uv)
 		vec3 p = ro + rd * tf;
 		vec3 fc = hsv2rgb(vec3(fract(h + 0.02), 0.8, 0.55)) * (0.85 + 0.15 * smoothstep(4.0, 0.0, length(p.xz)));
 		float sh = 1.0;
-		if (length(p.xz) < 2.6)
-			sh = gy_softShadow(p, ld, 18.0);
+		// the ball's soft shadow (worked out for the outline, not marched through the walls)
+		// how close the ray toward the light passes the ball's centre, widening with distance
+		float bb = dot(p, ld);
+		float miss = sqrt(max(dot(p, p) - bb * bb, 0.0));
+		if (bb < 0.0)
+			sh = smoothstep(0.5, 1.0 + 0.25 * -bb, miss);
 		float contact = smoothstep(0.0, 1.3, length(p.xz));
 		fc *= mix(1.0, (0.35 + 0.65 * sh) * (0.55 + 0.45 * contact), gyShadow);
 		col = mix(fc, col, smoothstep(4.0, 9.0, tf));
@@ -200,7 +205,7 @@ vec4 generate(vec2 uv)
 		}
 		ao = clamp(1.0 - ao * 0.4, 0.0, 1.0);
 		ao *= 0.35 + 0.65 * smoothstep(0.2, 0.95, length(gy_turn(p)));
-		float sh = gy_softShadow(p + n * 0.003, ld, 12.0);
+		float sh = gy_softShadow(p + n * 0.003, ld, 8.0);
 		vec3 qp = gy_turn(p);
 		float thick = 0.32 + 0.45 * gyPalette + 0.12 * sin(qp.x * 2.3 + qp.y * 1.7 + iTime * 0.2) + iHuePhase;
 		vec3 film = gy_film(thick, 0.35 + 0.65 * ct);
@@ -215,7 +220,28 @@ vec4 generate(vec2 uv)
 		c += vec3(1.0, 0.97, 0.93) * sp * 1.6 * ao;
 		col = c;
 	}
-	return vec4(col, 1.0);
+	return col;
+}
+
+// The picture is kept in a full-size buffer and half its 16-texel tiles (a checkerboard) are
+// redrawn each frame, the other half the next, each at most once per frame (w holds the frame it
+// was drawn in): the ball turns far less than a texel in a frame, so the tiles never show.
+// @state gyScene 1 full
+// @step gy_render -> gyScene
+vec4 gy_render(vec2 uv)
+{
+	vec4 old = gyScene(uv);
+	if (abs(old.w - (iFrame + 1.0)) < 0.5)
+		return old;
+	vec2 tile = floor(uv * gySceneSize / 16.0);
+	if (old.w > 0.5 && fract((tile.x + tile.y + iFrame) * 0.5) > 0.25)
+		return old;
+	return vec4(gy_shade(uv), iFrame + 1.0);
+}
+
+vec4 generate(vec2 uv)
+{
+	return vec4(gyScene(uv).rgb, 1.0);
 }
 
 vec4 feedback(vec2 uv)

@@ -11,9 +11,9 @@
     "macro7": 0.5,
     "macro8": 0.5,
     "mod.low.macro7": 0.6,
-    "mod.mid.macro2": 0.35,
-    "mod.high.macro4": 0.15,
-    "mod.flow.macro1": 0.3
+    "mod.mid.brightness": 0.1,
+    "mod.high.zoom": 0.15,
+    "mod.flow.hueShift": 0.05
   },
   "tags": [
     "math",

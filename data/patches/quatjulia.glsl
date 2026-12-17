@@ -7,8 +7,8 @@
 // own symmetry, so two-tone bands of hot colour marble across the folds; the metal mirrors a
 // vivid studio of light bars and a coloured horizon, with white-hot highlights and fresnel rims,
 // and a soft halo glows round the silhouette.
-// The set is ray-marched inside its bounding sphere into a reduced-size buffer that Generate scales
-// up; the feedback buffer keeps a bloom of the highlights and the halo that trails as the shape
+// The set is ray-marched inside its bounding sphere into a half-size buffer, half of it each frame,
+// and Generate scales it up; the feedback buffer keeps a bloom of the highlights and the halo that trails as the shape
 // moves; Output lays it over the picture.
 // Core controls: Zoom / Rotate push and twist the bloom, Decay sets how long it trails, Hue Shift
 // turns the trap colours, Input Mix shows the input mirrored in the metal.
@@ -233,6 +233,11 @@ vec4 qj_render(vec2 uv)
 	vec4 old = qjScene(uv);
 	// w = the frame it was drawn in, negative where it shows the set
 	if (abs(abs(old.w) - (iFrame + 1.0)) < 0.5)
+		return old;
+	// half the 16-texel tiles (a checkerboard) are redrawn each frame, the other half the next: the
+	// sculpture moves far less than a texel in a frame, so the tiles never show
+	vec2 tile = floor(uv * qjSceneSize / 16.0);
+	if (abs(old.w) > 0.5 && fract((tile.x + tile.y + iFrame) * 0.5) > 0.25)
 		return old;
 	vec4 sh = qj_shade(uv);
 	vec3 c = sh.rgb;
