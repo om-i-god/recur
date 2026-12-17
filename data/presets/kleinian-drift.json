@@ -1,10 +1,10 @@
 {
-  "name": "Kleinian — Spiral Tide",
+  "name": "Kleinian — Drift",
   "patch": "kleinian.glsl",
   "values": {
     "macro1": 0.3,
     "macro2": 0.8,
-    "macro3": 0.9,
+    "macro3": 0.8,
     "macro4": 0.3,
     "macro5": 0.5,
     "macro6": 0.5,
