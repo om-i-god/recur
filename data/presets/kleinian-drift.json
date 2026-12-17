@@ -2,7 +2,7 @@
   "name": "Kleinian — Drift",
   "patch": "kleinian.glsl",
   "values": {
-    "macro1": 0.3,
+    "macro1": 0.7,
     "macro2": 0.8,
     "macro3": 0.8,
     "macro4": 0.3,
