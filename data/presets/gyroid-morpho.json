@@ -3,17 +3,17 @@
   "patch": "gyroid.glsl",
   "values": {
     "macro1": 0.5,
-    "macro2": 0.3,
+    "macro2": 0.5,
     "macro3": 0.5,
     "macro4": 1.0,
     "macro5": 0.5,
     "macro6": 0.7,
     "macro7": 0.5,
     "macro8": 0.5,
-    "u.gyFogHue": 0.6,
+    "u.gyBgHue": 0.58,
     "lfo1.shape": 0,
     "lfo1.rate": 0.05,
-    "mod.1.macro4": 0.2
+    "mod.1.macro4": 0.15
   },
   "tags": [
     "math",

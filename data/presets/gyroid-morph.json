@@ -1,20 +1,20 @@
 {
-  "name": "Gyroid — Schwarz P",
+  "name": "Gyroid — Schwarz Morph",
   "patch": "gyroid.glsl",
   "values": {
-    "macro1": 0.7,
-    "macro2": 0.7,
-    "macro3": 0.3,
-    "macro4": 0.8,
+    "macro1": 0.5,
+    "macro2": 0.5,
+    "macro3": 0.35,
+    "macro4": 0.2,
     "macro5": 0.5,
     "macro6": 0.5,
     "macro7": 0.5,
     "macro8": 0.5,
-    "u.gyShape": 0.5,
-    "u.gyFogHue": 0.92,
+    "u.gyShape": 0.6,
+    "u.gyBgHue": 0.9,
     "lfo1.shape": 0,
-    "lfo1.rate": 0.04,
-    "mod.1.macro2": 0.3
+    "lfo1.rate": 0.03,
+    "mod.1.macro5": 0.5
   },
   "tags": [
     "math",
